@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" class="dark" style="background-color:#0D1021;color:#F8FAFC;">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>PlayVibe — Stream Videos &amp; Vibes</title>
+    <meta name="description" content="PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass." />
+    <meta property="og:title" content="PlayVibe — Stream Videos &amp; Vibes" />
+    <meta property="og:description" content="PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0D1021" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PlayVibe" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem('playvibe_theme');
+          if (!theme) {
+            localStorage.setItem('playvibe_theme', 'dark');
+            theme = 'dark';
+          }
+          var root = document.documentElement;
+          if (theme === 'light') {
+            root.classList.remove('dark');
+            root.style.backgroundColor = '#F8FAFC';
+            root.style.color = '#0F172A';
+          } else {
+            root.classList.add('dark');
+            root.style.backgroundColor = '#0D1021';
+            root.style.color = '#F8FAFC';
+          }
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.backgroundColor = '#0D1021';
+        }
+      })();
+    </script>
+  </head>
+  <body style="background-color:#0D1021;color:#F8FAFC;margin:0;padding:0;">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

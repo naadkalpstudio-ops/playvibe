@@ -1,0 +1,6 @@
+{
+  "name": "PlayVibe",
+  "description": "PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}
