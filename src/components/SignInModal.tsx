@@ -11,7 +11,7 @@ declare global {
   }
 }
 
-const GOOGLE_CLIENT_ID = '996352738100-hg997df97uc663bk24nv3e1vfcpq73eku.apps.googleusercontent.com';
+const GOOGLE_CLIENT_ID = '996352738100-hg997d97uo663bk24nv0e1vfopq73eku.apps.googleusercontent.com';
 
 interface SignInModalProps {
   open: boolean;
