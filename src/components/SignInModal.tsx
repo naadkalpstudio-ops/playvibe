@@ -5,6 +5,14 @@ import { validateChannelHandle } from '../utils/db';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
+declare global {
+  interface Window {
+    google?: any;
+  }
+}
+
+const GOOGLE_CLIENT_ID = '996352738100-hg997df97uc663bk24nv3e1vfcpq73eku.apps.googleusercontent.com';
+
 interface SignInModalProps {
   open: boolean;
   reason?: string;
@@ -15,6 +23,22 @@ interface SignInModalProps {
   onSelectAccount: (user: UserSession) => void;
   onAddAccount: (user: UserSession) => void;
   onSignOut: () => void;
+}
+
+function decodeGoogleCredential(token: string) {
+  try {
+    const base64Url = token.split('.')[1];
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const jsonPayload = decodeURIComponent(
+      atob(base64)
+        .split('')
+        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+    return JSON.parse(jsonPayload);
+  } catch {
+    return null;
+  }
 }
 
 export const SignInModal: React.FC<SignInModalProps> = ({
@@ -29,6 +53,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   onSignOut,
 }) => {
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const googleBtnRef = useRef<HTMLDivElement>(null);
   const [showAddForm, setShowAddForm] = useState(savedAccounts.length === 0);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
@@ -42,6 +67,76 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setError('');
     }
   }, [open, savedAccounts.length]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleGoogleResponse = (response: any) => {
+      const payload = decodeGoogleCredential(response?.credential || '');
+      if (!payload || !payload.email) {
+        setError('Google sign-in could not read your account. Please try again.');
+        return;
+      }
+
+      const gEmail = String(payload.email).trim().toLowerCase();
+      const existingAcc = savedAccounts.find((acc) => acc.email.toLowerCase() === gEmail);
+      if (existingAcc) {
+        onSelectAccount(existingAcc);
+        onClose();
+        return;
+      }
+
+      const gName = String(payload.name || gEmail.split('@')[0] || 'PlayVibe Creator').trim();
+      const baseHandle =
+        gName
+          .toLowerCase()
+          .replace(/[^a-z0-9_.]/g, '')
+          .slice(0, 18) || 'creator';
+      let candidate = baseHandle.length >= 3 ? baseHandle : `${baseHandle}vibe`;
+      if (existingHandles.some((h) => h.toLowerCase() === candidate.toLowerCase())) {
+        candidate = `${candidate}${Math.floor(100 + Math.random() * 900)}`;
+      }
+
+      const session: UserSession = {
+        id: `google-${payload.sub || Date.now()}`,
+        name: gName,
+        handle: candidate,
+        email: gEmail,
+        avatar: payload.picture || makeChannelAvatar(gName, '#00D2FF', '#8B5CF6'),
+        channelBio: `Official PlayVibe channel for ${gName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: new Date().toISOString(),
+      };
+
+      onAddAccount(session);
+      onClose();
+    };
+
+    const renderGoogleButton = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return false;
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: handleGoogleResponse,
+      });
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'filled_black',
+        size: 'large',
+        shape: 'pill',
+        text: 'continue_with',
+        width: 320,
+      });
+      return true;
+    };
+
+    if (!renderGoogleButton()) {
+      const timer = setInterval(() => {
+        if (renderGoogleButton()) clearInterval(timer);
+      }, 300);
+      return () => clearInterval(timer);
+    }
+  }, [open, savedAccounts, existingHandles, onSelectAccount, onAddAccount, onClose]);
 
   if (!open) return null;
 
@@ -117,14 +212,19 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               {reason
-                ? `Enter your own Gmail address and unique @handle to ${reason}.`
-                : 'Switch between PlayVibe Studio or your personal Gmail account with isolated Private videos.'}
+                ? `Continue with Google or enter your Gmail & @handle to ${reason}.`
+                : 'Sign in with 1-Click Google or switch between your PlayVibe Studio accounts.'}
             </p>
+          </div>
+
+          <div className="rounded-2xl bg-[#0D1021] border border-cyan-500/30 p-3.5 flex flex-col items-center gap-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#00D2FF]">1-Click Google Sign In</p>
+            <div ref={googleBtnRef} className="min-h-[44px] flex items-center justify-center" />
           </div>
 
           {savedAccounts.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Gmail Accounts</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Saved Accounts</p>
               {savedAccounts.map((acc) => {
                 const isActive = currentUser?.id === acc.id;
                 return (
@@ -174,12 +274,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               className="w-full h-11 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-2"
             >
               <PlusCircle className="w-4 h-4 text-[#00D2FF]" />
-              <span>Add Another Gmail Account</span>
+              <span>Add Channel Manually</span>
             </button>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3 rounded-2xl bg-[#0D1021] border border-purple-500/30 p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white">Enter Your Gmail &amp; Channel Info</span>
+                <span className="text-xs font-bold text-white">Or Enter Gmail &amp; Channel Info</span>
                 {savedAccounts.length > 0 && (
                   <button type="button" onClick={() => setShowAddForm(false)} className="text-xs text-slate-400 hover:text-white">
                     Cancel
