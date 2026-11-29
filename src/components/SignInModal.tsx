@@ -12,6 +12,42 @@ declare global {
 }
 
 const GOOGLE_CLIENT_ID = '996352738100-hg997d97uo663bk24nv0e1vfopq73eku.apps.googleusercontent.com';
+const PV_ACCOUNTS_BACKUP_KEY = 'playvibe_saved_accounts_v2';
+const PV_ACTIVE_USER_BACKUP_KEY = 'playvibe_active_user_v2';
+
+function readBackupAccounts(): UserSession[] {
+  try {
+    const raw = localStorage.getItem(PV_ACCOUNTS_BACKUP_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function readBackupActiveUser(): UserSession | null {
+  try {
+    const raw = localStorage.getItem(PV_ACTIVE_USER_BACKUP_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function saveBackupState(accounts: UserSession[], active: UserSession | null) {
+  try {
+    localStorage.setItem(PV_ACCOUNTS_BACKUP_KEY, JSON.stringify(accounts));
+    if (active) {
+      localStorage.setItem(PV_ACTIVE_USER_BACKUP_KEY, JSON.stringify(active));
+    } else {
+      localStorage.removeItem(PV_ACTIVE_USER_BACKUP_KEY);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface SignInModalProps {
   open: boolean;
@@ -54,19 +90,64 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 }) => {
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const googleBtnRef = useRef<HTMLDivElement>(null);
-  const [showAddForm, setShowAddForm] = useState(savedAccounts.length === 0);
+  const restoredRef = useRef(false);
+
+  const [localAccounts, setLocalAccounts] = useState<UserSession[]>(() => {
+    const map = new Map<string, UserSession>();
+    [...readBackupAccounts(), ...savedAccounts].forEach((acc) => {
+      if (acc?.email) map.set(acc.email.toLowerCase(), acc);
+    });
+    return Array.from(map.values());
+  });
+
+  const [showAddForm, setShowAddForm] = useState(localAccounts.length === 0);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [email, setEmail] = useState('');
   const [customAvatar, setCustomAvatar] = useState('');
   const [error, setError] = useState('');
 
+  // Merge prop accounts + localStorage backup accounts so nothing is ever lost on refresh
+  useEffect(() => {
+    const map = new Map<string, UserSession>();
+    [...readBackupAccounts(), ...savedAccounts].forEach((acc) => {
+      if (acc?.email) map.set(acc.email.toLowerCase(), acc);
+    });
+    const merged = Array.from(map.values());
+    setLocalAccounts(merged);
+    if (merged.length > 0) {
+      saveBackupState(merged, currentUser || readBackupActiveUser());
+    }
+  }, [savedAccounts, currentUser]);
+
+  // Auto-restore saved Gmail & Channel into parent app state right after page reload
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+
+    const backupList = readBackupAccounts();
+    const backupActive = readBackupActiveUser();
+
+    backupList.forEach((acc) => {
+      const alreadyInParent = savedAccounts.some(
+        (s) => s.email.toLowerCase() === acc.email.toLowerCase()
+      );
+      if (!alreadyInParent) {
+        onAddAccount(acc);
+      }
+    });
+
+    if (!currentUser && backupActive) {
+      onSelectAccount(backupActive);
+    }
+  }, []);
+
   useEffect(() => {
     if (open) {
-      setShowAddForm(savedAccounts.length === 0);
+      setShowAddForm(localAccounts.length === 0);
       setError('');
     }
-  }, [open, savedAccounts.length]);
+  }, [open, localAccounts.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -79,8 +160,16 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       }
 
       const gEmail = String(payload.email).trim().toLowerCase();
-      const existingAcc = savedAccounts.find((acc) => acc.email.toLowerCase() === gEmail);
+      const allAccounts = [...readBackupAccounts(), ...localAccounts];
+      const existingAcc = allAccounts.find((acc) => acc.email.toLowerCase() === gEmail);
+
       if (existingAcc) {
+        const updatedList = Array.from(
+          new Map([...allAccounts, existingAcc].map((a) => [a.email.toLowerCase(), a])).values()
+        );
+        saveBackupState(updatedList, existingAcc);
+        setLocalAccounts(updatedList);
+        onAddAccount(existingAcc);
         onSelectAccount(existingAcc);
         onClose();
         return;
@@ -93,7 +182,11 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           .replace(/[^a-z0-9_.]/g, '')
           .slice(0, 18) || 'creator';
       let candidate = baseHandle.length >= 3 ? baseHandle : `${baseHandle}vibe`;
-      if (existingHandles.some((h) => h.toLowerCase() === candidate.toLowerCase())) {
+      const takenHandles = [
+        ...existingHandles,
+        ...allAccounts.map((a) => a.handle),
+      ];
+      if (takenHandles.some((h) => h.toLowerCase() === candidate.toLowerCase())) {
         candidate = `${candidate}${Math.floor(100 + Math.random() * 900)}`;
       }
 
@@ -109,7 +202,13 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         signedInAt: new Date().toISOString(),
       };
 
+      const updatedList = Array.from(
+        new Map([...allAccounts, session].map((a) => [a.email.toLowerCase(), a])).values()
+      );
+      saveBackupState(updatedList, session);
+      setLocalAccounts(updatedList);
       onAddAccount(session);
+      onSelectAccount(session);
       onClose();
     };
 
@@ -136,7 +235,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       }, 300);
       return () => clearInterval(timer);
     }
-  }, [open, savedAccounts, existingHandles, onSelectAccount, onAddAccount, onClose]);
+  }, [open, localAccounts, existingHandles, onSelectAccount, onAddAccount, onClose]);
 
   if (!open) return null;
 
@@ -171,7 +270,14 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       vibeCount: 0,
       signedInAt: new Date().toISOString(),
     };
+
+    const updatedList = Array.from(
+      new Map([...readBackupAccounts(), ...localAccounts, session].map((a) => [a.email.toLowerCase(), a])).values()
+    );
+    saveBackupState(updatedList, session);
+    setLocalAccounts(updatedList);
     onAddAccount(session);
+    onSelectAccount(session);
     setName('');
     setHandle('');
     setEmail('');
@@ -208,12 +314,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           <div>
             <h2 id="signin-modal-title" className="text-lg font-extrabold tracking-tight text-white flex items-center gap-2">
               <RefreshCw className="w-4 h-4 text-[#00D2FF]" />
-              <span>{savedAccounts.length > 0 ? 'Sign In / Switch Account 🔄' : 'Create Your Creator Profile'}</span>
+              <span>{localAccounts.length > 0 ? 'Sign In / Switch Account 🔄' : 'Create Your Creator Profile'}</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               {reason
                 ? `Continue with Google or enter your Gmail & @handle to ${reason}.`
-                : 'Sign in with 1-Click Google or switch between your PlayVibe Studio accounts.'}
+                : 'Sign in with 1-Click Google or switch between your saved PlayVibe channels.'}
             </p>
           </div>
 
@@ -222,16 +328,18 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             <div ref={googleBtnRef} className="min-h-[44px] flex items-center justify-center" />
           </div>
 
-          {savedAccounts.length > 0 && (
+          {localAccounts.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Saved Accounts</p>
-              {savedAccounts.map((acc) => {
-                const isActive = currentUser?.id === acc.id;
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Saved Gmail Channels</p>
+              {localAccounts.map((acc) => {
+                const isActive = currentUser?.email?.toLowerCase() === acc.email?.toLowerCase();
                 return (
                   <button
-                    key={acc.id}
+                    key={acc.email}
                     type="button"
                     onClick={() => {
+                      saveBackupState(localAccounts, acc);
+                      onAddAccount(acc);
                       onSelectAccount(acc);
                       onClose();
                     }}
@@ -280,7 +388,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             <form onSubmit={handleSubmit} className="space-y-3 rounded-2xl bg-[#0D1021] border border-purple-500/30 p-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-white">Or Enter Gmail &amp; Channel Info</span>
-                {savedAccounts.length > 0 && (
+                {localAccounts.length > 0 && (
                   <button type="button" onClick={() => setShowAddForm(false)} className="text-xs text-slate-400 hover:text-white">
                     Cancel
                   </button>
@@ -403,28 +511,4 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               <button
                 type="submit"
                 disabled={!handleCheck.valid}
-                className="w-full h-10 rounded-xl pv-gradient-bg disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-cyan-500/20"
-              >
-                Create Channel &amp; Sign In
-              </button>
-            </form>
-          )}
-
-          {currentUser && (
-            <button
-              type="button"
-              onClick={() => {
-                onSignOut();
-                onClose();
-              }}
-              className="w-full h-10 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-bold text-rose-300 flex items-center justify-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out Current Session</span>
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
+                className="w-full h-10 rounded-xl pv-gradient-bg disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-cyan-500
