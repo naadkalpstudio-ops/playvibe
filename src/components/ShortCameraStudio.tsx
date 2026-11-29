@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Aperture,
   ArrowLeft,
   Camera,
-  Check,
-  Clock,
   FolderHeart,
   ImagePlus,
   Music2,
@@ -17,7 +16,6 @@ import {
   Square,
   Timer,
   Trash2,
-  UserCheck,
   Wand2,
   WifiOff,
   X,
@@ -36,35 +34,45 @@ interface ShortCameraStudioProps {
   onPublish: (video: VideoItem) => void;
 }
 
-type ShortFilterId =
-  | 'normal'
-  | 'golden'
-  | 'cyber'
-  | 'vivid'
-  | 'bhajan'
-  | 'sadrain'
-  | 'roselove'
-  | 'odia'
-  | 'emerald'
-  | 'mono';
-
-type ShortEffectId = 'Original' | 'Neon Aura' | 'Starlight ✨' | 'Vintage Film' | 'Color Blast';
 type SoundLangCategory = 'All' | 'Hindi' | 'Odia' | 'Bhajan' | 'Sad' | 'Romantic' | 'English';
 
-const FILTER_PRESETS: { id: ShortFilterId; label: string; css: string; swatch: string }[] = [
+const WORLD_FILTERS: { id: string; label: string; css: string; swatch: string }[] = [
   { id: 'normal', label: 'Original', css: 'none', swatch: 'linear-gradient(135deg,#ffffff,#cbd5e1)' },
-  { id: 'golden', label: 'Golden Hour', css: 'sepia(0.28) saturate(1.4) brightness(1.06)', swatch: 'linear-gradient(135deg,#f59e0b,#fde047)' },
-  { id: 'cyber', label: 'Cyber Neon', css: 'hue-rotate(185deg) saturate(1.55) contrast(1.1)', swatch: 'linear-gradient(135deg,#00E5FF,#8B5CF6)' },
-  { id: 'vivid', label: 'Vivid Pop', css: 'saturate(1.75) contrast(1.12)', swatch: 'linear-gradient(135deg,#ec4899,#f97316)' },
-  { id: 'bhajan', label: 'Bhajan Glow', css: 'sepia(0.22) brightness(1.12) saturate(1.35)', swatch: 'linear-gradient(135deg,#fb923c,#fef08a)' },
-  { id: 'sadrain', label: 'Sad Rain', css: 'hue-rotate(205deg) saturate(0.75) contrast(1.15) brightness(0.92)', swatch: 'linear-gradient(135deg,#38bdf8,#1e293b)' },
-  { id: 'roselove', label: 'Rose Love', css: 'hue-rotate(325deg) saturate(1.45) brightness(1.05)', swatch: 'linear-gradient(135deg,#f43f5e,#f472b6)' },
-  { id: 'odia', label: 'Royal Odia', css: 'saturate(1.5) contrast(1.08) brightness(1.04)', swatch: 'linear-gradient(135deg,#ef4444,#eab308)' },
-  { id: 'emerald', label: 'Emerald Vibe', css: 'hue-rotate(115deg) saturate(1.4) contrast(1.06)', swatch: 'linear-gradient(135deg,#10b981,#06b6d4)' },
-  { id: 'mono', label: 'Noir Cinema', css: 'grayscale(1) contrast(1.2)', swatch: 'linear-gradient(135deg,#94a3b8,#0f172a)' },
+  { id: 'iphone_vivid', label: 'iPhone Vivid', css: 'saturate(1.42) contrast(1.08) brightness(1.04)', swatch: 'linear-gradient(135deg,#38bdf8,#f43f5e)' },
+  { id: 'pixel_hdr', label: 'Pixel HDR+', css: 'contrast(1.18) saturate(1.32) brightness(1.05)', swatch: 'linear-gradient(135deg,#34d399,#3b82f6)' },
+  { id: 'iphone_dramatic', label: 'iPhone Drama', css: 'contrast(1.32) saturate(0.88) brightness(0.95)', swatch: 'linear-gradient(135deg,#f59e0b,#1e293b)' },
+  { id: 'paris_glow', label: 'Paris Glow', css: 'sepia(0.18) brightness(1.1) saturate(1.25)', swatch: 'linear-gradient(135deg,#fbcfe8,#fde68a)' },
+  { id: 'tokyo_neon', label: 'Tokyo Neon', css: 'hue-rotate(190deg) saturate(1.65) contrast(1.12)', swatch: 'linear-gradient(135deg,#00E5FF,#8B5CF6)' },
+  { id: 'bollywood', label: 'Bollywood', css: 'saturate(1.6) contrast(1.12) sepia(0.15)', swatch: 'linear-gradient(135deg,#ec4899,#f59e0b)' },
+  { id: 'odia_festive', label: 'Odia Festive', css: 'saturate(1.55) brightness(1.06) contrast(1.08)', swatch: 'linear-gradient(135deg,#ef4444,#eab308)' },
+  { id: 'bhajan_divine', label: 'Bhajan Glow', css: 'sepia(0.24) brightness(1.14) saturate(1.38)', swatch: 'linear-gradient(135deg,#fb923c,#fef08a)' },
+  { id: 'sad_rain', label: 'Sad Rain', css: 'hue-rotate(205deg) saturate(0.72) contrast(1.16) brightness(0.92)', swatch: 'linear-gradient(135deg,#38bdf8,#1e293b)' },
+  { id: 'rose_love', label: 'Rose Love', css: 'hue-rotate(325deg) saturate(1.48) brightness(1.06)', swatch: 'linear-gradient(135deg,#f43f5e,#f472b6)' },
+  { id: 'golden_hour', label: 'Golden Sunset', css: 'sepia(0.32) saturate(1.45) brightness(1.07)', swatch: 'linear-gradient(135deg,#f97316,#fde047)' },
+  { id: 'emerald', label: 'Emerald Vibe', css: 'hue-rotate(115deg) saturate(1.42) contrast(1.06)', swatch: 'linear-gradient(135deg,#10b981,#06b6d4)' },
+  { id: 'kodak_gold', label: 'Kodak 400', css: 'sepia(0.35) contrast(1.14) saturate(1.28)', swatch: 'linear-gradient(135deg,#d97706,#fef3c7)' },
+  { id: 'la_sunny', label: 'LA Sunny', css: 'brightness(1.1) saturate(1.38) hue-rotate(8deg)', swatch: 'linear-gradient(135deg,#facc15,#fb7185)' },
+  { id: 'nordic_cool', label: 'Nordic Ice', css: 'hue-rotate(175deg) brightness(1.06) saturate(1.15)', swatch: 'linear-gradient(135deg,#bae6fd,#e0e7ff)' },
+  { id: 'velvet_night', label: 'Velvet Night', css: 'hue-rotate(265deg) saturate(1.5) contrast(1.15)', swatch: 'linear-gradient(135deg,#7c3aed,#ec4899)' },
+  { id: 'mint_fresh', label: 'Mint Fresh', css: 'hue-rotate(140deg) brightness(1.08) saturate(1.3)', swatch: 'linear-gradient(135deg,#2dd4bf,#a7f3d0)' },
+  { id: 'peach_skin', label: 'Peach Skin', css: 'sepia(0.16) brightness(1.12) saturate(1.32)', swatch: 'linear-gradient(135deg,#fda4af,#fed7aa)' },
+  { id: 'cinema_teal', label: 'Teal & Orange', css: 'contrast(1.2) saturate(1.45) hue-rotate(-12deg)', swatch: 'linear-gradient(135deg,#0d9488,#f97316)' },
+  { id: 'silvertone', label: 'iPhone Silver', css: 'grayscale(1) contrast(1.24) brightness(1.04)', swatch: 'linear-gradient(135deg,#e2e8f0,#334155)' },
+  { id: 'noir_cinema', label: 'Noir 35mm', css: 'grayscale(1) contrast(1.35) brightness(0.94)', swatch: 'linear-gradient(135deg,#64748b,#020617)' },
 ];
 
-const EFFECT_PRESETS: ShortEffectId[] = ['Original', 'Neon Aura', 'Starlight ✨', 'Vintage Film', 'Color Blast'];
+const PRO_EFFECTS = [
+  'Original',
+  'Neon Aura 🌈',
+  'Starlight ✨',
+  'Soft Dream 🌸',
+  'Color Blast 🎨',
+  'Cinema Vignette 🎬',
+  'Heart Bokeh ❤️',
+  'Pixel Pro Glow 💎',
+] as const;
+
+type ProEffectId = (typeof PRO_EFFECTS)[number];
 
 const MULTI_LANG_LIBRARY: {
   id: string;
@@ -138,9 +146,12 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [countdownLeft, setCountdownLeft] = useState<number>(0);
   const [clipDurationSec, setClipDurationSec] = useState<15 | 30 | 60>(15);
   const [speed, setSpeed] = useState<0.5 | 1 | 2>(1);
-  const [retouchOn, setRetouchOn] = useState(true);
-  const [activeFilter, setActiveFilter] = useState<ShortFilterId>('normal');
-  const [activeEffect, setActiveEffect] = useState<ShortEffectId>('Original');
+
+  // iPhone Portrait Blur + Google Face Clean + 25+ World Filters
+  const [faceCleanLevel, setFaceCleanLevel] = useState<0 | 1 | 2>(1); // 0=Off, 1=Google Clean, 2=Pro Glow
+  const [portraitBlurLevel, setPortraitBlurLevel] = useState<0 | 1 | 2>(0); // 0=Off, 1=Soft Bokeh, 2=iPhone Pro DSLR
+  const [activeFilter, setActiveFilter] = useState<string>('normal');
+  const [activeEffect, setActiveEffect] = useState<ProEffectId>('Original');
   const [effectsBarOpen, setEffectsBarOpen] = useState(false);
   const [filterBarOpen, setFilterBarOpen] = useState(true);
 
@@ -156,7 +167,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [localSoundFile, setLocalSoundFile] = useState<File | null>(null);
   const [previewingSoundId, setPreviewingSoundId] = useState<string | null>(null);
 
-  // Recorded / Picked Clip Review & Cover State
+  // Review & Direct Public Publish State
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [reviewUrl, setReviewUrl] = useState('');
   const [coverDataUrl, setCoverDataUrl] = useState('');
@@ -169,7 +180,6 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
   const [draftSavedBanner, setDraftSavedBanner] = useState(false);
 
-  // Intercept mobile hardware/browser Back button while inside Vibe Studio
   useEffect(() => {
     window.history.pushState({ playvibeStudio: true }, '');
     const handlePopState = () => {
@@ -210,10 +220,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   }, [allVibes]);
 
   const filteredLibrarySounds = useMemo(() => {
-    return MULTI_LANG_LIBRARY.filter((item) => {
-      if (soundLangFilter !== 'All' && item.lang !== soundLangFilter) return false;
-      return true;
-    });
+    return MULTI_LANG_LIBRARY.filter((item) => soundLangFilter === 'All' || item.lang === soundLangFilter);
   }, [soundLangFilter]);
 
   const stopSoundPreview = useCallback(() => {
@@ -226,22 +233,14 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   }, []);
 
   const stopCameraAndTimers = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (fallbackRafRef.current !== null) {
-      cancelAnimationFrame(fallbackRafRef.current);
-      fallbackRafRef.current = null;
-    }
-    if (countdownTimerRef.current !== null) {
-      window.clearInterval(countdownTimerRef.current);
-      countdownTimerRef.current = null;
-    }
-    if (recordTickRef.current !== null) {
-      window.clearInterval(recordTickRef.current);
-      recordTickRef.current = null;
-    }
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    if (fallbackRafRef.current !== null) cancelAnimationFrame(fallbackRafRef.current);
+    if (countdownTimerRef.current !== null) window.clearInterval(countdownTimerRef.current);
+    if (recordTickRef.current !== null) window.clearInterval(recordTickRef.current);
+    rafRef.current = null;
+    fallbackRafRef.current = null;
+    countdownTimerRef.current = null;
+    recordTickRef.current = null;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => {
         try {
@@ -252,23 +251,12 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
       });
       streamRef.current = null;
     }
-    if (liveVideoRef.current) {
-      liveVideoRef.current.srcObject = null;
-    }
+    if (liveVideoRef.current) liveVideoRef.current.srcObject = null;
   }, []);
 
   const activateStudioCameraFallback = useCallback(() => {
     isStudioFallbackRef.current = true;
     setStudioModeActive(true);
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (fallbackRafRef.current !== null) {
-      cancelAnimationFrame(fallbackRafRef.current);
-      fallbackRafRef.current = null;
-    }
-
     const canvas = document.createElement('canvas');
     canvas.width = 720;
     canvas.height = 1280;
@@ -297,7 +285,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
         ctx.fillStyle = '#FFFFFF';
         ctx.font = 'bold 36px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('PlayVibe Creator Studio', canvas.width / 2, canvas.height / 2 - 14);
+        ctx.fillText('PlayVibe Pro Creator Studio', canvas.width / 2, canvas.height / 2 - 14);
         ctx.fillStyle = '#38BDF8';
         ctx.font = '22px sans-serif';
         ctx.fillText('Tap Record or Gallery to Create ✨', canvas.width / 2, canvas.height / 2 + 28);
@@ -323,11 +311,6 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
-      if (fallbackRafRef.current !== null) {
-        cancelAnimationFrame(fallbackRafRef.current);
-        fallbackRafRef.current = null;
-      }
-
       if (!navigator.mediaDevices?.getUserMedia) {
         activateStudioCameraFallback();
         return;
@@ -359,7 +342,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
         try {
           await liveVideoRef.current.play();
         } catch {
-          // autoplay fallback
+          // ignore
         }
       }
     },
@@ -367,9 +350,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   );
 
   useEffect(() => {
-    if (!reviewUrl) {
-      void startCamera(facingMode);
-    }
+    if (!reviewUrl) void startCamera(facingMode);
     return () => {
       stopCameraAndTimers();
       stopSoundPreview();
@@ -379,13 +360,17 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
 
   const combinedFilterCss = useMemo(() => {
     const parts: string[] = [];
-    const preset = FILTER_PRESETS.find((f) => f.id === activeFilter);
+    const preset = WORLD_FILTERS.find((f) => f.id === activeFilter);
     if (preset && preset.css !== 'none') parts.push(preset.css);
-    if (retouchOn) parts.push('brightness(1.07) contrast(1.03) saturate(1.08)');
-    if (activeEffect === 'Vintage Film') parts.push('sepia(0.35) contrast(1.12)');
-    if (activeEffect === 'Color Blast') parts.push('saturate(1.8) contrast(1.1)');
+    // Google Pixel Face Clean / Skin Smooth simulation
+    if (faceCleanLevel === 1) parts.push('brightness(1.06) contrast(0.97) saturate(1.06)');
+    if (faceCleanLevel === 2) parts.push('brightness(1.12) contrast(0.95) saturate(1.12) sepia(0.08)');
+    // Pro Effects
+    if (activeEffect === 'Color Blast 🎨') parts.push('saturate(1.85) contrast(1.12)');
+    if (activeEffect === 'Soft Dream 🌸') parts.push('brightness(1.1) contrast(0.94) saturate(1.2)');
+    if (activeEffect === 'Pixel Pro Glow 💎') parts.push('brightness(1.08) contrast(1.14) saturate(1.28)');
     return parts.length > 0 ? parts.join(' ') : 'none';
-  }, [activeFilter, retouchOn, activeEffect]);
+  }, [activeFilter, faceCleanLevel, activeEffect]);
 
   const captureFrameFromVideoEl = useCallback(
     (videoEl: HTMLVideoElement | null) => {
@@ -408,14 +393,8 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
 
   const finishAndOpenReview = useCallback(
     (blob: Blob | null, url: string) => {
-      if (recordTickRef.current !== null) {
-        window.clearInterval(recordTickRef.current);
-        recordTickRef.current = null;
-      }
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
+      if (recordTickRef.current !== null) window.clearInterval(recordTickRef.current);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       setIsRecording(false);
       stopCameraAndTimers();
       if (blob) setRecordedBlob(blob);
@@ -425,14 +404,8 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   );
 
   const stopRecording = useCallback(() => {
-    if (recordTickRef.current !== null) {
-      window.clearInterval(recordTickRef.current);
-      recordTickRef.current = null;
-    }
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
+    if (recordTickRef.current !== null) window.clearInterval(recordTickRef.current);
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     const rec = mediaRecorderRef.current;
     if (rec && rec.state !== 'inactive') {
       try {
@@ -446,9 +419,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   }, []);
 
   const beginActualRecording = useCallback(async () => {
-    if (!streamRef.current) {
-      await startCamera(facingMode);
-    }
+    if (!streamRef.current) await startCamera(facingMode);
 
     const initialCover = captureFrameFromVideoEl(liveVideoRef.current);
     if (initialCover) setCoverDataUrl(initialCover);
@@ -478,7 +449,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
         try {
           ctx.drawImage(vEl, dx, dy, dw, dh);
         } catch {
-          // ignore draw error
+          // ignore
         }
         ctx.restore();
       }
@@ -491,46 +462,4 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
     if (typeof capFn === 'function') {
       recStream = capFn.call(canvas, 24);
       if (streamRef.current) {
-        streamRef.current.getAudioTracks().forEach((tr) => recStream?.addTrack(tr));
-      }
-    } else if (streamRef.current) {
-      recStream = streamRef.current;
-    }
-
-    if (selectedSoundUrl && soundAudioRef.current) {
-      soundAudioRef.current.src = selectedSoundUrl;
-      soundAudioRef.current.playbackRate = speed;
-      soundAudioRef.current.play().catch(() => {});
-    }
-
-    if (recStream && typeof MediaRecorder !== 'undefined') {
-      try {
-        const mime = pickSupportedMimeType();
-        const rec = mime ? new MediaRecorder(recStream, { mimeType: mime }) : new MediaRecorder(recStream);
-        rec.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
-        };
-        rec.onstop = () => {
-          stopSoundPreview();
-          const finalMime = rec.mimeType || 'video/webm';
-          const blob = chunksRef.current.length > 0 ? new Blob(chunksRef.current, { type: finalMime }) : null;
-          if (blob && blob.size > 0) {
-            const url = URL.createObjectURL(blob);
-            finishAndOpenReview(blob, url);
-          } else {
-            setIsRecording(false);
-          }
-        };
-        mediaRecorderRef.current = rec;
-        rec.start(250);
-      } catch {
-        setIsRecording(false);
-        return;
-      }
-    }
-
-    setRecordElapsed(0);
-    setIsRecording(true);
-    const startMs = Date.now();
-    recordTickRef.current = window.setInterval(() => {
-      const elapsed = Math.floor((Date.now() - star
+        streamRef.current.getAudioTracks().forEach((tr) => recStream?.addTra
