@@ -122,40 +122,31 @@ const normalizeCompanyAvatar = (acc: UserSession): UserSession =>
 
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => getTheme());
-  const [user, setUser] = useState<UserSession | null>(() => {
+    const [user, setUser] = useState<UserSession | null>(() => {
     const u = loadUser();
-    if (u && (LEGACY_DEMO_EMAILS.includes(u.email.toLowerCase()) || LEGACY_NAME_RE.test(`${u.name} ${u.handle}`))) {
-      saveUser(DEFAULT_COMPANY_ACCOUNT);
-      return DEFAULT_COMPANY_ACCOUNT;
-    }
-    if (!u && !wasExplicitlySignedOut()) {
-      saveUser(DEFAULT_COMPANY_ACCOUNT);
-      return DEFAULT_COMPANY_ACCOUNT;
-    }
-    if (u) {
-      const normalized = normalizeCompanyAvatar(u);
-      if (normalized !== u) saveUser(normalized);
-      return normalized;
+    if (
+      u &&
+      (u.email.toLowerCase() === DEFAULT_COMPANY_ACCOUNT.email.toLowerCase() ||
+        LEGACY_DEMO_EMAILS.includes(u.email.toLowerCase()) ||
+        LEGACY_NAME_RE.test(`${u.name} ${u.handle}`))
+    ) {
+      saveUser(null);
+      return null;
     }
     return u;
   });
   const [savedAccounts, setSavedAccounts] = useState<UserSession[]>(() => {
-    const raw = loadSavedAccounts([DEFAULT_COMPANY_ACCOUNT]);
-    const cleaned = raw
-      .filter(
-        (a) =>
-          !LEGACY_DEMO_EMAILS.includes(a.email.toLowerCase()) &&
-          !LEGACY_NAME_RE.test(`${a.name} ${a.handle}`)
-      )
-      .map(normalizeCompanyAvatar);
-    const hasCompany = cleaned.some(
-      (a) => a.email.toLowerCase() === DEFAULT_COMPANY_ACCOUNT.email.toLowerCase()
+    const raw = loadSavedAccounts();
+    const cleaned = raw.filter(
+      (a) =>
+        a.email.toLowerCase() !== DEFAULT_COMPANY_ACCOUNT.email.toLowerCase() &&
+        !LEGACY_DEMO_EMAILS.includes(a.email.toLowerCase()) &&
+        !LEGACY_NAME_RE.test(`${a.name} ${a.handle}`)
     );
-    const merged = hasCompany ? cleaned : [DEFAULT_COMPANY_ACCOUNT, ...cleaned];
-    if (merged.length !== raw.length || merged.some((a, idx) => a !== raw[idx])) {
-      saveSavedAccounts(merged);
+    if (cleaned.length !== raw.length) {
+      saveSavedAccounts(cleaned);
     }
-    return merged;
+    return cleaned;
   });
   const [userVideos, setUserVideos] = useState<VideoItem[]>(() => {
     const raw = loadUserVideos();
