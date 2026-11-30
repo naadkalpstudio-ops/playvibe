@@ -197,6 +197,18 @@ export default function App() {
   const [isWatchFullscreen, setIsWatchFullscreen] = useState(false);
   const isOnline = useOnlineStatus();
 
+  const [showSplash, setShowSplash] = useState(true);
+  const [fadeSplash, setFadeSplash] = useState(false);
+
+  useEffect(() => {
+    const fadeTimer = setTimeout(() => setFadeSplash(true), 2500);
+    const hideTimer = setTimeout(() => setShowSplash(false), 3000);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(hideTimer);
+    };
+  }, []);
+
   const showAppToast = useCallback((msg: string) => {
     setAppToast(msg);
     window.setTimeout(() => setAppToast(''), 2500);
@@ -373,7 +385,7 @@ export default function App() {
 
   const publicVideos = useMemo(() => allVideosAllVis.filter(isPubliclyVisible), [allVideosAllVis]);
   const publicVibes = useMemo(() => allVibesAllVis.filter(isPubliclyVisible), [allVibesAllVis]);
-    const creatorsList = useMemo<CreatorChannel[]>(() => {
+      const creatorsList = useMemo<CreatorChannel[]>(() => {
     const base = Object.values(CREATOR_CHANNELS).map((ch) => {
       if (user && (user.id === ch.id || user.handle.toLowerCase() === ch.handle.toLowerCase())) {
         return {
@@ -518,7 +530,43 @@ export default function App() {
   const existingHandles = useMemo(() => creatorsList.map((c) => c.handle), [creatorsList]);
 
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col relative overflow-hidden">
+      {showSplash && (
+        <div
+          className={`fixed inset-0 z-[11000] flex flex-col items-center justify-center bg-[#090D16] transition-all duration-500 ease-out ${
+            fadeSplash ? 'opacity-0 scale-105 pointer-events-none' : 'opacity-100 scale-100'
+          }`}
+        >
+          <div className="relative flex items-center justify-center w-40 h-40 animate-pulse">
+            <div className="absolute inset-0 bg-gradient-to-tr from-[#00D2FF] via-[#8B5CF6] to-[#EC4899] opacity-30 blur-2xl rounded-full" />
+            <img
+              src="/1000118350.png"
+              alt="PlayVibe Logo"
+              className="relative z-10 w-32 h-32 rounded-[2.5rem] object-cover border-2 border-[#8b5cf630] shadow-[0_0_50px_rgba(139,92,246,0.5)]"
+              onError={(e) => {
+                e.currentTarget.src = PLAYVIBE_COMPANY_LOGO_SVG;
+              }}
+            />
+          </div>
+
+          <div className="mt-8 text-center px-4">
+            <h1 className="text-4xl font-extrabold tracking-wider bg-clip-text text-transparent bg-gradient-to-r from-[#00D2FF] via-[#8B5CF6] to-[#EC4899] drop-shadow-[0_2px_15px_rgba(139,92,246,0.4)]">
+              PLAYVIBE
+            </h1>
+            <p className="mt-2 text-sm font-medium tracking-widest uppercase text-slate-400 opacity-90 animate-pulse">
+              Watch, Vibe & Create
+            </p>
+          </div>
+
+          <div className="absolute bottom-10 flex flex-col items-center">
+            <div className="w-8 h-[2px] bg-gradient-to-r from-[#00D2FF] to-[#EC4899] rounded-full animate-bounce mb-2" />
+            <span className="text-[10px] tracking-widest text-slate-500 uppercase font-semibold">
+              Loading App...
+            </span>
+          </div>
+        </div>
+      )}
+
       {!isWatchFullscreen && (
         <TopHeader
           user={user}
@@ -723,8 +771,7 @@ export default function App() {
           />
         )}
       </main>
-
-      {watchTarget && (
+          {watchTarget && (
         <WatchView
           video={watchTarget.video}
           relatedVideos={publicVideos.filter((v) => v.id !== watchTarget.video.id)}
@@ -901,7 +948,7 @@ export default function App() {
 
       <MenuDrawer
         open={menuOpen}
-        use        user={user}
+        user={user}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         onClose={() => setMenuOpen(false)}
@@ -1037,6 +1084,4 @@ export default function App() {
       )}
     </div>
   );
-        }
-
-                    
+          }
