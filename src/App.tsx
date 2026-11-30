@@ -34,7 +34,6 @@ import {
   SEED_VIDEOS,
 } from './data/seed';
 import {
-  AlertLevel,
   AppSettings,
   AppTab,
   CategoryType,
@@ -47,7 +46,6 @@ import {
   ReactionsState,
   UserSession,
   VibePostItem,
-  VibePostReply,
   VideoItem,
 } from './types';
 import {
@@ -75,11 +73,8 @@ import {
   OwnerModerationState,
   removeOfflineDownload,
   saveCommentsMap,
-  saveLiveMetrics,
-  saveMediaBlob,
   saveNotifications,
   saveOwnerAds,
-  saveOwnerModeration,
   savePlaylists,
   saveReactions,
   saveSavedAccounts,
@@ -88,7 +83,6 @@ import {
   saveUserVideos,
   saveVibePosts,
   saveVibeTubeStudioUrl,
-  wasExplicitlySignedOut,
 } from './utils/db';
 
 function isPubliclyVisible(v: VideoItem): boolean {
@@ -100,99 +94,74 @@ function isPubliclyVisible(v: VideoItem): boolean {
   return true;
 }
 
-const LEGACY_DEMO_EMAILS = ['amhpbGlob21ldmxvZ3NAZ21haWwuY29t', 'YWFyYXYucGxheXZpYmVAZ21haWwuY29t'].map(
-  (x) => atob(x)
-);
-const LEGACY_NAME_RE = new RegExp(`${atob('amhpbGk=')}|${atob('YWFyYXY=')}`, 'i');
-const CUSTOM_THUMB_IDS_KEY = 'playvibe_custom_thumb_ids';
+const PV_ACTIVE_BACKUP_KEY = 'playvibe_active_user_v2';
+const PV_ACCOUNTS_BACKUP_KEY = 'playvibe_saved_accounts_v2';
 
-function loadCustomThumbIds(): string[] {
+function readInitialUser(): UserSession | null {
+  const primary = loadUser();
+  if (primary && primary.email) return primary;
   try {
-    const raw = localStorage.getItem(CUSTOM_THUMB_IDS_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
+    const raw = localStorage.getItem(PV_ACTIVE_BACKUP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as UserSession;
+      if (parsed?.email) {
+        saveUser(parsed);
+        return parsed;
+      }
+    }
   } catch {
-    return [];
+    // ignore
   }
+  return null;
 }
 
-const normalizeCompanyAvatar = (acc: UserSession): UserSession =>
-  acc.id === 'ch-playvibe-studio' && acc.avatar.includes('pvLogoGrad')
-    ? { ...acc, avatar: DEFAULT_COMPANY_ACCOUNT.avatar }
-    : acc;
+function readInitialSavedAccounts(): UserSession[] {
+  const primary = loadSavedAccounts();
+  let backup: UserSession[] = [];
+  try {
+    const raw = localStorage.getItem(PV_ACCOUNTS_BACKUP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) backup = parsed;
+    }
+  } catch {
+    // ignore
+  }
+  const map = new Map<string, UserSession>();
+  [...backup, ...primary].forEach((acc) => {
+    if (acc?.email) map.set(acc.email.toLowerCase(), acc);
+  });
+  const merged = Array.from(map.values());
+  if (merged.length > 0) saveSavedAccounts(merged);
+  return merged;
+}
 
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => getTheme());
-    const [user, setUser] = useState<UserSession | null>(() => {
-    const u = loadUser();
-    if (
-      u &&
-      (u.email.toLowerCase() === DEFAULT_COMPANY_ACCOUNT.email.toLowerCase() ||
-        LEGACY_DEMO_EMAILS.includes(u.email.toLowerCase()) ||
-        LEGACY_NAME_RE.test(`${u.name} ${u.handle}`))
-    ) {
-      saveUser(null);
-      return null;
-    }
-    return u;
-  });
-  const [savedAccounts, setSavedAccounts] = useState<UserSession[]>(() => {
-    const raw = loadSavedAccounts();
-    const cleaned = raw.filter(
-      (a) =>
-        a.email.toLowerCase() !== DEFAULT_COMPANY_ACCOUNT.email.toLowerCase() &&
-        !LEGACY_DEMO_EMAILS.includes(a.email.toLowerCase()) &&
-        !LEGACY_NAME_RE.test(`${a.name} ${a.handle}`)
-    );
-    if (cleaned.length !== raw.length) {
-      saveSavedAccounts(cleaned);
-    }
-    return cleaned;
-  });
-  const [userVideos, setUserVideos] = useState<VideoItem[]>(() => {
-    const raw = loadUserVideos();
-    const cleaned = raw.filter(
-      (v) => !LEGACY_NAME_RE.test(`${v.channelName} ${v.channelHandle} ${v.title} ${v.ownerEmail || ''}`)
-    );
-    if (cleaned.length !== raw.length) saveUserVideos(cleaned);
-    return cleaned;
-  });
-  const [customThumbIds, setCustomThumbIds] = useState<string[]>(() => loadCustomThumbIds());
+  const [user, setUser] = useState<UserSession | null>(() => readInitialUser());
+  const [savedAccounts, setSavedAccounts] = useState<UserSession[]>(() => readInitialSavedAccounts());
+  const [userVideos, setUserVideos] = useState<VideoItem[]>(() => loadUserVideos());
   const [hydratedUrls, setHydratedUrls] = useState<
     Record<string, { videoUrl?: string; thumbUrl?: string; soundUrl?: string }>
   >({});
   const [offlineDownloads, setOfflineDownloads] = useState<VideoItem[]>(() =>
-    loadOfflineDownloads(loadUser()?.id)
+    loadOfflineDownloads(readInitialUser()?.id)
   );
   const [vibePosts, setVibePosts] = useState<VibePostItem[]>(() => loadVibePosts());
   const [hydratedPostImages, setHydratedPostImages] = useState<Record<string, string>>({});
-
-  const [commentsMap, setCommentsMap] = useState<Record<string, CommentItem[]>>(() => {
-    const loaded = loadCommentsMap(SEED_COMMENTS);
-    const cleaned: Record<string, CommentItem[]> = {};
-    let changed = false;
-    for (const [vid, list] of Object.entries(loaded)) {
-      if (LEGACY_NAME_RE.test(vid)) {
-        changed = true;
-        continue;
-      }
-      const filtered = list.filter((c) => !LEGACY_NAME_RE.test(`${c.authorName} ${c.authorHandle} ${c.text}`));
-      if (filtered.length !== list.length) changed = true;
-      cleaned[vid] = filtered;
-    }
-    if (changed) saveCommentsMap(cleaned);
-    return cleaned;
-  });
+  const [commentsMap, setCommentsMap] = useState<Record<string, CommentItem[]>>(() =>
+    loadCommentsMap(SEED_COMMENTS)
+  );
   const [reactions, setReactions] = useState<ReactionsState>(() => loadReactions());
   const [playlists, setPlaylists] = useState<PlaylistItem[]>(() => loadPlaylists());
   const [ownerAds, setOwnerAds] = useState<OwnerAdSettings>(() => loadOwnerAds());
-  const [ownerModeration, setOwnerModeration] = useState<OwnerModerationState>(() => loadOwnerModeration());
-  const [liveMetrics, setLiveMetrics] = useState<LiveMetricsState>(() => loadLiveMetrics());
+  const [ownerModeration] = useState<OwnerModerationState>(() => loadOwnerModeration());
+  const [liveMetrics] = useState<LiveMetricsState>(() => loadLiveMetrics());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     loadNotifications(SEED_NOTIFICATIONS)
   );
 
-  // Navigation & Active Views
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [youSection, setYouSection] = useState<YouSection>('menu');
   const [selectedCategory, setSelectedCategory] = useState<CategoryType>('All');
@@ -206,7 +175,6 @@ export default function App() {
   const [initialVibeId, setInitialVibeId] = useState<string | null>(null);
   const [channelViewTarget, setChannelViewTarget] = useState<{ channelId: string; handle: string } | null>(null);
 
-  // Modals & Drawers
   const [signInModal, setSignInModal] = useState<{ open: boolean; reason?: string }>({ open: false });
   const [uploadState, setUploadState] = useState<{
     open: boolean;
@@ -214,7 +182,7 @@ export default function App() {
     prefillAudio?: string;
     duetWith?: string;
   }>({ open: false, mode: 'short' });
-  const [liveBroadcastOpen, setLiveBroadcastOpen] = useState(false);
+  const [liveModalOpen, setLiveModalOpen] = useState(false);
   const [vibePostModalOpen, setVibePostModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeSubPage, setActiveSubPage] = useState<'settings' | null>(null);
@@ -233,88 +201,46 @@ export default function App() {
   const [isWatchFullscreen, setIsWatchFullscreen] = useState(false);
   const isOnline = useOnlineStatus();
 
-  const showAppToast = (msg: string) => {
+  const showAppToast = useCallback((msg: string) => {
     setAppToast(msg);
-    window.setTimeout(() => setAppToast(''), 2300);
-  };
+    window.setTimeout(() => setAppToast(''), 2500);
+  }, []);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
 
-  // Deep-link URL support (?v=<videoId> or ?c=<handle>)
   useEffect(() => {
+    saveUser(user);
     try {
-      const params = new URLSearchParams(window.location.search);
-      const vParam = params.get('v');
-      const cParam = params.get('c');
-      const pool = [...loadUserVideos(), ...SEED_VIDEOS, ...SEED_VIBES];
-      if (vParam) {
-        const target = pool.find((item) => item.id === vParam);
-        if (target) {
-          if (target.type === 'short' || target.isShort) {
-            setInitialVibeId(target.id);
-            setActiveTab('vibes');
-          } else {
-            setWatchTarget({ video: target });
-            setIsMiniPlayer(false);
-          }
-          return;
-        }
-      }
-      if (cParam) {
-        const cleanHandle = cParam.replace(/^@/, '').toLowerCase();
-        const ch = Object.values(CREATOR_CHANNELS).find(
-          (c) => c.handle.toLowerCase() === cleanHandle
-        );
-        if (ch) {
-          setChannelViewTarget({ channelId: ch.id, handle: ch.handle });
-          return;
-        }
-        const vidCh = pool.find((item) => item.channelHandle.toLowerCase() === cleanHandle);
-        if (vidCh) {
-          setChannelViewTarget({ channelId: vidCh.channelId, handle: vidCh.channelHandle });
-        }
+      if (user) {
+        localStorage.setItem(PV_ACTIVE_BACKUP_KEY, JSON.stringify(user));
+      } else {
+        localStorage.removeItem(PV_ACTIVE_BACKUP_KEY);
       }
     } catch {
-      // ignore invalid URL params
+      // ignore
     }
-  }, []);
+  }, [user]);
 
-  // Scheduled Video Auto-Publisher (checks every 15s)
   useEffect(() => {
-    const checkSchedules = () => {
-      const now = Date.now();
-      let changed = false;
-      const updated = userVideos.map((v) => {
-        if (v.visibility === 'Schedule ⏰' && v.scheduledAt) {
-          const schedMs = Date.parse(v.scheduledAt);
-          if (!Number.isNaN(schedMs) && now >= schedMs) {
-            changed = true;
-            return { ...v, visibility: 'Public 🌐' as const, publishedAt: 'Just now' };
-          }
-        }
-        return v;
-      });
-      if (changed) {
-        setUserVideos(updated);
-        saveUserVideos(updated);
-      }
-    };
-    checkSchedules();
-    const timer = window.setInterval(checkSchedules, 15000);
-    return () => window.clearInterval(timer);
-  }, [userVideos]);
-
-  // Hydrate IndexedDB blobs across reloads (videos, custom thumbnails, & local sound tracks)
+    saveSavedAccounts(savedAccounts);
+    try {
+      localStorage.setItem(PV_ACCOUNTS_BACKUP_KEY, JSON.stringify(savedAccounts));
+    } catch {
+      // ignore
+    }
+  }, [savedAccounts]);
   useEffect(() => {
     let cancelled = false;
     const hydrate = async () => {
       const updates: Record<string, { videoUrl?: string; thumbUrl?: string; soundUrl?: string }> = {};
       for (const item of userVideos) {
-        if (item.hasLocalBlob) {
-          const blob = await getMediaBlob(`video_${item.id}`);
-          if (blob) updates[item.id] = { ...(updates[item.id] || {}), videoUrl: URL.createObjectURL(blob) };
+        const blob =
+          (item.hasLocalBlob ? await getMediaBlob(`video_${item.id}`) : null) ||
+          (await getMediaBlob(`offline_clip_${item.id}`));
+        if (blob) {
+          updates[item.id] = { ...(updates[item.id] || {}), videoUrl: URL.createObjectURL(blob) };
         }
         if (item.hasLocalThumbBlob) {
           const tBlob = await getMediaBlob(`thumb_${item.id}`);
@@ -325,42 +251,35 @@ export default function App() {
           if (sBlob) updates[item.id] = { ...(updates[item.id] || {}), soundUrl: URL.createObjectURL(sBlob) };
         }
       }
-      for (const tid of customThumbIds) {
-        if (!updates[tid]?.thumbUrl) {
-          const tBlob = await getMediaBlob(`thumb_${tid}`);
-          if (tBlob) updates[tid] = { ...(updates[tid] || {}), thumbUrl: URL.createObjectURL(tBlob) };
-        }
-      }
       if (!cancelled && Object.keys(updates).length > 0) {
         setHydratedUrls((prev) => ({ ...prev, ...updates }));
       }
     };
-    hydrate();
+    void hydrate();
     return () => {
       cancelled = true;
     };
-  }, [userVideos.length, customThumbIds.length]);
+  }, [userVideos]);
 
   const resolvedUserVideos = useMemo(
     () =>
       userVideos.map((v) => {
         const rawUrl = hydratedUrls[v.id]?.videoUrl || v.videoUrl;
-        const safeUrl = rawUrl.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/')
-          ? 'https://media.w3.org/2010/05/sintel/trailer.mp4'
-          : rawUrl;
+        const resolvedThumb = hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl || v.thumbnail || '';
         return {
           ...v,
           type: v.type || (v.isShort ? 'short' : 'long'),
           isShort: v.type ? v.type === 'short' : Boolean(v.isShort),
-          videoUrl: safeUrl,
-          thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl,
+          visibility: v.visibility || ('Public 🌐' as const),
+          videoUrl: rawUrl,
+          thumbnail: resolvedThumb,
+          thumbnailUrl: resolvedThumb,
           shortSoundUrl: hydratedUrls[v.id]?.soundUrl || v.shortSoundUrl,
         };
       }),
     [userVideos, hydratedUrls]
   );
 
-  // Hydrate Vibe Post photo blobs from IndexedDB across reloads
   useEffect(() => {
     let cancelled = false;
     const hydratePostImages = async () => {
@@ -368,9 +287,7 @@ export default function App() {
       for (const post of vibePosts) {
         if (post.hasLocalImageBlob && !hydratedPostImages[post.id]) {
           const blob = await getMediaBlob(`vibepost_${post.id}`);
-          if (blob) {
-            updates[post.id] = URL.createObjectURL(blob);
-          }
+          if (blob) updates[post.id] = URL.createObjectURL(blob);
         }
       }
       if (!cancelled && Object.keys(updates).length > 0) {
@@ -381,7 +298,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vibePosts.length]);
+  }, [vibePosts, hydratedPostImages]);
 
   const resolvedVibePosts = useMemo(
     () =>
@@ -392,7 +309,6 @@ export default function App() {
     [vibePosts, hydratedPostImages]
   );
 
-  // Hydrate offline downloaded video blobs per signed-in user
   useEffect(() => {
     let cancelled = false;
     const items = loadOfflineDownloads(user?.id);
@@ -401,9 +317,7 @@ export default function App() {
       const updates: Record<string, { videoUrl?: string }> = {};
       for (const item of items) {
         const blobUrl = await getOfflineVideoBlobUrl(user?.id, item.id);
-        if (blobUrl) {
-          updates[item.id] = { videoUrl: blobUrl };
-        }
+        if (blobUrl) updates[item.id] = { videoUrl: blobUrl };
       }
       if (!cancelled && Object.keys(updates).length > 0) {
         setHydratedUrls((prev) => {
@@ -420,7 +334,6 @@ export default function App() {
     };
   }, [user?.id]);
 
-  // Merge user uploads + seed videos with strict type separation ('long' vs 'short')
   const allVideosAllVis = useMemo(() => {
     const raw = [
       ...resolvedUserVideos.filter((v) => v.type === 'long' && !v.isShort),
@@ -434,7 +347,8 @@ export default function App() {
         isShort: false,
         views: v.views + (liveMetrics.viewIncrements[v.id] || 0),
         videoUrl: hydratedUrls[v.id]?.videoUrl || v.videoUrl,
-        thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl,
+        thumbnail: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl || v.thumbnail,
+        thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl || v.thumbnail,
         isFeatured: ownerModeration.featuredVideoIds.includes(v.id),
         channelVerified: ownerModeration.verifiedChannelIds.includes(v.channelId) || v.channelVerified,
       }))
@@ -443,8 +357,8 @@ export default function App() {
 
   const allVibesAllVis = useMemo(() => {
     const raw = [
-      ...resolvedUserVideos.filter((v) => v.type === 'short' && v.isShort),
-      ...SEED_VIBES.filter((v) => v.type === 'short' && v.isShort),
+      ...resolvedUserVideos.filter((v) => v.type === 'short' || v.isShort),
+      ...SEED_VIBES.filter((v) => v.type === 'short' || v.isShort),
     ];
     return raw
       .filter((v) => !ownerModeration.removedVideoIds.includes(v.id))
@@ -454,73 +368,12 @@ export default function App() {
         isShort: true,
         views: v.views + (liveMetrics.viewIncrements[v.id] || 0),
         videoUrl: hydratedUrls[v.id]?.videoUrl || v.videoUrl,
-        thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl,
+        thumbnail: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl || v.thumbnail,
+        thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl || v.thumbnail,
         channelVerified: ownerModeration.verifiedChannelIds.includes(v.channelId) || v.channelVerified,
       }));
   }, [resolvedUserVideos, ownerModeration, hydratedUrls, liveMetrics.viewIncrements]);
 
   const publicVideos = useMemo(() => allVideosAllVis.filter(isPubliclyVisible), [allVideosAllVis]);
   const publicVibes = useMemo(() => allVibesAllVis.filter(isPubliclyVisible), [allVibesAllVis]);
-
-  const creatorsList = useMemo<CreatorChannel[]>(() => {
-    const base = Object.values(CREATOR_CHANNELS).map((ch) => {
-      // Sync live updates if user is signed in as this channel
-      if (user && (user.id === ch.id || user.handle.toLowerCase() === ch.handle.toLowerCase())) {
-        return {
-          ...ch,
-          name: user.name,
-          handle: user.handle,
-          avatar: user.avatar,
-          bannerUrl: user.bannerUrl || ch.bannerUrl,
-          bio: user.channelBio || ch.bio,
-          links: user.channelLinks || ch.links,
-          followers: ch.followers + (liveMetrics.viberDeltas[ch.id] || 0),
-          verified: ownerModeration.verifiedChannelIds.includes(ch.id) || user.verified,
-        };
-      }
-      return {
-        ...ch,
-        followers: ch.followers + (liveMetrics.viberDeltas[ch.id] || 0),
-        verified: ownerModeration.verifiedChannelIds.includes(ch.id) || ch.verified,
-      };
-    });
-
-    if (
-      user &&
-      !base.some(
-        (c) => c.id === user.id || c.handle.toLowerCase() === user.handle.toLowerCase()
-      )
-    ) {
-      base.unshift({
-        id: user.id,
-        name: user.name,
-        handle: user.handle,
-        avatar: user.avatar,
-        bannerUrl: user.bannerUrl || '/src/assets/images/thumb_vlog_travel_1795574919273.jpg',
-        bio: user.channelBio || 'Creating on PlayVibe.',
-        links: user.channelLinks || [],
-        verified: ownerModeration.verifiedChannelIds.includes(user.id) || user.verified,
-        followers: (user.vibeCount || 0) + (liveMetrics.viberDeltas[user.id] || 0),
-      });
-    }
-    return base;
-  }, [user, ownerModeration.verifiedChannelIds, liveMetrics.viberDeltas]);
-
-  const resolvedChannelProfile = useMemo<CreatorChannel | null>(() => {
-    if (!channelViewTarget) return null;
-    const found = creatorsList.find(
-      (c) =>
-        c.id === channelViewTarget.channelId ||
-        c.handle.toLowerCase() === channelViewTarget.handle.toLowerCase()
-    );
-    if (found) return found;
-    const vidMatch = [...allVideosAllVis, ...allVibesAllVis].find(
-      (v) =>
-        v.channelId === channelViewTarget.channelId ||
-        v.channelHandle.toLowerCase() === channelViewTarget.handle.toLowerCase()
-    );
-    return {
-      id: channelViewTarget.channelId,
-      name: vidMatch?.channelName || channelViewTarget.handle,
-      handle: channelViewTarget.handle,
-      avatar: vidMatch?.channelAvatar || makeChannelAvatar(channelViewTarget.handle, '#00D2FF', 
+  
