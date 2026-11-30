@@ -5,7 +5,6 @@ import { ChannelCardModal, ChannelPassTarget } from './components/ChannelCardMod
 import { ChannelEditModal } from './components/ChannelEditModal';
 import { ChannelProfileView } from './components/ChannelProfileView';
 import { HomeFeed } from './components/HomeFeed';
-import { LiveBroadcastModal } from './components/LiveBroadcastModal';
 import { MenuDrawer } from './components/MenuDrawer';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { OwnerAdModal } from './components/OwnerAdModal';
@@ -18,7 +17,6 @@ import { SignInModal } from './components/SignInModal';
 import { TopHeader } from './components/TopHeader';
 import { TrendingModal } from './components/TrendingModal';
 import { CreateStudioMode, UploadModal } from './components/UploadModal';
-import { VibePostModal } from './components/VibePostModal';
 import { VibesFeed } from './components/VibesFeed';
 import { VibingTab } from './components/VibingTab';
 import { WatchView } from './components/WatchView';
@@ -34,7 +32,6 @@ import {
   SEED_VIDEOS,
 } from './data/seed';
 import {
-  AlertLevel,
   AppSettings,
   AppTab,
   CategoryType,
@@ -47,7 +44,6 @@ import {
   ReactionsState,
   UserSession,
   VibePostItem,
-  VibePostReply,
   VideoItem,
 } from './types';
 import {
@@ -75,11 +71,8 @@ import {
   OwnerModerationState,
   removeOfflineDownload,
   saveCommentsMap,
-  saveLiveMetrics,
-  saveMediaBlob,
   saveNotifications,
   saveOwnerAds,
-  saveOwnerModeration,
   savePlaylists,
   saveReactions,
   saveSavedAccounts,
@@ -99,18 +92,8 @@ function isPubliclyVisible(v: VideoItem): boolean {
   return true;
 }
 
-const CUSTOM_THUMB_IDS_KEY = 'playvibe_custom_thumb_ids';
 const PV_ACTIVE_BACKUP_KEY = 'playvibe_active_user_v2';
 const PV_ACCOUNTS_BACKUP_KEY = 'playvibe_saved_accounts_v2';
-
-function loadCustomThumbIds(): string[] {
-  try {
-    const raw = localStorage.getItem(CUSTOM_THUMB_IDS_KEY);
-    return raw ? (JSON.parse(raw) as string[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 function readInitialUser(): UserSession | null {
   const primary = loadUser();
@@ -156,7 +139,6 @@ export default function App() {
   const [user, setUser] = useState<UserSession | null>(() => readInitialUser());
   const [savedAccounts, setSavedAccounts] = useState<UserSession[]>(() => readInitialSavedAccounts());
   const [userVideos, setUserVideos] = useState<VideoItem[]>(() => loadUserVideos());
-  const [customThumbIds, setCustomThumbIds] = useState<string[]>(() => loadCustomThumbIds());
   const [hydratedUrls, setHydratedUrls] = useState<
     Record<string, { videoUrl?: string; thumbUrl?: string; soundUrl?: string }>
   >({});
@@ -165,21 +147,19 @@ export default function App() {
   );
   const [vibePosts, setVibePosts] = useState<VibePostItem[]>(() => loadVibePosts());
   const [hydratedPostImages, setHydratedPostImages] = useState<Record<string, string>>({});
-
   const [commentsMap, setCommentsMap] = useState<Record<string, CommentItem[]>>(() =>
     loadCommentsMap(SEED_COMMENTS)
   );
   const [reactions, setReactions] = useState<ReactionsState>(() => loadReactions());
   const [playlists, setPlaylists] = useState<PlaylistItem[]>(() => loadPlaylists());
   const [ownerAds, setOwnerAds] = useState<OwnerAdSettings>(() => loadOwnerAds());
-  const [ownerModeration, setOwnerModeration] = useState<OwnerModerationState>(() => loadOwnerModeration());
-  const [liveMetrics, setLiveMetrics] = useState<LiveMetricsState>(() => loadLiveMetrics());
+  const [ownerModeration] = useState<OwnerModerationState>(() => loadOwnerModeration());
+  const [liveMetrics] = useState<LiveMetricsState>(() => loadLiveMetrics());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     loadNotifications(SEED_NOTIFICATIONS)
   );
 
-  // Navigation & Active Views
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [youSection, setYouSection] = useState<YouSection>('menu');
   const [selectedCategory, setSelectedCategory] = useState<CategoryType>('All');
@@ -193,7 +173,6 @@ export default function App() {
   const [initialVibeId, setInitialVibeId] = useState<string | null>(null);
   const [channelViewTarget, setChannelViewTarget] = useState<{ channelId: string; handle: string } | null>(null);
 
-  // Modals & Drawers
   const [signInModal, setSignInModal] = useState<{ open: boolean; reason?: string }>({ open: false });
   const [uploadState, setUploadState] = useState<{
     open: boolean;
@@ -201,8 +180,6 @@ export default function App() {
     prefillAudio?: string;
     duetWith?: string;
   }>({ open: false, mode: 'short' });
-  const [liveBroadcastOpen, setLiveBroadcastOpen] = useState(false);
-  const [vibePostModalOpen, setVibePostModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeSubPage, setActiveSubPage] = useState<'settings' | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -229,7 +206,6 @@ export default function App() {
     applyTheme(theme);
   }, [theme]);
 
-  // Persist user & savedAccounts automatically whenever changed
   useEffect(() => {
     saveUser(user);
     try {
@@ -252,32 +228,6 @@ export default function App() {
     }
   }, [savedAccounts]);
 
-  // Scheduled Video Auto-Publisher
-  useEffect(() => {
-    const checkSchedules = () => {
-      const now = Date.now();
-      let changed = false;
-      const updated = userVideos.map((v) => {
-        if (v.visibility === 'Schedule ⏰' && v.scheduledAt) {
-          const schedMs = Date.parse(v.scheduledAt);
-          if (!Number.isNaN(schedMs) && now >= schedMs) {
-            changed = true;
-            return { ...v, visibility: 'Public 🌐' as const, publishedAt: 'Just now' };
-          }
-        }
-        return v;
-      });
-      if (changed) {
-        setUserVideos(updated);
-        saveUserVideos(updated);
-      }
-    };
-    checkSchedules();
-    const timer = window.setInterval(checkSchedules, 15000);
-    return () => window.clearInterval(timer);
-  }, [userVideos]);
-
-  // Hydrate IndexedDB blobs across reloads (videos, offline 15s-30s clips, thumbnails, sounds)
   useEffect(() => {
     let cancelled = false;
     const hydrate = async () => {
@@ -298,12 +248,6 @@ export default function App() {
           if (sBlob) updates[item.id] = { ...(updates[item.id] || {}), soundUrl: URL.createObjectURL(sBlob) };
         }
       }
-      for (const tid of customThumbIds) {
-        if (!updates[tid]?.thumbUrl) {
-          const tBlob = await getMediaBlob(`thumb_${tid}`);
-          if (tBlob) updates[tid] = { ...(updates[tid] || {}), thumbUrl: URL.createObjectURL(tBlob) };
-        }
-      }
       if (!cancelled && Object.keys(updates).length > 0) {
         setHydratedUrls((prev) => ({ ...prev, ...updates }));
       }
@@ -312,22 +256,19 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [userVideos.length, customThumbIds.length]);
+  }, [userVideos]);
 
   const resolvedUserVideos = useMemo(
     () =>
       userVideos.map((v) => {
         const rawUrl = hydratedUrls[v.id]?.videoUrl || v.videoUrl;
-        const safeUrl = rawUrl.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/')
-          ? 'https://media.w3.org/2010/05/sintel/trailer.mp4'
-          : rawUrl;
         const resolvedThumb = hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl || v.thumbnail || '';
         return {
           ...v,
           type: v.type || (v.isShort ? 'short' : 'long'),
           isShort: v.type ? v.type === 'short' : Boolean(v.isShort),
           visibility: v.visibility || ('Public 🌐' as const),
-          videoUrl: safeUrl,
+          videoUrl: rawUrl,
           thumbnail: resolvedThumb,
           thumbnailUrl: resolvedThumb,
           shortSoundUrl: hydratedUrls[v.id]?.soundUrl || v.shortSoundUrl,
@@ -336,7 +277,6 @@ export default function App() {
     [userVideos, hydratedUrls]
   );
 
-  // Hydrate Vibe Post photo blobs
   useEffect(() => {
     let cancelled = false;
     const hydratePostImages = async () => {
@@ -355,7 +295,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vibePosts.length]);
+  }, [vibePosts, hydratedPostImages]);
 
   const resolvedVibePosts = useMemo(
     () =>
@@ -366,7 +306,6 @@ export default function App() {
     [vibePosts, hydratedPostImages]
   );
 
-  // Hydrate offline downloaded video blobs per signed-in user
   useEffect(() => {
     let cancelled = false;
     const items = loadOfflineDownloads(user?.id);
@@ -392,7 +331,6 @@ export default function App() {
     };
   }, [user?.id]);
 
-  // Merge user uploads + seed videos
   const allVideosAllVis = useMemo(() => {
     const raw = [
       ...resolvedUserVideos.filter((v) => v.type === 'long' && !v.isShort),
@@ -529,4 +467,68 @@ export default function App() {
     });
   }, []);
 
-  const handleAddAccount = useCallback((added: Use
+  const handleAddAccount = useCallback((added: UserSession) => {
+    setSavedAccounts((prev) => {
+      const map = new Map<string, UserSession>();
+      [...prev, added].forEach((a) => {
+        if (a?.email) map.set(a.email.toLowerCase(), a);
+      });
+      return Array.from(map.values());
+    });
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setUser(null);
+    showAppToast('Signed out');
+  }, [showAppToast]);
+
+  const handlePublishVideo = useCallback(
+    (incoming: VideoItem) => {
+      const publishedItem: VideoItem = {
+        ...incoming,
+        channelId: user?.id || incoming.channelId || 'ch-creator',
+        channelName: user?.name || incoming.channelName || 'PlayVibe Creator',
+        channelHandle: user?.handle || incoming.channelHandle || 'playvibecreator',
+        channelAvatar: user?.avatar || incoming.channelAvatar || PLAYVIBE_COMPANY_LOGO_SVG,
+        ownerEmail: user?.email || incoming.ownerEmail,
+        visibility: 'Public 🌐',
+        type: incoming.isShort ? 'short' : 'long',
+        isShort: Boolean(incoming.isShort),
+        thumbnail: incoming.thumbnail || incoming.thumbnailUrl || '',
+        thumbnailUrl: incoming.thumbnailUrl || incoming.thumbnail || '',
+      };
+
+      setUserVideos((prev) => {
+        const next = [publishedItem, ...prev.filter((v) => v.id !== publishedItem.id)];
+        saveUserVideos(next);
+        return next;
+      });
+
+      if (publishedItem.isShort) {
+        setInitialVibeId(publishedItem.id);
+        setActiveTab('vibes');
+      } else {
+        setActiveTab('home');
+      }
+      showAppToast('Published Publicly on PlayVibe! 🚀');
+    },
+    [user, showAppToast]
+  );
+
+  const t = getTranslation(settings.language);
+  const existingHandles = useMemo(() => creatorsList.map((c) => c.handle), [creatorsList]);
+
+  return (
+    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col">
+      {!isWatchFullscreen && (
+        <TopHeader
+          user={user}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onOpenSignIn={() => setSignInModal({ open: true })}
+          onOpenNotifications={() => setNotifOpen(true)}
+          unreadCount={notifications.filter((n) => !n.read).length}
+          onOpenMenu={() => setMenuOpen(true)}
+ 
