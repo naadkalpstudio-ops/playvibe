@@ -376,4 +376,689 @@ export default function App() {
 
   const publicVideos = useMemo(() => allVideosAllVis.filter(isPubliclyVisible), [allVideosAllVis]);
   const publicVibes = useMemo(() => allVibesAllVis.filter(isPubliclyVisible), [allVibesAllVis]);
+    const creatorsList = useMemo<CreatorChannel[]>(() => {
+    const base = Object.values(CREATOR_CHANNELS).map((ch) => {
+      if (user && (user.id === ch.id || user.handle.toLowerCase() === ch.handle.toLowerCase())) {
+        return {
+          ...ch,
+          name: user.name,
+          handle: user.handle,
+          avatar: user.avatar,
+          bannerUrl: user.bannerUrl || ch.bannerUrl,
+          bio: user.channelBio || ch.bio,
+          links: user.channelLinks || ch.links,
+          followers: ch.followers + (liveMetrics.viberDeltas[ch.id] || 0),
+          verified: ownerModeration.verifiedChannelIds.includes(ch.id) || user.verified,
+        };
+      }
+      return {
+        ...ch,
+        followers: ch.followers + (liveMetrics.viberDeltas[ch.id] || 0),
+        verified: ownerModeration.verifiedChannelIds.includes(ch.id) || ch.verified,
+      };
+    });
+
+    for (const acc of savedAccounts) {
+      if (!base.some((c) => c.id === acc.id || c.handle.toLowerCase() === acc.handle.toLowerCase())) {
+        base.unshift({
+          id: acc.id,
+          name: acc.name,
+          handle: acc.handle,
+          avatar: acc.avatar,
+          bannerUrl: acc.bannerUrl || DEFAULT_COMPANY_ACCOUNT.bannerUrl || '',
+          bio: acc.channelBio || 'Creating on PlayVibe.',
+          links: acc.channelLinks || [],
+          verified: ownerModeration.verifiedChannelIds.includes(acc.id) || acc.verified,
+          followers: (acc.vibeCount || 0) + (liveMetrics.viberDeltas[acc.id] || 0),
+        });
+      }
+    }
+
+    if (
+      user &&
+      !base.some((c) => c.id === user.id || c.handle.toLowerCase() === user.handle.toLowerCase())
+    ) {
+      base.unshift({
+        id: user.id,
+        name: user.name,
+        handle: user.handle,
+        avatar: user.avatar,
+        bannerUrl: user.bannerUrl || DEFAULT_COMPANY_ACCOUNT.bannerUrl || '',
+        bio: user.channelBio || 'Creating on PlayVibe.',
+        links: user.channelLinks || [],
+        verified: ownerModeration.verifiedChannelIds.includes(user.id) || user.verified,
+        followers: (user.vibeCount || 0) + (liveMetrics.viberDeltas[user.id] || 0),
+      });
+    }
+    return base;
+  }, [user, savedAccounts, ownerModeration.verifiedChannelIds, liveMetrics.viberDeltas]);
+
+  const resolvedChannelProfile = useMemo<CreatorChannel | null>(() => {
+    if (!channelViewTarget) return null;
+    const found = creatorsList.find(
+      (c) =>
+        c.id === channelViewTarget.channelId ||
+        c.handle.toLowerCase() === channelViewTarget.handle.toLowerCase()
+    );
+    if (found) return found;
+    const vidMatch = [...allVideosAllVis, ...allVibesAllVis].find(
+      (v) =>
+        v.channelId === channelViewTarget.channelId ||
+        v.channelHandle.toLowerCase() === channelViewTarget.handle.toLowerCase()
+    );
+    return {
+      id: channelViewTarget.channelId,
+      name: vidMatch?.channelName || channelViewTarget.handle,
+      handle: channelViewTarget.handle,
+      avatar: vidMatch?.channelAvatar || makeChannelAvatar(channelViewTarget.handle, '#00D2FF', '#8B5CF6'),
+      bannerUrl: DEFAULT_COMPANY_ACCOUNT.bannerUrl || '',
+      bio: 'PlayVibe Creator Channel.',
+      verified: false,
+      followers: 1,
+    };
+  }, [channelViewTarget, creatorsList, allVideosAllVis, allVibesAllVis]);
+
+  const handleSelectAccount = useCallback((selected: UserSession) => {
+    setUser(selected);
+    setSavedAccounts((prev) => {
+      const map = new Map<string, UserSession>();
+      [...prev, selected].forEach((a) => {
+        if (a?.email) map.set(a.email.toLowerCase(), a);
+      });
+      return Array.from(map.values());
+    });
+  }, []);
+
+  const handleAddAccount = useCallback((added: UserSession) => {
+    setSavedAccounts((prev) => {
+      const map = new Map<string, UserSession>();
+      [...prev, added].forEach((a) => {
+        if (a?.email) map.set(a.email.toLowerCase(), a);
+      });
+      return Array.from(map.values());
+    });
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setUser(null);
+    showAppToast('Signed out');
+  }, [showAppToast]);
+
+  const handlePublishVideo = useCallback(
+    (incoming: VideoItem) => {
+      const publishedItem: VideoItem = {
+        ...incoming,
+        channelId: user?.id || incoming.channelId || 'ch-creator',
+        channelName: user?.name || incoming.channelName || 'PlayVibe Creator',
+        channelHandle: user?.handle || incoming.channelHandle || 'playvibecreator',
+        channelAvatar: user?.avatar || incoming.channelAvatar || PLAYVIBE_COMPANY_LOGO_SVG,
+        ownerEmail: user?.email || incoming.ownerEmail,
+        visibility: 'Public 🌐',
+        type: incoming.isShort ? 'short' : 'long',
+        isShort: Boolean(incoming.isShort),
+        thumbnail: incoming.thumbnail || incoming.thumbnailUrl || '',
+        thumbnailUrl: incoming.thumbnailUrl || incoming.thumbnail || '',
+      };
+
+      setUserVideos((prev) => {
+        const next = [publishedItem, ...prev.filter((v) => v.id !== publishedItem.id)];
+        saveUserVideos(next);
+        return next;
+      });
+
+      if (publishedItem.isShort) {
+        setInitialVibeId(publishedItem.id);
+        setActiveTab('vibes');
+      } else {
+        setActiveTab('home');
+      }
+      showAppToast('Published Publicly on PlayVibe! 🚀');
+    },
+    [user, showAppToast]
+  );
+
+  const t = getTranslation(settings.language);
+  const existingHandles = useMemo(() => creatorsList.map((c) => c.handle), [creatorsList]);
+  return (
+    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col relative overflow-hidden">
+      {!isWatchFullscreen && (
+        <TopHeader
+          user={user}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onOpenSignIn={() => setSignInModal({ open: true })}
+          onOpenNotifications={() => setNotifOpen(true)}
+          unreadCount={notifications.filter((n) => !n.read).length}
+          onOpenMenu={() => setMenuOpen(true)}
+          onOpenTrending={() => setTrendingOpen(true)}
+          isOnline={isOnline}
+        />
+      )}
+
+      <main className="flex-1 pb-20">
+        {activeSubPage === 'settings' ? (
+          <SettingsView
+            settings={settings}
+            theme={theme}
+            onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onUpdateSettings={(next) => {
+              setSettings(next);
+              saveSettings(next);
+            }}
+            onClearCache={async () => {
+              await clearAppCache();
+              showAppToast('Cache cleared');
+            }}
+            onBack={() => setActiveSubPage(null)}
+          />
+        ) : channelViewTarget && resolvedChannelProfile ? (
+          <ChannelProfileView
+            channel={resolvedChannelProfile}
+            videos={[...publicVideos, ...publicVibes].filter(
+              (v) =>
+                v.channelId === resolvedChannelProfile.id ||
+                v.channelHandle.toLowerCase() === resolvedChannelProfile.handle.toLowerCase()
+            )}
+            vibePosts={resolvedVibePosts.filter(
+              (p) => p.channelHandle.toLowerCase() === resolvedChannelProfile.handle.toLowerCase()
+            )}
+            currentUser={user}
+            isVibing={reactions.vibedChannels.includes(resolvedChannelProfile.id)}
+            onToggleVibe={() => {
+              if (!user) {
+                setSignInModal({ open: true, reason: 'subscribe to this channel' });
+                return;
+              }
+              setReactions((prev) => {
+                const exists = prev.vibedChannels.includes(resolvedChannelProfile.id);
+                const next = {
+                  ...prev,
+                  vibedChannels: exists
+                    ? prev.vibedChannels.filter((id) => id !== resolvedChannelProfile.id)
+                    : [...prev.vibedChannels, resolvedChannelProfile.id],
+                };
+                saveReactions(next);
+                return next;
+              });
+            }}
+            onEditChannel={() => setChannelEditOpen(true)}
+            onSelectVideo={(vid) => {
+              if (vid.isShort) {
+                setInitialVibeId(vid.id);
+                setChannelViewTarget(null);
+                setActiveTab('vibes');
+              } else {
+                setWatchTarget({ video: vid });
+                setIsMiniPlayer(false);
+              }
+            }}
+            onBack={() => setChannelViewTarget(null)}
+          />
+        ) : activeTab === 'home' ? (
+          <HomeFeed
+            videos={publicVideos}
+            vibes={publicVibes}
+            vibePosts={resolvedVibePosts}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+            searchQuery={searchQuery}
+            ownerAds={ownerAds}
+            onSelectVideo={(vid) => {
+              setWatchTarget({ video: vid });
+              setIsMiniPlayer(false);
+            }}
+            onSelectVibe={(vibe) => {
+              setInitialVibeId(vibe.id);
+              setActiveTab('vibes');
+            }}
+            onOpenChannel={(channelId, handle) => setChannelViewTarget({ channelId, handle })}
+            onShareVideo={(vid) => setShareVideoTarget(vid)}
+            onSaveToPlaylist={(vidId) => setPlaylistPickerVideoId(vidId)}
+            onDownloadOffline={async (vid) => {
+              await cacheVideoOffline(user?.id, vid);
+              setOfflineDownloads(loadOfflineDownloads(user?.id));
+              showAppToast('Saved for Offline Playback!');
+            }}
+          />
+        ) : activeTab === 'vibes' ? (
+          <VibesFeed
+            vibes={publicVibes}
+            initialVibeId={initialVibeId}
+            user={user}
+            reactions={reactions}
+            commentsMap={commentsMap}
+            onRequireSignIn={(reason) => setSignInModal({ open: true, reason })}
+            onToggleLike={(id) => {
+              setReactions((prev) => {
+                const exists = prev.likedVideos.includes(id);
+                const next = {
+                  ...prev,
+                  likedVideos: exists ? prev.likedVideos.filter((x) => x !== id) : [...prev.likedVideos, id],
+                };
+                saveReactions(next);
+                return next;
+              });
+            }}
+            onToggleVibeChannel={(chId) => {
+              setReactions((prev) => {
+                const exists = prev.vibedChannels.includes(chId);
+                const next = {
+                  ...prev,
+                  vibedChannels: exists ? prev.vibedChannels.filter((x) => x !== chId) : [...prev.vibedChannels, chId],
+                };
+                saveReactions(next);
+                return next;
+              });
+            }}
+            onAddComment={(vidId, text) => {
+              const item: CommentItem = {
+                id: `c-${Date.now()}`,
+                authorName: user?.name || 'Guest Viewer',
+                authorHandle: user?.handle || 'viewer',
+                authorAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
+                text,
+                createdAt: 'Just now',
+                likes: 0,
+              };
+              setCommentsMap((prev) => {
+                const next = { ...prev, [vidId]: [item, ...(prev[vidId] || [])] };
+                saveCommentsMap(next);
+                return next;
+              });
+            }}
+            onOpenCreateWithAudio={(audioTitle) =>
+              setUploadState({ open: true, mode: 'short', prefillAudio: audioTitle })
+            }
+            onOpenDuet={(handle) => setUploadState({ open: true, mode: 'short', duetWith: handle })}
+            onOpenChannel={(channelId, handle) => setChannelViewTarget({ channelId, handle })}
+            onShareVideo={(vid) => setShareVideoTarget(vid)}
+          />
+        ) : activeTab === 'vibing' ? (
+          <VibingTab
+            creators={creatorsList}
+            vibedChannelIds={reactions.vibedChannels}
+            videos={[...publicVideos, ...publicVibes]}
+            onOpenChannel={(channelId, handle) => setChannelViewTarget({ channelId, handle })}
+            onSelectVideo={(vid) => {
+              if (vid.isShort) {
+                setInitialVibeId(vid.id);
+                setActiveTab('vibes');
+              } else {
+                setWatchTarget({ video: vid });
+                setIsMiniPlayer(false);
+              }
+            }}
+          />
+        ) : (
+          <YouTab
+            user={user}
+            section={youSection}
+            onChangeSection={setYouSection}
+            userVideos={resolvedUserVideos}
+            offlineDownloads={offlineDownloads}
+            playlists={playlists}
+            likedVideos={[...publicVideos, ...publicVibes].filter((v) => reactions.likedVideos.includes(v.id))}
+            onOpenSignIn={() => setSignInModal({ open: true })}
+            onOpenChannel={() => {
+              if (user) setChannelViewTarget({ channelId: user.id, handle: user.handle });
+            }}
+            onOpenEditChannel={() => setChannelEditOpen(true)}
+            onOpenStudio={() => setPlayVibeStudioOpen(true)}
+            onOpenUpload={(m) => setUploadState({ open: true, mode: m })}
+            onSelectVideo={(vid) => {
+              if (vid.isShort) {
+                setInitialVibeId(vid.id);
+                setActiveTab('vibes');
+              } else {
+                setWatchTarget({ video: vid });
+                setIsMiniPlayer(false);
+              }
+            }}
+            onRemoveOffline={async (vidId) => {
+              await removeOfflineDownload(user?.id, vidId);
+              setOfflineDownloads(loadOfflineDownloads(user?.id));
+              showAppToast('Removed from offline storage');
+            }}
+            onOpenSettings={() => setActiveSubPage('settings')}
+          />
+        )}
+      </main>
+             {watchTarget && (
+        <WatchView
+          video={watchTarget.video}
+          relatedVideos={publicVideos.filter((v) => v.id !== watchTarget.video.id)}
+          user={user}
+          isMini={isMiniPlayer}
+          startAtSec={watchTarget.startAtSec}
+          initialOpenComments={watchTarget.openComments}
+          reactions={reactions}
+          comments={commentsMap[watchTarget.video.id] || []}
+          ownerAds={ownerAds}
+          onMinimize={() => setIsMiniPlayer(true)}
+          onExpand={() => setIsMiniPlayer(false)}
+          onClose={() => {
+            setWatchTarget(null);
+            setIsMiniPlayer(false);
+            setIsWatchFullscreen(false);
+          }}
+          onFullscreenChange={setIsWatchFullscreen}
+          onSelectRelated={(vid) => setWatchTarget({ video: vid })}
+          onToggleLike={() => {
+            const id = watchTarget.video.id;
+            setReactions((prev) => {
+              const exists = prev.likedVideos.includes(id);
+              const next = {
+                ...prev,
+                likedVideos: exists ? prev.likedVideos.filter((x) => x !== id) : [...prev.likedVideos, id],
+              };
+              saveReactions(next);
+              return next;
+            });
+          }}
+          onToggleVibeChannel={() => {
+            const chId = watchTarget.video.channelId;
+            setReactions((prev) => {
+              const exists = prev.vibedChannels.includes(chId);
+              const next = {
+                ...prev,
+                vibedChannels: exists ? prev.vibedChannels.filter((x) => x !== chId) : [...prev.vibedChannels, chId],
+              };
+              saveReactions(next);
+              return next;
+            });
+          }}
+          onAddComment={(text) => {
+            const vidId = watchTarget.video.id;
+            const item: CommentItem = {
+              id: `c-${Date.now()}`,
+              authorName: user?.name || 'Guest Viewer',
+              authorHandle: user?.handle || 'viewer',
+              authorAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
+              text,
+              createdAt: 'Just now',
+              likes: 0,
+            };
+            setCommentsMap((prev) => {
+              const next = { ...prev, [vidId]: [item, ...(prev[vidId] || [])] };
+              saveCommentsMap(next);
+              return next;
+            });
+          }}
+          onOpenChannel={(channelId, handle) => {
+            setIsMiniPlayer(true);
+            setChannelViewTarget({ channelId, handle });
+          }}
+          onShare={() => setShareVideoTarget(watchTarget.video)}
+          onSavePlaylist={() => setPlaylistPickerVideoId(watchTarget.video.id)}
+          onDownloadOffline={async () => {
+            await cacheVideoOffline(user?.id, watchTarget.video);
+            setOfflineDownloads(loadOfflineDownloads(user?.id));
+            showAppToast('Saved for Offline Playback!');
+          }}
+        />
+      )}
+
+      {!isWatchFullscreen && (
+        <BottomNav
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            setActiveSubPage(null);
+            setChannelViewTarget(null);
+            setActiveTab(tab);
+          }}
+          onOpenCreate={() => {
+            if (!user) {
+              setSignInModal({ open: true, reason: 'create and publish videos' });
+              return;
+            }
+            setUploadState({ open: true, mode: 'short' });
+          }}
+          labels={{
+            home: t.home,
+            vibes: t.vibes,
+            create: t.create,
+            vibing: t.vibing,
+            you: t.you,
+          }}
+        />
+      )}
+
+      <SignInModal
+        open={signInModal.open}
+        reason={signInModal.reason}
+        currentUser={user}
+        savedAccounts={savedAccounts}
+        existingHandles={existingHandles}
+        onClose={() => setSignInModal({ open: false })}
+        onSelectAccount={handleSelectAccount}
+        onAddAccount={handleAddAccount}
+        onSignOut={handleSignOut}
+      />
+
+      <UploadModal
+        open={uploadState.open}
+        mode={uploadState.mode}
+        user={user}
+        allVibes={publicVibes}
+        prefillAudio={uploadState.prefillAudio}
+        duetWith={uploadState.duetWith}
+        onSelectMode={(m) => setUploadState((prev) => ({ ...prev, mode: m }))}
+        onClose={() => setUploadState((prev) => ({ ...prev, open: false }))}
+        onPublish={handlePublishVideo}
+        onPublishLive={handlePublishVideo}
+        onPublishPost={(post) => {
+          setVibePosts((prev) => {
+            const next = [post, ...prev];
+            saveVibePosts(next);
+            return next;
+          });
+          showAppToast('Vibe Post Published!');
+        }}
+        onToast={showAppToast}
+      />
+
+      <LiveBroadcastModal
+        open={liveModalOpen}
+        user={user}
+        onClose={() => setLiveModalOpen(false)}
+        onPublishLive={handlePublishVideo}
+      />
+
+      <VibePostModal
+        open={vibePostModalOpen}
+        user={user}
+        onClose={() => setVibePostModalOpen(false)}
+        onPublishPost={(post) => {
+          setVibePosts((prev) => {
+            const next = [post, ...prev];
+            saveVibePosts(next);
+            return next;
+          });
+          showAppToast('Vibe Post Published!');
+        }}
+      />
+
+      <ChannelEditModal
+        open={channelEditOpen}
+        user={user}
+        existingHandles={existingHandles}
+        onClose={() => setChannelEditOpen(false)}
+        onSave={(updated) => {
+          handleSelectAccount(updated);
+          showAppToast('Channel updated & saved!');
+        }}
+      />
+
+      <PlayVibeStudioModal
+        open={playVibeStudioOpen}
+        user={user}
+        videos={resolvedUserVideos}
+        liveStudioUrl={liveStudioUrl}
+        onSaveLiveStudioUrl={(url) => {
+          setLiveStudioUrl(url);
+          saveVibeTubeStudioUrl(url);
+        }}
+        onClose={() => setPlayVibeStudioOpen(false)}
+        onDeleteVideo={async (vidId) => {
+          await deleteMediaBlob(`video_${vidId}`);
+          await deleteMediaBlob(`thumb_${vidId}`);
+          setUserVideos((prev) => {
+            const next = prev.filter((v) => v.id !== vidId);
+            saveUserVideos(next);
+            return next;
+          });
+          showAppToast('Video deleted');
+        }}
+        onUpdateVideo={(updatedVid) => {
+          setUserVideos((prev) => {
+            const next = prev.map((v) => (v.id === updatedVid.id ? updatedVid : v));
+            saveUserVideos(next);
+            return next;
+          });
+          showAppToast('Video updated!');
+        }}
+      />
+
+      <MenuDrawer
+        open={menuOpen}
+        user={user}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onClose={() => setMenuOpen(false)}
+        onOpenSignIn={() => {
+          setMenuOpen(false);
+          setSignInModal({ open: true });
+        }}
+        onOpenChannel={() => {
+          setMenuOpen(false);
+          if (user) setChannelViewTarget({ channelId: user.id, handle: user.handle });
+        }}
+        onOpenStudio={() => {
+          setMenuOpen(false);
+          setPlayVibeStudioOpen(true);
+        }}
+        onOpenSettings={() => {
+          setMenuOpen(false);
+          setActiveSubPage('settings');
+        }}
+        onOpenOwnerAds={() => {
+          setMenuOpen(false);
+          setOwnerAdOpen(true);
+        }}
+        onOpenPolicy={(p) => {
+          setMenuOpen(false);
+          setPolicyModal(p);
+        }}
+        onShareApp={() => {
+          setMenuOpen(false);
+          setShareAppOpen(true);
+        }}
+      />
+
+      <NotificationsDrawer
+        open={notifOpen}
+        notifications={notifications}
+        onClose={() => setNotifOpen(false)}
+        onMarkAllRead={() => {
+          const next = notifications.map((n) => ({ ...n, read: true }));
+          setNotifications(next);
+          saveNotifications(next);
+        }}
+      />
+
+      <TrendingModal
+        open={trendingOpen}
+        videos={[...publicVideos, ...publicVibes]}
+        onClose={() => setTrendingOpen(false)}
+        onSelectVideo={(vid) => {
+          setTrendingOpen(false);
+          if (vid.isShort) {
+            setInitialVibeId(vid.id);
+            setActiveTab('vibes');
+          } else {
+            setWatchTarget({ video: vid });
+            setIsMiniPlayer(false);
+          }
+        }}
+      />
+
+      <OwnerAdModal
+        open={ownerAdOpen}
+        settings={ownerAds}
+        onClose={() => setOwnerAdOpen(false)}
+        onSave={(next) => {
+          setOwnerAds(next);
+          saveOwnerAds(next);
+          showAppToast('Ad settings saved!');
+        }}
+      />
+
+      <PolicyModal type={policyModal} onClose={() => setPolicyModal(null)} />
+
+      {shareVideoTarget && (
+        <ShareSheetModal
+          open={true}
+          title={shareVideoTarget.title}
+          url={`${window.location.origin}/?v=${shareVideoTarget.id}`}
+          onClose={() => setShareVideoTarget(null)}
+        />
+      )}
+
+      {shareAppOpen && (
+        <ShareSheetModal
+          open={true}
+          title="PlayVibe — Watch, Vibe & Create"
+          url={window.location.origin}
+          onClose={() => setShareAppOpen(false)}
+        />
+      )}
+
+      {playlistPickerVideoId && (
+        <SavePlaylistModal
+          open={true}
+          playlists={playlists}
+          videoId={playlistPickerVideoId}
+          onClose={() => setPlaylistPickerVideoId(null)}
+          onTogglePlaylist={(plId) => {
+            const next = playlists.map((p) => {
+              if (p.id !== plId) return p;
+              const has = p.videoIds.includes(playlistPickerVideoId);
+              return {
+                ...p,
+                videoIds: has
+                  ? p.videoIds.filter((id) => id !== playlistPickerVideoId)
+                  : [...p.videoIds, playlistPickerVideoId],
+              };
+            });
+            setPlaylists(next);
+            savePlaylists(next);
+          }}
+          onCreatePlaylist={(name) => {
+            const newPl: PlaylistItem = {
+              id: `pl-${Date.now()}`,
+              name,
+              videoIds: [playlistPickerVideoId],
+            };
+            const next = [...playlists, newPl];
+            setPlaylists(next);
+            savePlaylists(next);
+          }}
+        />
+      )}
+
+      {channelPassTarget && (
+        <ChannelCardModal target={channelPassTarget} onClose={() => setChannelPassTarget(null)} />
+      )}
+
+      {appToast && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[100] px-4 py-2 rounded-full bg-gradient-to-r from-[#00D2FF] via-[#8B5CF6] to-[#EC4899] text-white text-xs font-extrabold shadow-2xl">
+          {appToast}
+        </div>
+      )}
+    </div>
+  );
+                                    }
+                                      
   
