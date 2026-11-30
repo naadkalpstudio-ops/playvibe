@@ -19,6 +19,8 @@ export const PLAYVIBE_COMPANY_LOGO_SVG =
     </svg>`
   );
 
+export const VIBETUBE_COMPANY_LOGO_SVG = PLAYVIBE_COMPANY_LOGO_SVG;
+
 export function makeChannelAvatar(label: string, c1 = '#FF00A0', c2 = '#00D2FF'): string {
   const ch = (label || 'P').trim().charAt(0).toUpperCase() || 'P';
   return (
@@ -38,14 +40,28 @@ export function makeChannelAvatar(label: string, c1 = '#FF00A0', c2 = '#00D2FF')
   );
 }
 
-export const BrandLogo: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md' }) => {
+export interface BrandLogoProps {
+  size?: 'sm' | 'md' | 'lg';
+  showText?: boolean;
+  className?: string;
+}
+
+export const BrandLogo: React.FC<BrandLogoProps> = ({
+  size = 'md',
+  showText = true,
+  className = '',
+}) => {
   const boxClass =
-    size === 'sm' ? 'w-8 h-8 rounded-xl' : size === 'lg' ? 'w-14 h-14 rounded-2xl' : 'w-9 h-9 rounded-xl';
+    size === 'sm'
+      ? 'w-8 h-8 rounded-xl'
+      : size === 'lg'
+        ? 'w-14 h-14 rounded-2xl'
+        : 'w-9 h-9 rounded-xl';
   const textClass =
     size === 'sm' ? 'text-base' : size === 'lg' ? 'text-2xl' : 'text-lg';
 
   return (
-    <div className="inline-flex items-center gap-2 select-none">
+    <div className={`inline-flex items-center gap-2 select-none ${className}`}>
       <div
         className={`${boxClass} overflow-hidden bg-black border border-purple-500/40 shadow-[0_0_15px_rgba(139,92,246,0.45)] flex items-center justify-center shrink-0`}
       >
@@ -58,11 +74,15 @@ export const BrandLogo: React.FC<{ size?: 'sm' | 'md' | 'lg' }> = ({ size = 'md'
           }}
         />
       </div>
-      <span
-        className={`${textClass} font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-[#FF00A0] via-[#8B5CF6] to-[#00D2FF]`}
-      >
-        PlayVibe
-      </span>
+      {showText && (
+        <span
+          className={`${textClass} font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-[#FF00A0] via-[#8B5CF6] to-[#00D2FF]`}
+        >
+          PlayVibe
+        </span>
+      )}
     </div>
   );
 };
+
+export default BrandLogo;
