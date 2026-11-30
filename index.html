@@ -1,55 +1,75 @@
 <!doctype html>
-<html lang="en" class="dark" style="background-color:#0D1021;color:#F8FAFC;">
+<html lang="en" class="dark">
   <head>
-    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6340314743650996"
-     crossorigin="anonymous"></script>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>PlayVibe — Stream Videos &amp; Vibes</title>
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
-    
-    <meta name="description" content="PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass." />
-    <meta property="og:title" content="PlayVibe — Stream Videos &amp; Vibes" />
-    <meta property="og:description" content="PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass." />
-    <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#0D1021" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="PlayVibe" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-    <script>
-      (function () {
-        try {
-          var theme = localStorage.getItem('playvibe_theme');
-          if (!theme) {
-            localStorage.setItem('playvibe_theme', 'dark');
-            theme = 'dark';
-          }
-          var root = document.documentElement;
-          if (theme === 'light') {
-            root.classList.remove('dark');
-            root.style.backgroundColor = '#F8FAFC';
-            root.style.color = '#0F172A';
-          } else {
-            root.classList.add('dark');
-            root.style.backgroundColor = '#0D1021';
-            root.style.color = '#F8FAFC';
-          }
-        } catch (e) {
-          document.documentElement.classList.add('dark');
-          document.documentElement.style.backgroundColor = '#0D1021';
-        }
-      })();
-    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#090D16" />
+    <title>PlayVibe — Watch, Vibe & Create</title>
+    <link rel="icon" type="image/png" href="/1000118350.png" />
+    <link rel="apple-touch-icon" href="/1000118350.png" />
+    <style>
+      #pv-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        background: #090D16;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        transition: opacity 0.45s ease, transform 0.45s ease;
+      }
+      #pv-splash.hide {
+        opacity: 0;
+        transform: scale(1.04);
+        pointer-events: none;
+      }
+      #pv-splash img {
+        width: 128px;
+        height: 128px;
+        border-radius: 34px;
+        object-fit: cover;
+        box-shadow: 0 0 45px rgba(139, 92, 246, 0.55);
+      }
+      #pv-splash h1 {
+        margin: 22px 0 6px;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 32px;
+        font-weight: 900;
+        letter-spacing: 2px;
+        background: linear-gradient(90deg, #00D2FF, #8B5CF6, #EC4899);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      #pv-splash p {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 3px;
+        text-transform: uppercase;
+        color: #94A3B8;
+      }
+    </style>
   </head>
-  <body style="background-color:#0D1021;color:#F8FAFC;margin:0;padding:0;">
+  <body class="bg-[#090D16] text-slate-100">
+    <div id="pv-splash">
+      <img src="/1000118350.png" alt="PlayVibe" />
+      <h1>PLAYVIBE</h1>
+      <p>Watch, Vibe &amp; Create</p>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          var s = document.getElementById('pv-splash');
+          if (s) {
+            s.classList.add('hide');
+            setTimeout(function () { s.remove(); }, 500);
+          }
+        }, 2500);
+      });
+    </script>
   </body>
 </html>
