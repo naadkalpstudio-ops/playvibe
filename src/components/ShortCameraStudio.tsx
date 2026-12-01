@@ -455,7 +455,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
       }
       rafRef.current = requestAnimationFrame(renderFrame);
     };
-    renderFrame();re
+    renderFrame();
 
     let recStream: MediaStream | null = null;
     const capFn = (canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }).captureStream;
@@ -466,7 +466,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
       }
     }
 
-    if (recStream && typeof MediaRecorder !== 'undefined') {if
+    if (recStream && typeof MediaRecorder !== 'undefined') {
       try {
         const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
           ? 'video/webm;codecs=vp9,opus'
