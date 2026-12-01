@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#090D16" />
     <title>PlayVibe — Watch, Vibe &amp; Create</title>
+    <script>
+      (function () {
+        try {
+          for (var i = localStorage.length - 1; i >= 0; i--) {
+            var k = localStorage.key(i);
+            if (!k) continue;
+            var raw = localStorage.getItem(k);
+            if (!raw) continue;
+            var val = JSON.parse(raw);
+            var isArrayKey = /videos|vibes|accounts|posts|playlists|notifications|downloads|history/i.test(k);
+            if (isArrayKey && !Array.isArray(val)) {
+              localStorage.removeItem(k);
+            }
+          }
+        } catch (e) {
+          try { localStorage.clear(); } catch (_) {}
+        }
+      })();
+    </script>
     <style>
       @keyframes pvFloat3D {
         0%, 100% {
@@ -109,7 +128,8 @@
         var box = document.getElementById('pv-err-box');
         if (box) {
           box.style.display = 'block';
-          box.innerHTML = '<strong style="color:#fff;font-size:14px;">App Runtime Error:</strong><br/><br/>' + String(msg);
+          box.innerHTML = '<strong style="color:#fff;font-size:14px;">App Runtime Error:</strong><br/><br/>' + String(msg) +
+            '<br/><br/><button onclick="localStorage.clear();location.reload();" style="background:#EC4899;color:#fff;border:none;padding:10px 16px;border-radius:10px;font-weight:bold;">Reset &amp; Reload App</button>';
         }
       }
       window.addEventListener('error', function (e) {
