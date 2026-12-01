@@ -508,7 +508,18 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   </p>
                 )}
               </div>
-              <button
+                            <button
                 type="submit"
                 disabled={!handleCheck.valid}
-                className="w-full h-10 rounded-xl pv-gradient-bg disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-cyan-500
+                className="w-full h-10 rounded-xl pv-gradient-bg disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-[#00D2FF]/20 hover:opacity-95 transition flex items-center justify-center gap-1.5"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Save &amp; Switch to This Account
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
