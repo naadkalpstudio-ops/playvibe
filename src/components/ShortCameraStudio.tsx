@@ -147,8 +147,9 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [clipDurationSec, setClipDurationSec] = useState<15 | 30 | 60>(15);
   const [speed, setSpeed] = useState<0.5 | 1 | 2>(1);
 
-  const [faceCleanLevel, setFaceCleanLevel] = useState<0 | 1 | 2>(1);
-  const [portraitBlurLevel, setPortraitBlurLevel] = useState<0 | 1 | 2>(0);
+  // iPhone Portrait Blur + Google Face Clean + 25+ World Filters
+  const [faceCleanLevel, setFaceCleanLevel] = useState<0 | 1 | 2>(1); // 0=Off, 1=Google Clean, 2=Pro Glow
+  const [portraitBlurLevel, setPortraitBlurLevel] = useState<0 | 1 | 2>(0); // 0=Off, 1=Soft Bokeh, 2=iPhone Pro DSLR
   const [activeFilter, setActiveFilter] = useState<string>('normal');
   const [activeEffect, setActiveEffect] = useState<ProEffectId>('Original');
   const [effectsBarOpen, setEffectsBarOpen] = useState(false);
@@ -157,6 +158,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [isRecording, setIsRecording] = useState(false);
   const [recordElapsed, setRecordElapsed] = useState(0);
 
+  // Sound Drawer
   const [soundDrawerOpen, setSoundDrawerOpen] = useState(false);
   const [soundTab, setSoundTab] = useState<'library' | 'saved' | 'phone'>('library');
   const [soundLangFilter, setSoundLangFilter] = useState<SoundLangCategory>('All');
@@ -165,6 +167,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [localSoundFile, setLocalSoundFile] = useState<File | null>(null);
   const [previewingSoundId, setPreviewingSoundId] = useState<string | null>(null);
 
+  // Review & Direct Public Publish State
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [reviewUrl, setReviewUrl] = useState('');
   const [coverDataUrl, setCoverDataUrl] = useState('');
@@ -173,6 +176,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const [offlinePreviewReady, setOfflinePreviewReady] = useState(true);
   const [publishing, setPublishing] = useState(false);
 
+  // Mobile Back Button Exit / Draft Sheet
   const [exitPromptOpen, setExitPromptOpen] = useState(false);
   const [draftSavedBanner, setDraftSavedBanner] = useState(false);
 
@@ -198,7 +202,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const savedSoundsList = useMemo(() => {
     const seen = new Set<string>();
     const list: { id: string; title: string; creator: string; url: string; durationLabel: string }[] = [];
-    for (const v of Array.isArray(allVibes) ? allVibes : []) {
+    for (const v of allVibes) {
       const sTitle = v.shortSoundTitle || v.audioTitle;
       const sUrl = v.shortSoundUrl || v.videoUrl;
       if (sTitle && sUrl && !seen.has(sTitle.toLowerCase())) {
@@ -358,8 +362,10 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
     const parts: string[] = [];
     const preset = WORLD_FILTERS.find((f) => f.id === activeFilter);
     if (preset && preset.css !== 'none') parts.push(preset.css);
+    // Google Pixel Face Clean / Skin Smooth simulation
     if (faceCleanLevel === 1) parts.push('brightness(1.06) contrast(0.97) saturate(1.06)');
     if (faceCleanLevel === 2) parts.push('brightness(1.12) contrast(0.95) saturate(1.12) sepia(0.08)');
+    // Pro Effects
     if (activeEffect === 'Color Blast 🎨') parts.push('saturate(1.85) contrast(1.12)');
     if (activeEffect === 'Soft Dream 🌸') parts.push('brightness(1.1) contrast(0.94) saturate(1.2)');
     if (activeEffect === 'Pixel Pro Glow 💎') parts.push('brightness(1.08) contrast(1.14) saturate(1.28)');
@@ -456,15 +462,4 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
     if (typeof capFn === 'function') {
       recStream = capFn.call(canvas, 24);
       if (streamRef.current) {
-        streamRef.current.getAudioTracks().forEach((tr) => recStream?.addTrack(tr));
-      }
-    } else {
-      recStream = streamRef.current;
-    }
-
-    if (!recStream) return;
-
-    const mimeType = pickSupportedMimeType();
-    let recorder: MediaRecorder;
-    try {
-      recorder = mimeType ? new MediaRecorder(recStream, { mimeType }) : new MediaRecorder(recStream
+                streamRef.current.getAudioTracks().forEach((tr) => recStream
