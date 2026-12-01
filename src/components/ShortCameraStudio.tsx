@@ -462,4 +462,361 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
     if (typeof capFn === 'function') {
       recStream = capFn.call(canvas, 24);
       if (streamRef.current) {
-        streamRef.current.getAudioTracks().forEach((tr) => recStream?.addTra
+                streamRef.current.getAudioTracks().forEach((tr) => recStream?.addTrack(tr));
+      }
+    }
+
+    if (recStream && typeof MediaRecorder !== 'undefined') {
+      try {
+        const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+          ? 'video/webm;codecs=vp9,opus'
+          : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : '';
+        const recorder = mimeType
+          ? new MediaRecorder(recStream, { mimeType })
+          : new MediaRecorder(recStream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            chunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = () => {
+          const blob = new Blob(chunksRef.current, { type: mimeType || 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          finishAndOpenReview(blob, url);
+        };
+
+        recorder.start(250);
+        setIsRecording(true);
+        setElapsedSec(0);
+        recordTickRef.current = window.setInterval(() => {
+          setElapsedSec((prev) => {
+            if (prev + 1 >= maxDurationSec) {
+              stopRecording();
+              return maxDurationSec;
+            }
+            return prev + 1;
+          });
+        }, 1000);
+        return;
+      } catch {
+        // fallback timer below
+      }
+    }
+
+    setIsRecording(true);
+    setElapsedSec(0);
+    recordTickRef.current = window.setInterval(() => {
+      setElapsedSec((prev) => {
+        if (prev + 1 >= maxDurationSec) {
+          finishAndOpenReview(null, '');
+          return maxDurationSec;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+  }, [facingMode, maxDurationSec, finishAndOpenReview, stopRecording]);
+
+  const handleToggleRecord = () => {
+    if (countdown > 0) return;
+    if (isRecording) {
+      stopRecording();
+      return;
+    }
+    if (timerDelay > 0) {
+      setCountdown(timerDelay);
+      let left = timerDelay;
+      const cd = window.setInterval(() => {
+        left -= 1;
+        setCountdown(left);
+        if (left <= 0) {
+          window.clearInterval(cd);
+          void beginActualRecording();
+        }
+      }, 1000);
+    } else {
+      void beginActualRecording();
+    }
+  };
+
+  const handleFlipCamera = () => {
+    const next = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(next);
+    if (!isRecording) {
+      void startCamera(next);
+    }
+  };
+
+  const handlePickGalleryFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setRecordedBlob(file);
+    setReviewUrl(URL.createObjectURL(file));
+    stopCameraAndTimers();
+  };
+
+  const handlePublishShort = async () => {
+    const cleanTitle = title.trim() || 'New PlayVibe Short 🔥';
+    const id = `vibe-${Date.now()}`;
+    if (recordedBlob) {
+      await saveMediaBlob(`video_${id}`, recordedBlob);
+    }
+    const newVideo: VideoItem = {
+      id,
+      title: cleanTitle,
+      description: `Created on PlayVibe Shorts Studio • Filter: ${selectedFilter.label}`,
+      channelId: user?.id || 'ch-creator',
+      channelName: user?.name || 'PlayVibe Creator',
+      channelHandle: user?.handle || 'playvibecreator',
+      channelAvatar: user?.avatar || '',
+      ownerEmail: user?.email,
+      views: 1,
+      likes: 1,
+      uploadedAt: 'Just now',
+      duration: formatTimeSec(elapsedSec || 15),
+      category: 'Entertainment',
+      type: 'short',
+      isShort: true,
+      visibility: 'Public 🌐',
+      thumbnail: coverDataUrl || OFFICIAL_HD_THUMBNAILS[0] || '',
+      thumbnailUrl: coverDataUrl || OFFICIAL_HD_THUMBNAILS[0] || '',
+      videoUrl: reviewUrl,
+      hasLocalBlob: Boolean(recordedBlob),
+      shortSoundTitle: selectedSound || prefillAudio || 'Original Sound',
+      duetWithHandle: duetWith,
+    };
+    onPublish(newVideo);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-black text-white flex flex-col">
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="video/*"
+        className="hidden"
+        onChange={handlePickGalleryFile}
+      />
+
+      <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/80 to-transparent z-20">
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSoundPickerOpen((p) => !p)}
+          className="px-3.5 py-1.5 rounded-full bg-white/15 backdrop-blur-md text-xs font-bold flex items-center gap-1.5 max-w-[210px] truncate"
+        >
+          <Music2 className="w-3.5 h-3.5 text-[#00D2FF] shrink-0" />
+          <span className="truncate">{selectedSound || prefillAudio || 'Add Sound'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMaxDurationSec((d) => (d === 15 ? 60 : 15))}
+          className="px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-extrabold"
+        >
+          {maxDurationSec}s
+        </button>
+      </div>
+
+      {soundPickerOpen && (
+        <div className="mx-3 mb-2 p-3 rounded-2xl bg-[#111827]/95 border border-white/15 z-30 max-h-52 overflow-y-auto space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold text-[#00D2FF]">Trending Sounds</span>
+            <button
+              type="button"
+              onClick={() => setSoundPickerOpen(false)}
+              className="text-[11px] text-slate-400"
+            >
+              Close
+            </button>
+          </div>
+          {TRENDING_SOUNDS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => {
+                setSelectedSound(s.title);
+                setSoundPickerOpen(false);
+              }}
+              className="w-full text-left px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs flex items-center justify-between"
+            >
+              <span className="truncate font-semibold">{s.title}</span>
+              <span className="text-[10px] text-slate-400">{s.duration}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="relative flex-1 overflow-hidden flex items-center justify-center bg-slate-950">
+        {reviewUrl ? (
+          <video
+            src={reviewUrl}
+            autoPlay
+            loop
+            playsInline
+            controls
+            style={{ filter: combinedFilterCss }}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <>
+            <video
+              ref={liveVideoRef}
+              autoPlay
+              muted
+              playsInline
+              style={{
+                filter: combinedFilterCss,
+                transform: facingMode === 'user' ? 'scaleX(-1)' : 'none',
+              }}
+              className="w-full h-full object-cover"
+            />
+            {cameraError && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/90 p-6 text-center gap-3">
+                <WifiOff className="w-8 h-8 text-rose-400" />
+                <p className="text-xs text-slate-300">{cameraError}</p>
+                <button
+                  type="button"
+                  onClick={() => galleryInputRef.current?.click()}
+                  className="px-4 py-2 rounded-full bg-gradient-to-r from-[#00D2FF] to-[#8B5CF6] text-xs font-bold"
+                >
+                  Select Video from Gallery
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {countdown > 0 && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/50 z-30">
+            <span className="text-7xl font-black text-white animate-pulse">{countdown}</span>
+          </div>
+        )}
+
+        {!reviewUrl && (
+          <div className="absolute right-3 top-6 flex flex-col gap-3 z-20">
+            <button
+              type="button"
+              onClick={handleFlipCamera}
+              className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimerDelay((t) => (t === 0 ? 3 : t === 3 ? 10 : 0))}
+              className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md flex flex-col items-center justify-center text-[10px] font-bold"
+            >
+              <Timer className="w-4 h-4" />
+              <span>{timerDelay ? `${timerDelay}s` : 'Off'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const idx = PRO_EFFECTS.indexOf(selectedEffect);
+                setSelectedEffect(PRO_EFFECTS[(idx + 1) % PRO_EFFECTS.length]);
+              }}
+              className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center"
+            >
+              <Sparkles className="w-4 h-4 text-amber-300" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {reviewUrl ? (
+        <div className="p-4 bg-[#0B101D] border-t border-white/10 space-y-3 z-20">
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Write a catchy Short title..."
+            className="w-full h-10 px-3 rounded-xl bg-white/10 text-xs text-white placeholder:text-slate-400 outline-none"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setReviewUrl('');
+                setRecordedBlob(null);
+                void startCamera(facingMode);
+              }}
+              className="flex-1 h-10 rounded-xl bg-white/10 text-xs font-bold flex items-center justify-center gap-1.5"
+            >
+              <Trash2 className="w-4 h-4" />
+              Retake
+            </button>
+            <button
+              type="button"
+              onClick={handlePublishShort}
+              className="flex-1 h-10 rounded-xl bg-gradient-to-r from-[#00D2FF] via-[#8B5CF6] to-[#EC4899] text-xs font-extrabold flex items-center justify-center gap-1.5"
+            >
+              <Rocket className="w-4 h-4" />
+              Publish Short
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="p-4 bg-black/90 space-y-3 z-20">
+          <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {WORLD_FILTERS.slice(0, 12).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setSelectedFilter(f)}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                  selectedFilter.id === f.id
+                    ? 'bg-gradient-to-r from-[#00D2FF] to-[#8B5CF6] text-white'
+                    : 'bg-white/10 text-slate-300'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-around">
+            <button
+              type="button"
+              onClick={() => galleryInputRef.current?.click()}
+              className="flex flex-col items-center gap-1 text-[11px] text-slate-300"
+            >
+              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center">
+                <ImagePlus className="w-5 h-5" />
+              </div>
+              <span>Gallery</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleRecord}
+              className={`w-16 h-16 rounded-full border-4 border-white flex items-center justify-center transition ${
+                isRecording ? 'bg-rose-600 scale-95' : 'bg-gradient-to-tr from-[#00D2FF] to-[#EC4899]'
+              }`}
+            >
+              {isRecording ? <Square className="w-6 h-6 fill-white" /> : <Camera className="w-7 h-7" />}
+            </button>
+
+            <div className="w-10 text-center text-xs font-bold text-slate-400">
+              {formatTimeSec(elapsedSec)}
+            </div>
+          </div>
+          {bottomModeBar}
+        </div>
+      )}
+    </div>
+  );
+                }
+
