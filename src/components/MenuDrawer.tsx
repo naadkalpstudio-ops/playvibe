@@ -1,61 +1,451 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Accessibility,
+  ArrowLeft,
+  Ban,
   BarChart3,
-  Bookmark,
+  Bell,
+  BookOpen,
+  Captions,
+  Check,
+  CheckCircle2,
   ChevronRight,
+  Clock,
+  Coins,
+  Copyright,
   Download,
+  Eraser,
+  ExternalLink,
+  FileText,
+  Globe,
+  Headphones,
+  HelpCircle,
   History,
-  LogOut,
-  Pencil,
-  Plus,
-  RefreshCw,
+  Info,
+  ListVideo,
+  Mail,
+  MessageSquare,
+  Monitor,
+  Moon,
+  Scale,
+  Search,
+  Send,
   Settings,
-  Share2,
+  ShieldCheck,
+  Sliders,
+  Smartphone,
+  Sun,
+  ThumbsUp,
+  Trash2,
+  Wifi,
   X,
 } from 'lucide-react';
-import { UserSession } from '../types';
+import {
+  getLanguageLabel,
+  INDIAN_LANGUAGE_OPTIONS,
+  LanguageOption,
+  TranslationMap,
+  WORLD_LANGUAGE_OPTIONS,
+} from '../data/i18n';
+import {
+  APP_GUIDE_LANGUAGES,
+  APP_GUIDE_TRANSLATIONS,
+  GuideLangCode,
+} from '../data/appGuide';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  AppSettings,
+  CaptionSize,
+  CaptionStyle,
+  DownloadQualityOption,
+  FeedPlaybackMode,
+  SleepTimerSelection,
+  UserSession,
+} from '../types';
 import { BrandLogo } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
-import { SmartImage } from './SmartImage';
 import { YouSection } from './YouTab';
 
 interface MenuDrawerProps {
   open: boolean;
   user: UserSession | null;
+  canAccessOwnerPanel?: boolean;
+  theme: 'dark' | 'light';
+  settings: AppSettings;
+  tr: TranslationMap;
+  historyCount: number;
+  watchLaterCount: number;
+  likedCount: number;
+  playlistsCount: number;
+  downloadsCount: number;
+  isMiniPlayerActive: boolean;
+  sleepTimerMinutes: SleepTimerSelection;
+  sleepTimerRemainingSec: number | null;
+  onSetTheme: (theme: 'dark' | 'light') => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onToggleSmartDataSaver: () => void;
+  onSwitchToAudioOnly?: () => void;
+  onSelectSleepTimer: (minutes: SleepTimerSelection) => void;
+  onToggleFloatingPip: () => void;
+  onSelectLanguage: (langValue: string) => void;
+  onOpenMyChannel: () => void;
   onClose: () => void;
   onSignIn: () => void;
   onOpenAccountSwitcher: () => void;
   onSignOut: () => void;
   onOpenChannelEdit: () => void;
+  onOpenChannelQR: () => void;
+  onOpenWatchLater: () => void;
   onOpenYouSection: (section: YouSection) => void;
-  onOpenPlayVibeStudio: () => void;
-  onOpenShareApp: () => void;
+  onClearWatchHistory: () => void;
+  onClearSearchHistory: () => void;
+  onDeleteAllDownloads: () => void;
+  onClearAppCacheOnly: () => void;
   onOpenPolicy: (p: PolicyType) => void;
-  onOpenSettings: () => void;
   onOpenOwnerPanel: () => void;
+  liveStudioUrl?: string;
+  onToast?: (msg: string) => void;
 }
+
+export type MenuSubPageId = 'language' | 'settings' | 'help' | 'feedback' | 'legal';
+
+type SettingsSectionId =
+  | 'general'
+  | 'dataSaving'
+  | 'downloads'
+  | 'historyPrivacy'
+  | 'notifications'
+  | 'captions'
+  | 'accessibility'
+  | 'about';
+
+type AboutDocId =
+  | 'guide'
+  | 'monetization'
+  | 'copyright'
+  | 'prohibited'
+  | 'disclaimer'
+  | 'terms'
+  | 'privacy';
+
+const SETTINGS_SECTION_TITLES: Record<SettingsSectionId, string> = {
+  general: 'General',
+  dataSaving: 'Data saving',
+  downloads: 'Downloads',
+  historyPrivacy: 'History & privacy',
+  notifications: 'Notifications',
+  captions: 'Captions',
+  accessibility: 'Accessibility',
+  about: 'About',
+};
+
+const FEED_PLAYBACK_LABELS: Record<FeedPlaybackMode, string> = {
+  always: 'Always on',
+  wifi: 'Wi-Fi only',
+  off: 'Off',
+};
+
+const BREAK_REMINDER_OPTIONS: { label: string; value: number | null }[] = [
+  { label: 'Off', value: null },
+  { label: 'Every 15 minutes', value: 15 },
+  { label: 'Every 30 minutes', value: 30 },
+  { label: 'Every 60 minutes', value: 60 },
+];
+
+const DOWNLOAD_QUALITY_OPTIONS: DownloadQualityOption[] = ['1080p', '720p', '360p', '144p'];
+const CAPTION_SIZES: CaptionSize[] = ['Small', 'Normal', 'Large', 'Extra Large'];
+const CAPTION_STYLES: CaptionStyle[] = ['White on Black', 'Yellow on Black', 'Clean Outline'];
+
+const ABOUT_POLICY_DOCS: Record<
+  AboutDocId,
+  {
+    title: string;
+    items: { label: string; detail: string }[];
+  }
+> = {
+  guide: {
+    title: 'How PlayVibe Works (Complete Guide)',
+    items: [],
+  },
+  monetization: {
+    title: 'Monetization Criteria',
+    items: [
+      {
+        label: 'Tier 1: Vibe Boost ⚡ — 100 Vibers',
+        detail:
+          'Unlock Vibe Boost ⚡ fan support (₹19 Mini Spark, ₹49 Super Vibe, ₹99 Mega Boost, ₹199 Royal Legend) automatically when your channel reaches 100 Vibers (Subscribers).',
+      },
+      {
+        label: 'Tier 2: Partner Monetization — 500 Vibers',
+        detail:
+          'Reach at least 500 Vibers (Subscribers) on your PlayVibe channel to qualify for full Partner Ad Revenue sharing.',
+      },
+      {
+        label: '1,000 Valid Public Watch Hours (12 Months)',
+        detail:
+          'Accumulate at least 1,000 valid public watch hours across your long videos in the last 12 months.',
+      },
+      {
+        label: 'OR 50,000 (50K) Valid Public Vibes Views (90 Days)',
+        detail:
+          'Alternatively, reach 50,000 (50K) valid public 9:16 Vibes (Shorts) views in the last 90 days.',
+      },
+      {
+        label: '0 Active Community or Copyright Strikes',
+        detail:
+          'Maintain zero active Community Guidelines strikes and zero unresolved Copyright strikes.',
+      },
+      {
+        label: '2-Step Verification & Original Content',
+        detail:
+          'Enable 2-Step Account Verification and publish authentic, original creator content (no reused or unoriginal spam).',
+      },
+    ],
+  },
+  copyright: {
+    title: 'Copyright & Fair Use Policy',
+    items: [
+      {
+        label: 'Upload Only Original or Licensed Content',
+        detail:
+          'Only upload videos, music, clips, and thumbnails that you created yourself or hold a valid license or written permission to use.',
+      },
+      {
+        label: 'Strict Ban on Unauthorized Re-Uploads',
+        detail:
+          'Re-uploading movies, TV shows, copyrighted songs, sports broadcasts, or other creators’ videos without permission is strictly prohibited.',
+      },
+      {
+        label: 'Automated Content ID & Takedown Claims',
+        detail:
+          'Verified copyright claims and automated Content ID matches can block, mute, or remove infringing uploads.',
+      },
+      {
+        label: '3-Strike Copyright Enforcement',
+        detail:
+          'Channels accumulating 3 active copyright strikes lose monetization eligibility and upload privileges.',
+      },
+      {
+        label: 'Fair Use & Transformative Works',
+        detail:
+          'Genuine commentary, criticism, news reporting, education, and transformative parodies may qualify when adding substantial original context.',
+      },
+    ],
+  },
+  prohibited: {
+    title: 'Prohibited Content Rules',
+    items: [
+      {
+        label: '1. Pirated Movies, Songs & Unlicensed Videos',
+        detail:
+          'Pirated films, full web series, copyrighted music tracks, and other creators’ videos uploaded without rights are strictly banned.',
+      },
+      {
+        label: '2. Hate Speech, Harassment, Bullying & Threats',
+        detail:
+          'Hatred, discrimination, targeted harassment, doxxing, cyberbullying, and threats of violence against any person or group are forbidden.',
+      },
+      {
+        label: '3. Nudity, Sexually Explicit Content & Child Exploitation',
+        detail:
+          'Pornography, sexually explicit media, non-consensual imagery, and any child sexual exploitation trigger instant termination and reporting.',
+      },
+      {
+        label: '4. Extreme Violence, Gore, Self-Harm & Dangerous Acts',
+        detail:
+          'Graphic gore, animal cruelty, suicide or self-harm encouragement, weapons instructions, and dangerous or illegal acts are banned.',
+      },
+      {
+        label: '5. Scams, Phishing, Malware, Spam & Impersonation',
+        detail:
+          'Deceptive financial scams, phishing links, malware distribution, misleading clickbait spam, and impersonating others are strictly prohibited.',
+      },
+    ],
+  },
+  disclaimer: {
+    title: 'Legal Disclaimer',
+    items: [
+      {
+        label: 'User-Generated Content Views',
+        detail:
+          'Videos, 9:16 Vibes Shorts, Vibe Circle posts, and comments represent the views of their respective creators and uploaders, not PlayVibe.',
+      },
+      {
+        label: 'Intermediary Platform Status',
+        detail:
+          'PlayVibe operates strictly as an intermediary video-sharing platform and does not endorse third-party creator uploads.',
+      },
+      {
+        label: 'Copyright Takedown Compliance',
+        detail:
+          'PlayVibe respects rights holders and acts promptly on verified copyright takedown and infringement notices.',
+      },
+      {
+        label: 'Safety & Indian IT Compliance',
+        detail:
+          'PlayVibe enforces strict community safety rules and complies with applicable Indian Information Technology (Intermediary Guidelines) compliance standards.',
+      },
+    ],
+  },
+  terms: {
+    title: 'Terms of Service',
+    items: [
+      {
+        label: '100% Creator Ownership',
+        detail:
+          'You retain 100% ownership of your original videos, Vibes Shorts, thumbnails, and audio tracks.',
+      },
+      {
+        label: 'Partner Program Eligibility',
+        detail:
+          'Tier 1: 100 Vibers unlocks Vibe Boost ⚡. Tier 2: 500 Vibers AND either 1,000 valid public watch hours (12 months) OR 50,000 (50K) valid public Vibes views (90 days), 0 active strikes, and 2-Step Verification.',
+      },
+      {
+        label: 'Platform License & Enforcement',
+        detail:
+          'Uploading grants PlayVibe only the license needed to stream and cache requested offline playback; violating accounts or uploads may be removed.',
+      },
+    ],
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    items: [
+      {
+        label: 'Account & Device Data Isolation',
+        detail:
+          'Your watch history, search logs, playlists, and offline downloads stay isolated to your account and device storage.',
+      },
+      {
+        label: 'Zero Third-Party Data Sales',
+        detail:
+          'PlayVibe never sells personal data, viewing history, or email addresses to data brokers.',
+      },
+      {
+        label: 'Full User Control',
+        detail:
+          'Clear watch/search history, remove downloads, enable Incognito Mode, or delete uploads anytime with one tap.',
+      },
+    ],
+  },
+};
 
 export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   open,
-  user,
+  user: _user,
+  canAccessOwnerPanel = false,
+  theme,
+  settings,
+  tr,
+  historyCount,
+  watchLaterCount,
+  likedCount,
+  playlistsCount,
+  downloadsCount,
+  isMiniPlayerActive: _isMiniPlayerActive,
+  sleepTimerMinutes: _sleepTimerMinutes,
+  sleepTimerRemainingSec: _sleepTimerRemainingSec,
+  onSetTheme,
+  onUpdateSettings,
+  onToggleSmartDataSaver,
+  onSwitchToAudioOnly,
+  onSelectSleepTimer: _onSelectSleepTimer,
+  onToggleFloatingPip: _onToggleFloatingPip,
+  onSelectLanguage,
+  onOpenMyChannel: _onOpenMyChannel,
   onClose,
-  onSignIn,
-  onOpenAccountSwitcher,
-  onSignOut,
-  onOpenChannelEdit,
+  onSignIn: _onSignIn,
+  onOpenAccountSwitcher: _onOpenAccountSwitcher,
+  onSignOut: _onSignOut,
+  onOpenChannelEdit: _onOpenChannelEdit,
+  onOpenChannelQR: _onOpenChannelQR,
+  onOpenWatchLater,
   onOpenYouSection,
-  onOpenPlayVibeStudio,
-  onOpenShareApp,
+  onClearWatchHistory,
+  onClearSearchHistory,
+  onDeleteAllDownloads,
+  onClearAppCacheOnly,
   onOpenPolicy,
-  onOpenSettings,
   onOpenOwnerPanel,
+  liveStudioUrl = '',
+  onToast,
 }) => {
   const tapCountRef = useRef(0);
   const tapResetRef = useRef<number | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  const [activeSubPage, setActiveSubPage] = useState<MenuSubPageId | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
+  const [aboutDoc, setAboutDoc] = useState<AboutDocId | null>(null);
+  const [legalDoc, setLegalDoc] = useState<AboutDocId | null>(null);
+  const [expandedPicker, setExpandedPicker] = useState<string | null>(null);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [langQuery, setLangQuery] = useState('');
+  const [cacheCleared, setCacheCleared] = useState(false);
+  const [guideLang, setGuideLang] = useState<GuideLangCode>('English');
+  const [feedbackTopic, setFeedbackTopic] = useState<string>('Streaming & Player');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [feedbackEmail, setFeedbackEmail] = useState('');
+  const [feedbackSent, setFeedbackSent] = useState(false);
+
+  const effectiveStudioUrl =
+    /^https?:\/\/\S+/i.test((liveStudioUrl || '').trim())
+      ? liveStudioUrl.trim()
+      : 'https://playvibeofficial.netlify.app';
+
+  useEffect(() => {
+    if (!open) {
+      setActiveSubPage(null);
+      setSettingsSection(null);
+      setAboutDoc(null);
+      setLegalDoc(null);
+      setExpandedPicker(null);
+      setInstallGuideOpen(false);
+      setLangQuery('');
+      setFeedbackSent(false);
+    }
+  }, [open]);
+
+  const filterLanguageList = (list: LanguageOption[]) => {
+    const q = langQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q) ||
+        o.searchTerms.toLowerCase().includes(q)
+    );
+  };
+
+  const indianMatches = useMemo(() => filterLanguageList(INDIAN_LANGUAGE_OPTIONS), [langQuery]);
+  const worldMatches = useMemo(() => filterLanguageList(WORLD_LANGUAGE_OPTIONS), [langQuery]);
 
   if (!open) return null;
 
+  const isDark = theme === 'dark';
+  const activeLanguageLabel =
+    settings.language === 'All' ? tr.allLanguages : getLanguageLabel(settings.language);
+  const isDataSaverOn = Boolean(settings.dataSaver);
+  const isRestrictedOn = Boolean(settings.restrictedMode);
+  const isIncognitoOn = Boolean(settings.incognitoMode);
+  const playbackInFeeds: FeedPlaybackMode = settings.playbackInFeeds || 'always';
+  const breakReminderMinutes = settings.breakReminderMinutes ?? null;
+  const bedtimeReminderEnabled = Boolean(settings.bedtimeReminderEnabled);
+  const downloadQuality: DownloadQualityOption = settings.downloadQuality || '720p';
+  const downloadWifiOnly = Boolean(settings.downloadWifiOnly);
+  const pauseWatchHistory = Boolean(settings.pauseWatchHistory);
+  const pauseSearchHistory = Boolean(settings.pauseSearchHistory);
+  const notifyVibingUploads = settings.notifyVibingUploads ?? true;
+  const notifyCommentReplies = settings.notifyCommentReplies ?? true;
+  const notifyCircleActivity = settings.notifyCircleActivity ?? true;
+  const notifyScheduledDigest = Boolean(settings.notifyScheduledDigest);
+  const captionSize: CaptionSize = settings.captionSize || 'Normal';
+  const captionStyle: CaptionStyle = settings.captionStyle || 'White on Black';
+  const accessibilityControls = Boolean(settings.accessibilityControls);
+  const isDesktopView = settings.viewMode === 'desktop';
+
   const handleOwnerCreditTap = () => {
+    if (!canAccessOwnerPanel) return;
     tapCountRef.current += 1;
     if (tapResetRef.current) window.clearTimeout(tapResetRef.current);
     tapResetRef.current = window.setTimeout(() => {
@@ -68,237 +458,1546 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm" onClick={onClose}>
-      <aside
-        className="w-[88%] max-w-sm h-full bg-[#F8FAFC] border-l border-[#E2E8F0] text-[#0F172A] flex flex-col overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+  const handleInstallAppClick = async () => {
+    if (isInstalled) {
+      onToast?.('PlayVibe App is already installed on this device ✓');
+      return;
+    }
+    if (isInstallable) {
+      const accepted = await install();
+      if (accepted) {
+        onToast?.('Installing PlayVibe App 📲');
+        onClose();
+      }
+      return;
+    }
+    setInstallGuideOpen(true);
+  };
+
+  const SwitchPill = ({ checked }: { checked: boolean }) => (
+    <span
+      className={`w-9 h-5 rounded-full p-0.5 flex items-center shrink-0 transition-colors ${
+        checked ? 'bg-[#06B6D4] justify-end' : 'bg-slate-300 dark:bg-slate-700 justify-start'
+      }`}
+    >
+      <span className="w-4 h-4 rounded-full bg-white shadow" />
+    </span>
+  );
+
+  const subPageTitleMap: Record<MenuSubPageId, string> = {
+    language: tr.language,
+    settings: tr.settingsAndPrivacy,
+    help: 'Help & Support',
+    feedback: 'Send Feedback',
+    legal: 'Terms & Privacy Policy',
+  };
+
+  const subPageTitle =
+    activeSubPage === 'settings' && settingsSection === 'about' && aboutDoc
+      ? ABOUT_POLICY_DOCS[aboutDoc].title
+      : activeSubPage === 'settings' && settingsSection
+      ? SETTINGS_SECTION_TITLES[settingsSection]
+      : activeSubPage === 'legal' && legalDoc
+      ? ABOUT_POLICY_DOCS[legalDoc].title
+      : activeSubPage
+      ? subPageTitleMap[activeSubPage]
+      : '';
+
+  const plainRowClass =
+    'w-full min-h-[52px] px-4 flex items-center justify-between gap-3 border-b border-gray-200 dark:border-white/10 text-[15px] font-medium text-[#0F0F0F] dark:text-white hover:bg-gray-50 dark:hover:bg-white/5 transition-colors text-left';
+
+  // Full-Screen Dedicated Sub-Page View (with sticky Back button & zero background clutter)
+  if (activeSubPage) {
+    return (
+      <div
+        className="fixed inset-0 z-[9994] pointer-events-auto bg-[#FFFFFF] dark:bg-[#090D16] text-[#0F0F0F] dark:text-white flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-label={subPageTitle}
       >
-        <div className="flex items-center justify-between px-4 py-3.5 bg-[#FFFFFF] border-b border-[#E2E8F0]">
-          <div className="flex items-center gap-2">
-            <BrandLogo size="sm" />
-            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-cyan-50 border border-cyan-200 text-[#0284C7]">
-              Menu
-            </span>
+        <header className="sticky top-0 z-10 shrink-0 h-14 px-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#090D16] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeSubPage === 'settings' && settingsSection === 'about' && aboutDoc) {
+                  setAboutDoc(null);
+                } else if (activeSubPage === 'settings' && settingsSection) {
+                  setSettingsSection(null);
+                  setAboutDoc(null);
+                  setExpandedPicker(null);
+                } else if (activeSubPage === 'legal' && legalDoc) {
+                  setLegalDoc(null);
+                } else {
+                  setActiveSubPage(null);
+                  setSettingsSection(null);
+                  setAboutDoc(null);
+                  setLegalDoc(null);
+                  setExpandedPicker(null);
+                  setLangQuery('');
+                }
+              }}
+              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/10 text-[#0F0F0F] dark:text-white shrink-0"
+              aria-label="Back"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h1 className="text-base font-extrabold truncate">{subPageTitle}</h1>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[#0F172A] hover:bg-slate-100"
-            aria-label="Close menu"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0"
+            aria-label={tr.close}
           >
             <X className="w-5 h-5" />
           </button>
-        </div>
+        </header>
 
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {/* 1. Create Channel / Channel Profile Card at the VERY TOP */}
-          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-3.5 space-y-2.5 shadow-xs">
-            {user ? (
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${
+            activeSubPage === 'settings' || activeSubPage === 'legal'
+              ? 'pb-24'
+              : 'px-4 py-4 pb-24'
+          }`}
+        >
+          <div
+            className={
+              activeSubPage === 'settings' || activeSubPage === 'legal'
+                ? 'max-w-2xl w-full mx-auto'
+                : 'max-w-2xl w-full mx-auto space-y-3'
+            }
+          >
+            {/* Sub-pages: Language, Settings & Privacy, Help & Support, Send Feedback, Terms & Privacy Policy */}
+
+            {/* 6. Language 🌐 */}
+            {activeSubPage === 'language' && (
               <>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <SmartImage
-                      src={user.avatar}
-                      alt={user.name}
-                      className="w-11 h-11 rounded-full object-cover ring-2 ring-[#00D2FF] shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-extrabold text-[#0F172A] truncate">{user.name}</p>
-                      <p className="text-xs font-mono-tabular text-[#475569] truncate">@{user.handle}</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onSignOut}
-                    className="px-2.5 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-rose-600 text-[11px] font-bold flex items-center gap-1 shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Sign Out</span>
-                  </button>
+                <div className="relative flex items-center">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={langQuery}
+                    onChange={(e) => setLangQuery(e.target.value)}
+                    placeholder="Search Indian or World language..."
+                    className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/15 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
+                  />
+                  {langQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setLangQuery('')}
+                      className="absolute right-2.5 w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                      aria-label="Clear language search"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                {(!langQuery.trim() ||
+                  tr.allLanguages.toLowerCase().includes(langQuery.trim().toLowerCase())) && (
                   <button
                     type="button"
                     onClick={() => {
+                      onSelectLanguage('All');
+                      setActiveSubPage(null);
                       onClose();
-                      onOpenChannelEdit();
                     }}
-                    className="h-9 px-2.5 rounded-xl bg-[#00D2FF] hover:bg-[#00BAE5] text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                    className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-sm font-bold transition-colors ${
+                      settings.language === 'All'
+                        ? 'bg-cyan-50 dark:bg-[#00D2FF]/15 border-[#00D2FF] text-[#0F0F0F] dark:text-white'
+                        : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/10 hover:border-[#00D2FF]'
+                    }`}
                   >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit Channel</span>
+                    <span>{tr.allLanguages}</span>
+                    {settings.language === 'All' && (
+                      <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenAccountSwitcher();
-                    }}
-                    className="h-9 px-2.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] flex items-center justify-center gap-1.5"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#0284C7]" />
-                    <span>Switch Account</span>
-                  </button>
-                </div>
+                )}
+
+                {indianMatches.length > 0 && (
+                  <section className="space-y-2">
+                    <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Indian Languages ({indianMatches.length})
+                    </h2>
+                    <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 divide-y divide-[#E5E7EB] dark:divide-white/10 overflow-hidden">
+                      {indianMatches.map((lang) => {
+                        const active = settings.language === lang.value;
+                        return (
+                          <button
+                            key={lang.value}
+                            type="button"
+                            onClick={() => {
+                              onSelectLanguage(lang.value);
+                              setActiveSubPage(null);
+                              onClose();
+                            }}
+                            className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition-colors ${
+                              active
+                                ? 'bg-cyan-50 dark:bg-[#00D2FF]/15 font-extrabold text-[#0F0F0F] dark:text-white'
+                                : 'font-semibold text-[#0F0F0F] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            <span>{lang.label}</span>
+                            {active && (
+                              <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {worldMatches.length > 0 && (
+                  <section className="space-y-2">
+                    <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      World Languages ({worldMatches.length})
+                    </h2>
+                    <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 divide-y divide-[#E5E7EB] dark:divide-white/10 overflow-hidden">
+                      {worldMatches.map((lang) => {
+                        const active = settings.language === lang.value;
+                        return (
+                          <button
+                            key={lang.value}
+                            type="button"
+                            onClick={() => {
+                              onSelectLanguage(lang.value);
+                              setActiveSubPage(null);
+                              onClose();
+                            }}
+                            className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition-colors ${
+                              active
+                                ? 'bg-cyan-50 dark:bg-[#00D2FF]/15 font-extrabold text-[#0F0F0F] dark:text-white'
+                                : 'font-semibold text-[#0F0F0F] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            <span>{lang.label}</span>
+                            {active && (
+                              <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {indianMatches.length === 0 && worldMatches.length === 0 && (
+                  <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-8">
+                    No matching language found for "{langQuery}"
+                  </p>
+                )}
               </>
-            ) : (
-              <div className="space-y-2.5">
-                <div>
-                  <p className="text-sm font-extrabold text-[#0F172A]">Create Your PlayVibe Channel</p>
-                  <p className="text-xs text-[#475569]">Pick your @handle, avatar &amp; upload Videos or Shorts</p>
+            )}
+
+            {/* 7. Plain Classic YouTube-Style Settings & Privacy */}
+            {activeSubPage === 'settings' && !settingsSection && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isDesktopView}
+                  onClick={() => {
+                    const nextMode = isDesktopView ? 'mobile' : 'desktop';
+                    onUpdateSettings({ viewMode: nextMode });
+                    onToast?.(
+                      nextMode === 'desktop'
+                        ? 'View Mode: Desktop Mode 🖥️'
+                        : 'View Mode: Mobile View 📱'
+                    );
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-4 min-w-0">
+                    {isDesktopView ? (
+                      <Monitor className="w-5 h-5 text-[#06B6D4] shrink-0" />
+                    ) : (
+                      <Smartphone className="w-5 h-5 text-[#06B6D4] shrink-0" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate">View Mode</span>
+                      <span className="block text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF]">
+                        {isDesktopView ? 'Desktop Mode' : 'Mobile View'}
+                      </span>
+                    </span>
+                  </span>
+                  <SwitchPill checked={isDesktopView} />
+                </button>
+
+                {(
+                  [
+                    { id: 'general', label: 'General', icon: Sliders },
+                    { id: 'dataSaving', label: 'Data saving', icon: Wifi },
+                    { id: 'downloads', label: 'Downloads', icon: Download },
+                    { id: 'historyPrivacy', label: 'History & privacy', icon: History },
+                    { id: 'notifications', label: 'Notifications', icon: Bell },
+                    { id: 'captions', label: 'Captions', icon: Captions },
+                    { id: 'accessibility', label: 'Accessibility', icon: Accessibility },
+                    { id: 'about', label: 'About', icon: Info },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setSettingsSection(item.id);
+                        setAboutDoc(null);
+                        setExpandedPicker(null);
+                      }}
+                      className={plainRowClass}
+                    >
+                      <span className="flex items-center gap-4 min-w-0">
+                        <Icon className="w-5 h-5 text-slate-600 dark:text-slate-300 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Settings Sub-Page 1: General */}
+            {activeSubPage === 'settings' && settingsSection === 'general' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isDesktopView}
+                  onClick={() => {
+                    const nextMode = isDesktopView ? 'mobile' : 'desktop';
+                    onUpdateSettings({ viewMode: nextMode });
+                    onToast?.(
+                      nextMode === 'desktop'
+                        ? 'View Mode: Desktop Mode 🖥️'
+                        : 'View Mode: Mobile View 📱'
+                    );
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate">View Mode</span>
+                    <span className="block text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF]">
+                      {isDesktopView ? 'Desktop Mode' : 'Mobile View'}
+                    </span>
+                  </span>
+                  <SwitchPill checked={isDesktopView} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedPicker((prev) => (prev === 'playbackInFeeds' ? null : 'playbackInFeeds'))
+                  }
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Playback in feeds</span>
+                  <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    <span>{FEED_PLAYBACK_LABELS[playbackInFeeds]}</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </button>
+                {expandedPicker === 'playbackInFeeds' && (
+                  <div className="bg-gray-50 dark:bg-white/[0.03] border-b border-gray-200 dark:border-white/10">
+                    {(['always', 'wifi', 'off'] as FeedPlaybackMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ playbackInFeeds: mode });
+                          setExpandedPicker(null);
+                          onToast?.(`Playback in feeds: ${FEED_PLAYBACK_LABELS[mode]}`);
+                        }}
+                        className="w-full h-11 px-8 flex items-center justify-between text-sm text-[#0F0F0F] dark:text-white border-t border-gray-200/70 dark:border-white/5"
+                      >
+                        <span>{FEED_PLAYBACK_LABELS[mode]}</span>
+                        {playbackInFeeds === mode && (
+                          <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedPicker((prev) => (prev === 'breakReminder' ? null : 'breakReminder'))
+                  }
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Remind me to take a break</span>
+                  <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    <span>{breakReminderMinutes ? `Every ${breakReminderMinutes}m` : 'Off'}</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </button>
+                {expandedPicker === 'breakReminder' && (
+                  <div className="bg-gray-50 dark:bg-white/[0.03] border-b border-gray-200 dark:border-white/10">
+                    {BREAK_REMINDER_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ breakReminderMinutes: opt.value });
+                          setExpandedPicker(null);
+                          onToast?.(
+                            opt.value ? `Break reminder set: Every ${opt.value} min` : 'Break reminder Off'
+                          );
+                        }}
+                        className="w-full h-11 px-8 flex items-center justify-between text-sm text-[#0F0F0F] dark:text-white border-t border-gray-200/70 dark:border-white/5"
+                      >
+                        <span>{opt.label}</span>
+                        {breakReminderMinutes === opt.value && (
+                          <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={bedtimeReminderEnabled}
+                  onClick={() => {
+                    const next = !bedtimeReminderEnabled;
+                    onUpdateSettings({ bedtimeReminderEnabled: next });
+                    onToast?.(next ? 'Bedtime reminder ON 🌙' : 'Bedtime reminder OFF');
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Bedtime reminder</span>
+                  <SwitchPill checked={bedtimeReminderEnabled} />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isRestrictedOn}
+                  onClick={() => {
+                    const next = !isRestrictedOn;
+                    onUpdateSettings({ restrictedMode: next });
+                    onToast?.(next ? 'Restricted Mode ON 🛡️' : 'Restricted Mode OFF');
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Restricted Mode</span>
+                  <SwitchPill checked={isRestrictedOn} />
+                </button>
+              </div>
+            )}
+
+            {/* Settings Sub-Page 2: Data saving */}
+            {activeSubPage === 'settings' && settingsSection === 'dataSaving' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isDataSaverOn}
+                  onClick={onToggleSmartDataSaver}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">📶 Mobile Data Saver mode</span>
+                  <SwitchPill checked={isDataSaverOn} />
+                </button>
+                {onSwitchToAudioOnly && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSwitchToAudioOnly();
+                    }}
+                    className={plainRowClass}
+                  >
+                    <span className="flex items-center gap-2.5 text-[#0284C7] dark:text-[#00D2FF] font-bold truncate">
+                      <Headphones className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Switch to 🎧 Audio-Only Mode (Save 90% Data)</span>
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Settings Sub-Page 3: Downloads */}
+            {activeSubPage === 'settings' && settingsSection === 'downloads' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedPicker((prev) => (prev === 'downloadQuality' ? null : 'downloadQuality'))
+                  }
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Download quality</span>
+                  <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    <span>{downloadQuality}</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </button>
+                {expandedPicker === 'downloadQuality' && (
+                  <div className="bg-gray-50 dark:bg-white/[0.03] border-b border-gray-200 dark:border-white/10">
+                    {DOWNLOAD_QUALITY_OPTIONS.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ downloadQuality: q });
+                          setExpandedPicker(null);
+                          onToast?.(`Download quality set to ${q}`);
+                        }}
+                        className="w-full h-11 px-8 flex items-center justify-between text-sm text-[#0F0F0F] dark:text-white border-t border-gray-200/70 dark:border-white/5"
+                      >
+                        <span>{q}</span>
+                        {downloadQuality === q && (
+                          <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={downloadWifiOnly}
+                  onClick={() => {
+                    const next = !downloadWifiOnly;
+                    onUpdateSettings({ downloadWifiOnly: next });
+                    onToast?.(next ? 'Download over Wi-Fi only ON' : 'Download over Wi-Fi only OFF');
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Download over Wi-Fi only</span>
+                  <SwitchPill checked={downloadWifiOnly} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onDeleteAllDownloads}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0 text-rose-600 dark:text-rose-400">
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Delete all downloads</span>
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    {downloadsCount} saved
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Settings Sub-Page 4: History & privacy */}
+            {activeSubPage === 'settings' && settingsSection === 'historyPrivacy' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={pauseWatchHistory}
+                  onClick={() => {
+                    const next = !pauseWatchHistory;
+                    onUpdateSettings({ pauseWatchHistory: next });
+                    onToast?.(next ? 'Watch history paused' : 'Watch history resumed');
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Pause watch history</span>
+                  <SwitchPill checked={pauseWatchHistory} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClearWatchHistory}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Clear watch history</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    {historyCount} items
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={pauseSearchHistory}
+                  onClick={() => {
+                    const next = !pauseSearchHistory;
+                    onUpdateSettings({ pauseSearchHistory: next });
+                    onToast?.(next ? 'Search history paused' : 'Search history resumed');
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Pause search history</span>
+                  <SwitchPill checked={pauseSearchHistory} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClearSearchHistory}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Clear search history</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isIncognitoOn}
+                  onClick={() => {
+                    const next = !isIncognitoOn;
+                    onUpdateSettings({ incognitoMode: next });
+                    onToast?.(next ? 'Incognito mode ON 🕵️' : 'Incognito mode OFF');
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Incognito mode</span>
+                  <SwitchPill checked={isIncognitoOn} />
+                </button>
+              </div>
+            )}
+
+            {/* Settings Sub-Page 5: Notifications */}
+            {activeSubPage === 'settings' && settingsSection === 'notifications' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notifyVibingUploads}
+                  onClick={() => {
+                    const next = !notifyVibingUploads;
+                    onUpdateSettings({ notifyVibingUploads: next });
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Vibing channel uploads</span>
+                  <SwitchPill checked={notifyVibingUploads} />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notifyCommentReplies}
+                  onClick={() => {
+                    const next = !notifyCommentReplies;
+                    onUpdateSettings({ notifyCommentReplies: next });
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Replies to my comments</span>
+                  <SwitchPill checked={notifyCommentReplies} />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notifyCircleActivity}
+                  onClick={() => {
+                    const next = !notifyCircleActivity;
+                    onUpdateSettings({ notifyCircleActivity: next });
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Circle activity</span>
+                  <SwitchPill checked={notifyCircleActivity} />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notifyScheduledDigest}
+                  onClick={() => {
+                    const next = !notifyScheduledDigest;
+                    onUpdateSettings({ notifyScheduledDigest: next });
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Scheduled digest</span>
+                  <SwitchPill checked={notifyScheduledDigest} />
+                </button>
+              </div>
+            )}
+
+            {/* Settings Sub-Page 6: Captions */}
+            {activeSubPage === 'settings' && settingsSection === 'captions' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedPicker((prev) => (prev === 'captionSize' ? null : 'captionSize'))
+                  }
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Caption size</span>
+                  <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    <span>{captionSize}</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </button>
+                {expandedPicker === 'captionSize' && (
+                  <div className="bg-gray-50 dark:bg-white/[0.03] border-b border-gray-200 dark:border-white/10">
+                    {CAPTION_SIZES.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ captionSize: sz });
+                          setExpandedPicker(null);
+                          onToast?.(`Caption size: ${sz}`);
+                        }}
+                        className="w-full h-11 px-8 flex items-center justify-between text-sm text-[#0F0F0F] dark:text-white border-t border-gray-200/70 dark:border-white/5"
+                      >
+                        <span>{sz}</span>
+                        {captionSize === sz && (
+                          <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedPicker((prev) => (prev === 'captionStyle' ? null : 'captionStyle'))
+                  }
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Caption style</span>
+                  <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                    <span>{captionStyle}</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </span>
+                </button>
+                {expandedPicker === 'captionStyle' && (
+                  <div className="bg-gray-50 dark:bg-white/[0.03] border-b border-gray-200 dark:border-white/10">
+                    {CAPTION_STYLES.map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ captionStyle: st });
+                          setExpandedPicker(null);
+                          onToast?.(`Caption style: ${st}`);
+                        }}
+                        className="w-full h-11 px-8 flex items-center justify-between text-sm text-[#0F0F0F] dark:text-white border-t border-gray-200/70 dark:border-white/5"
+                      >
+                        <span>{st}</span>
+                        {captionStyle === st && (
+                          <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Settings Sub-Page 7: Accessibility */}
+            {activeSubPage === 'settings' && settingsSection === 'accessibility' && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={accessibilityControls}
+                  onClick={() => {
+                    const next = !accessibilityControls;
+                    onUpdateSettings({ accessibilityControls: next });
+                    onToast?.(
+                      next
+                        ? 'Accessibility player controls ON'
+                        : 'Accessibility player controls OFF'
+                    );
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="truncate">Accessibility player controls</span>
+                  <SwitchPill checked={accessibilityControls} />
+                </button>
+              </div>
+            )}
+
+            {/* Settings Sub-Page 8: About (Plain Vertical Line-by-Line List & Readable Policy Pages) */}
+            {activeSubPage === 'settings' && settingsSection === 'about' && !aboutDoc && (
+              <div className="w-full">
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('guide')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <BookOpen className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                    <span className="truncate">How PlayVibe Works (App Guide)</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('monetization')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Coins className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span className="truncate">Monetization Criteria (100 / 500 Vibers)</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('copyright')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Copyright className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                    <span className="truncate">Copyright &amp; Fair Use Policy</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('prohibited')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Ban className="w-4 h-4 text-rose-500 shrink-0" />
+                    <span className="truncate">Prohibited &amp; Illegal Content Rules</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('disclaimer')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Scale className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span className="truncate">Legal Disclaimer</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('terms')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <FileText className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span className="truncate">Terms of Service</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAboutDoc('privacy')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <ShieldCheck className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span className="truncate">Privacy Policy</span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
+
+                <div className={plainRowClass}>
+                  <span className="truncate">Company</span>
+                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                    PlayVibe Media Technologies
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenChannelEdit();
-                    }}
-                    className="h-9 px-3 rounded-xl bg-[#00D2FF] hover:bg-[#00BAE5] text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Create Channel</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onSignIn();
-                    }}
-                    className="h-9 px-3 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] text-xs font-bold flex items-center justify-center"
-                  >
-                    Sign In
-                  </button>
+
+                <div className={plainRowClass}>
+                  <span className="truncate">App version</span>
+                  <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400 shrink-0">
+                    2.5.0
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearAppCacheOnly();
+                    setCacheCleared(true);
+                    window.setTimeout(() => setCacheCleared(false), 2200);
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Eraser className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span className="truncate">Clear app cache</span>
+                  </span>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    {cacheCleared ? 'Cleared ✓' : 'Safe'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Plain Line-by-Line Policy Document View & Multi-Language App Guide inside About */}
+            {activeSubPage === 'settings' && settingsSection === 'about' && aboutDoc && (
+              <div className="w-full">
+                {aboutDoc === 'guide' ? (
+                  <div className="p-4 space-y-4">
+                    <div className="space-y-1">
+                      <h2 className="text-base font-extrabold text-[#0F0F0F] dark:text-white">
+                        {APP_GUIDE_TRANSLATIONS[guideLang].heading}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {APP_GUIDE_TRANSLATIONS[guideLang].subheading}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {APP_GUIDE_LANGUAGES.map((lang) => {
+                        const active = guideLang === lang;
+                        return (
+                          <button
+                            key={lang}
+                            type="button"
+                            onClick={() => setGuideLang(lang)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-colors ${
+                              active
+                                ? 'bg-[#00D2FF] border-[#00D2FF] text-[#090D16] shadow-sm'
+                                : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200 hover:border-[#00D2FF]'
+                            }`}
+                          >
+                            {lang}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {APP_GUIDE_TRANSLATIONS[guideLang].sections.map((sec) => (
+                        <div
+                          key={sec.title}
+                          className="rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 p-3.5 space-y-1"
+                        >
+                          <p className="text-xs sm:text-sm font-extrabold text-[#0284C7] dark:text-[#00D2FF]">
+                            {sec.title}
+                          </p>
+                          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                            {sec.body}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 pt-1 text-center">
+                      © 2026–2027 PlayVibe Media Technologies. All rights reserved.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {ABOUT_POLICY_DOCS[aboutDoc].items.map((item) => (
+                      <div
+                        key={item.label}
+                        className="w-full px-4 py-3.5 border-b border-gray-200 dark:border-white/10 space-y-1"
+                      >
+                        <p className="text-[14px] font-bold text-[#0F0F0F] dark:text-white leading-snug">
+                          {item.label}
+                        </p>
+                        <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {item.detail}
+                        </p>
+                      </div>
+                    ))}
+
+                    {aboutDoc === 'copyright' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenPolicy('dmca');
+                        }}
+                        className={plainRowClass}
+                      >
+                        <span className="text-[#0284C7] dark:text-[#00D2FF] font-bold truncate">
+                          Open Copyright / Takedown Report Form
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 8. Help & Support Sub-Page */}
+            {activeSubPage === 'help' && (
+              <div className="space-y-4">
+                <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 p-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-[#06B6D4] shrink-0" />
+                    <h2 className="text-sm font-extrabold text-[#0F0F0F] dark:text-white">
+                      PlayVibe Customer Support
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Need help with playback, offline downloads, creator uploads, or monetization eligibility? Reach our support desk directly:
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href="mailto:naadkalpstudio@gmail.com?subject=PlayVibe%20Support%20Request"
+                      className="h-9 px-3.5 rounded-xl bg-[#06B6D4] text-[#090D16] text-xs font-extrabold inline-flex items-center gap-1.5"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Email naadkalpstudio@gmail.com</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSubPage('feedback')}
+                      className="h-9 px-3.5 rounded-xl bg-[#FFFFFF] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 text-xs font-bold text-[#0F0F0F] dark:text-white inline-flex items-center gap-1.5"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#06B6D4]" />
+                      <span>Send Feedback Form</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#0F0F0F] dark:text-white">
+                      {APP_GUIDE_TRANSLATIONS[guideLang].heading}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {APP_GUIDE_TRANSLATIONS[guideLang].subheading}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {APP_GUIDE_LANGUAGES.map((lang) => {
+                      const active = guideLang === lang;
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() => setGuideLang(lang)}
+                          className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-colors ${
+                            active
+                              ? 'bg-[#00D2FF] border-[#00D2FF] text-[#090D16] shadow-sm'
+                              : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200 hover:border-[#00D2FF]'
+                          }`}
+                        >
+                          {lang}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {APP_GUIDE_TRANSLATIONS[guideLang].sections.map((sec) => (
+                      <div
+                        key={sec.title}
+                        className="rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 p-3.5 space-y-1"
+                      >
+                        <p className="text-xs sm:text-sm font-extrabold text-[#0284C7] dark:text-[#00D2FF]">
+                          {sec.title}
+                        </p>
+                        <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                          {sec.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
+
+            {/* 9. Send Feedback Sub-Page */}
+            {activeSubPage === 'feedback' && (
+              <div className="space-y-4">
+                {feedbackSent ? (
+                  <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 p-5 text-center space-y-3">
+                    <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+                    <div className="space-y-1">
+                      <h2 className="text-base font-extrabold text-[#0F0F0F] dark:text-white">
+                        Feedback Received!
+                      </h2>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        Thank you for helping us improve PlayVibe. Your feedback under <strong>{feedbackTopic}</strong> has been logged.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFeedbackSent(false);
+                        setFeedbackMessage('');
+                      }}
+                      className="h-10 px-4 rounded-xl bg-[#06B6D4] text-[#090D16] text-xs font-extrabold"
+                    >
+                      Send Another Note
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const cleaned = feedbackMessage.trim();
+                      if (!cleaned) {
+                        onToast?.('Please enter your feedback message first');
+                        return;
+                      }
+                      try {
+                        const existingRaw = localStorage.getItem('playvibe_user_feedback');
+                        const existing = existingRaw ? JSON.parse(existingRaw) : [];
+                        const nextList = [
+                          {
+                            id: `fb-${Date.now()}`,
+                            topic: feedbackTopic,
+                            message: cleaned,
+                            email: feedbackEmail.trim(),
+                            createdAt: new Date().toISOString(),
+                          },
+                          ...(Array.isArray(existing) ? existing : []),
+                        ].slice(0, 25);
+                        localStorage.setItem('playvibe_user_feedback', JSON.stringify(nextList));
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                      setFeedbackSent(true);
+                      onToast?.('Feedback sent — thank you! ✓');
+                    }}
+                    className="space-y-3.5"
+                  >
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200">
+                        Topic
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          'Streaming & Player',
+                          'Bug Report',
+                          'Feature Request',
+                          'Creator Studio',
+                          'Other',
+                        ].map((topic) => (
+                          <button
+                            key={topic}
+                            type="button"
+                            onClick={() => setFeedbackTopic(topic)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                              feedbackTopic === topic
+                                ? 'bg-[#06B6D4] border-[#06B6D4] text-[#090D16]'
+                                : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200'
+                            }`}
+                          >
+                            {topic}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200">
+                        Your Feedback
+                      </label>
+                      <textarea
+                        rows={5}
+                        required
+                        value={feedbackMessage}
+                        onChange={(e) => setFeedbackMessage(e.target.value)}
+                        placeholder="Describe what you liked, what felt slow, or any issue you noticed..."
+                        className="w-full rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/15 p-3 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#06B6D4]"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200">
+                        Contact Email (optional)
+                      </label>
+                      <input
+                        type="email"
+                        value={feedbackEmail}
+                        onChange={(e) => setFeedbackEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full h-11 rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/15 px-3 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#06B6D4]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full h-11 rounded-xl pv-gradient-bg text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>Submit Feedback</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* 10. Terms & Privacy Policy Sub-Page */}
+            {activeSubPage === 'legal' && !legalDoc && (
+              <div className="w-full">
+                {(
+                  [
+                    { id: 'terms', label: 'Terms of Service', icon: FileText },
+                    { id: 'privacy', label: 'Privacy Policy', icon: ShieldCheck },
+                    { id: 'monetization', label: 'Partner Monetization Criteria', icon: Coins },
+                    { id: 'copyright', label: 'Copyright & Fair Use Policy', icon: Copyright },
+                    { id: 'prohibited', label: 'Prohibited Content Rules', icon: Ban },
+                    { id: 'disclaimer', label: 'Legal Disclaimer', icon: Scale },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setLegalDoc(item.id)}
+                      className={plainRowClass}
+                    >
+                      <span className="flex items-center gap-3.5 min-w-0">
+                        <Icon className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeSubPage === 'legal' && legalDoc && (
+              <div className="w-full">
+                {ABOUT_POLICY_DOCS[legalDoc].items.map((item) => (
+                  <div
+                    key={item.label}
+                    className="w-full px-4 py-3.5 border-b border-gray-200 dark:border-white/10 space-y-1"
+                  >
+                    <p className="text-[14px] font-bold text-[#0F0F0F] dark:text-white leading-snug">
+                      {item.label}
+                    </p>
+                    <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {item.detail}
+                    </p>
+                  </div>
+                ))}
+                {legalDoc === 'copyright' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPolicy('dmca');
+                    }}
+                    className={plainRowClass}
+                  >
+                    <span className="text-[#0284C7] dark:text-[#00D2FF] font-bold truncate">
+                      Open Copyright / Takedown Report Form
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const drawerRowClass =
+    'w-full min-h-[48px] px-4 flex items-center justify-between gap-3 text-[14px] font-semibold text-[#0F0F0F] dark:text-white hover:bg-[#F8FAFC] dark:hover:bg-white/5 transition-colors text-left';
+
+  // Clean Right-Side Slide-Out Menu Drawer (12 Unique Rows with Crisp Dividers, Zero Categories, Zero Duplicates)
+  return (
+    <div
+      className="fixed inset-0 z-[9992] pointer-events-auto bg-black/65 backdrop-blur-sm"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="PlayVibe Navigation Drawer"
+    >
+      <aside
+        className="pv-drawer-right fixed inset-y-0 right-0 z-[9993] w-[84vw] max-w-[340px] flex flex-col h-[100dvh] bg-[#FFFFFF] dark:bg-[#090D16] border-l border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-white shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const startX = touchStartXRef.current;
+          const endX = e.changedTouches[0]?.clientX ?? null;
+          touchStartXRef.current = null;
+          if (startX !== null && endX !== null && endX - startX > 65) {
+            onClose();
+          }
+        }}
+      >
+        {/* Sticky Top Bar */}
+        <header className="sticky top-0 z-10 shrink-0 flex items-center justify-between px-4 py-3 bg-[#FFFFFF] dark:bg-[#090D16] border-b border-[#E5E7EB] dark:border-white/10">
+          <BrandLogo size="header" />
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#0F0F0F] dark:text-white hover:bg-slate-100 dark:hover:bg-white/10"
+            aria-label={tr.close}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </header>
+
+        {/* Scrollable 12-Row Utility & Studio Drawer */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-24">
+          {/* Group 1: Creator Studio */}
+          <div className="py-1.5">
+            {/* [Row 1] PlayVibe Studio */}
+            <a
+              href={effectiveStudioUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => onClose()}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <BarChart3 className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                <span className="truncate font-bold">PlayVibe Studio</span>
+              </span>
+              <ExternalLink className="w-4 h-4 text-[#06B6D4] shrink-0" />
+            </a>
           </div>
 
-          {/* Clean White Menu Options */}
-          <nav className="space-y-2 text-sm font-semibold" aria-label="PlayVibe Menu">
+          <hr className="border-[#E5E7EB] dark:border-white/10" />
+
+          {/* Group 2: Library & Offline Tools */}
+          <div className="py-1.5">
+            {/* [Row 2] Watch Later */}
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenYouSection('downloads');
+                onOpenWatchLater();
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] flex items-center gap-3 text-left text-xs font-extrabold shadow-xs"
+              className={drawerRowClass}
             >
-              <Download className="w-4 h-4 text-[#0284C7] shrink-0" />
-              <span>Downloads 📥</span>
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Clock className="w-[18px] h-[18px] text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                <span className="truncate">Watch Later</span>
+              </span>
+              <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
+                {watchLaterCount > 0 ? watchLaterCount : ''}
+              </span>
             </button>
 
+            {/* [Row 3] Liked Videos */}
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenYouSection('history');
+                onOpenYouSection('liked');
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] flex items-center gap-3 text-left text-xs font-extrabold shadow-xs"
+              className={drawerRowClass}
             >
-              <History className="w-4 h-4 text-purple-600 shrink-0" />
-              <span>Watch History 🕒</span>
+              <span className="flex items-center gap-3.5 min-w-0">
+                <ThumbsUp className="w-[18px] h-[18px] text-pink-500 shrink-0" />
+                <span className="truncate">Liked Videos</span>
+              </span>
+              <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
+                {likedCount > 0 ? likedCount : ''}
+              </span>
             </button>
 
+            {/* [Row 4] Playlists */}
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onOpenYouSection('playlists');
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] flex items-center gap-3 text-left text-xs font-extrabold shadow-xs"
+              className={drawerRowClass}
             >
-              <Bookmark className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Watch Later &amp; Playlists 🔖</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenPlayVibeStudio();
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] flex items-center gap-3 text-left text-xs font-extrabold shadow-xs"
-            >
-              <BarChart3 className="w-4 h-4 text-[#0284C7] shrink-0" />
-              <span>Open PlayVibe Studio 📊</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenShareApp();
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] flex items-center gap-3 text-left text-xs font-extrabold shadow-xs"
-            >
-              <Share2 className="w-4 h-4 text-[#0284C7] shrink-0" />
-              <span>Share PlayVibe 📲</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSettings();
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[#0F172A] flex items-center justify-between text-left text-xs font-extrabold shadow-xs"
-            >
-              <span className="flex items-center gap-3">
-                <Settings className="w-4 h-4 text-[#0284C7] shrink-0" />
-                <span>Settings ⚙️</span>
+              <span className="flex items-center gap-3.5 min-w-0">
+                <ListVideo className="w-[18px] h-[18px] text-emerald-500 shrink-0" />
+                <span className="truncate">Playlists</span>
               </span>
-              <ChevronRight className="w-4 h-4 text-[#0284C7]" />
+              <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
+                {playlistsCount > 0 ? playlistsCount : ''}
+              </span>
             </button>
-          </nav>
-        </div>
 
-        {/* Clean Bottom Footer with Terms, Privacy Policy, Copyright Policy & Owner Credit */}
-        <footer className="p-3.5 bg-[#FFFFFF] border-t border-[#E2E8F0] text-center space-y-2">
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-bold text-[#0284C7]">
+            {/* [Row 5] Downloads */}
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenPolicy('terms');
+                onOpenYouSection('downloads');
               }}
-              className="hover:underline"
+              className={drawerRowClass}
             >
-              Terms &amp; Conditions
-            </button>
-            <span className="text-[#CBD5E1]" aria-hidden="true">•</span>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenPolicy('privacy');
-              }}
-              className="hover:underline"
-            >
-              Privacy Policy
-            </button>
-            <span className="text-[#CBD5E1]" aria-hidden="true">•</span>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenPolicy('dmca');
-              }}
-              className="hover:underline"
-            >
-              Copyright Policy
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Download className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                <span className="truncate">Downloads</span>
+              </span>
+              <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
+                {downloadsCount > 0 ? downloadsCount : ''}
+              </span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={handleOwnerCreditTap}
-            className="text-[11px] font-bold text-[#475569] hover:text-[#0F172A] select-none px-2 py-0.5"
-          >
-            Owner: Sharat Kumar • PlayVibe
-          </button>
-        </footer>
+
+          <hr className="border-[#E5E7EB] dark:border-white/10" />
+
+          {/* Group 3: App & Preferences */}
+          <div className="py-1.5">
+            {/* [Row 6] Install App */}
+            <button
+              type="button"
+              onClick={() => void handleInstallAppClick()}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Smartphone className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                <span className="truncate">Install App</span>
+              </span>
+              <span className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] shrink-0">
+                {isInstalled ? 'Installed ✓' : isInstallable ? 'Install' : 'Get App'}
+              </span>
+            </button>
+
+            {/* [Row 7] Language */}
+            <button
+              type="button"
+              onClick={() => setActiveSubPage('language')}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Globe className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                <span className="truncate">Language</span>
+              </span>
+              <span className="flex items-center gap-1 text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] shrink-0 max-w-[120px]">
+                <span className="truncate">{activeLanguageLabel}</span>
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              </span>
+            </button>
+
+            {/* [Row 8] Dark / Light Theme */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isDark}
+              onClick={() => {
+                const nextTheme = isDark ? 'light' : 'dark';
+                onSetTheme(nextTheme);
+                onToast?.(
+                  nextTheme === 'dark' ? 'Theme: Dark Mode 🌙' : 'Theme: Light Mode ☀️'
+                );
+              }}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                {isDark ? (
+                  <Moon className="w-[18px] h-[18px] text-[#7C3AED] dark:text-indigo-400 shrink-0" />
+                ) : (
+                  <Sun className="w-[18px] h-[18px] text-amber-500 shrink-0" />
+                )}
+                <span className="truncate">Dark / Light Theme</span>
+              </span>
+              <SwitchPill checked={isDark} />
+            </button>
+
+            {/* [Row 9] Settings & Privacy */}
+            <button
+              type="button"
+              onClick={() => setActiveSubPage('settings')}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <Settings className="w-[18px] h-[18px] text-slate-600 dark:text-slate-300 shrink-0" />
+                <span className="truncate">Settings &amp; Privacy</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+          </div>
+
+          <hr className="border-[#E5E7EB] dark:border-white/10" />
+
+          {/* Group 4: Support & Legal */}
+          <div className="py-1.5">
+            {/* [Row 10] Help & Support */}
+            <button
+              type="button"
+              onClick={() => setActiveSubPage('help')}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <HelpCircle className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                <span className="truncate">Help &amp; Support</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+
+            {/* [Row 11] Send Feedback */}
+            <button
+              type="button"
+              onClick={() => setActiveSubPage('feedback')}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <MessageSquare className="w-[18px] h-[18px] text-purple-500 shrink-0" />
+                <span className="truncate">Send Feedback</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+
+            {/* [Row 12] Terms & Privacy Policy */}
+            <button
+              type="button"
+              onClick={() => setActiveSubPage('legal')}
+              className={drawerRowClass}
+            >
+              <span className="flex items-center gap-3.5 min-w-0">
+                <ShieldCheck className="w-[18px] h-[18px] text-slate-600 dark:text-slate-300 shrink-0" />
+                <span className="truncate">Terms &amp; Privacy Policy</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+            </button>
+          </div>
+
+          {/* Install Guide Card when native prompt is unavailable or on iOS */}
+          {installGuideOpen && (
+            <div className="mx-3.5 mt-2 rounded-2xl bg-[#F8FAFC] dark:bg-[#151932] border border-[#06B6D4]/40 p-3.5 space-y-2 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white flex items-center gap-1.5">
+                  <Smartphone className="w-4 h-4 text-[#06B6D4]" />
+                  <span>{isIOS ? 'Install on iPhone / iPad' : 'Install PlayVibe App'}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setInstallGuideOpen(false)}
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-white"
+                  aria-label="Close install instructions"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                {isIOS
+                  ? 'Tap Safari Share button (square with up arrow), then choose "Add to Home Screen".'
+                  : 'Open browser menu (⋮) and tap "Install app" or "Add to Home screen" to install PlayVibe.'}
+              </p>
+            </div>
+          )}
+
+          {/* Compact Footer Credit */}
+          <footer className="pt-4 pb-2 text-center">
+            <button
+              type="button"
+              onClick={handleOwnerCreditTap}
+              className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F0F0F] dark:hover:text-white select-none px-2 py-0.5 leading-snug"
+            >
+              © 2026–2027 PlayVibe Media Technologies · v2.5.0
+            </button>
+          </footer>
+        </div>
       </aside>
     </div>
   );

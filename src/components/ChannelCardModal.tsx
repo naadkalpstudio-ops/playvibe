@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { BadgeCheck, Copy, Download, MessageCircle, QrCode, Share2, Sparkles, X } from 'lucide-react';
 import { formatCompactCount } from '../utils/db';
 import { BrandLogo } from './BrandLogo';
-import { copyTextSafely } from './ShareSheetModal';
+import { copyTextSafely, triggerNativeShare } from './ShareSheetModal';
 import { SmartImage } from './SmartImage';
 
 export interface ChannelPassTarget {
@@ -215,20 +215,12 @@ export const ChannelCardModal: React.FC<ChannelCardModalProps> = ({ open, channe
   };
 
   const handleShare = async () => {
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `${activeName} on PlayVibe`,
-          text: `Scan or open ${activeName}'s PlayVibe Channel Pass:`,
-          url: shareDeepLink,
-        });
-        return;
-      } catch {
-        // fallback to clipboard
-      }
-    }
-    copyTextSafely(shareDeepLink);
-    showMsg('Link Copied ✓');
+    await triggerNativeShare({
+      title: `${activeName} on PlayVibe`,
+      text: `Scan or open ${activeName}'s PlayVibe Channel Pass:`,
+      url: shareDeepLink,
+      onToast: showMsg,
+    });
   };
 
   return (

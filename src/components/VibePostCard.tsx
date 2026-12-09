@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BadgeCheck,
   BarChart2,
+  Check,
   ExternalLink,
   Flame,
   Link2,
@@ -54,20 +55,47 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
   const [votedOptionId, setVotedOptionId] = useState<string | null>(() => {
     try {
       const raw = localStorage.getItem('pv_vibe_poll_votes');
-      const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      const map =
+        typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+          ? (parsed as Record<string, string>)
+          : {};
       return map[post.id] || null;
     } catch {
       return null;
     }
   });
 
+  useEffect(() => {
+    const syncVote = () => {
+      try {
+        const raw = localStorage.getItem('pv_vibe_poll_votes');
+        const parsed: unknown = raw ? JSON.parse(raw) : null;
+        const map =
+          typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+            ? (parsed as Record<string, string>)
+            : {};
+        setVotedOptionId(map[post.id] || null);
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('pv-poll-vote-updated', syncVote);
+    return () => window.removeEventListener('pv-poll-vote-updated', syncVote);
+  }, [post.id]);
+
   const handleVotePoll = (optionId: string) => {
     setVotedOptionId(optionId);
     try {
       const raw = localStorage.getItem('pv_vibe_poll_votes');
-      const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      const map =
+        typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+          ? (parsed as Record<string, string>)
+          : {};
       map[post.id] = optionId;
       localStorage.setItem('pv_vibe_poll_votes', JSON.stringify(map));
+      window.dispatchEvent(new Event('pv-poll-vote-updated'));
     } catch {
       // ignore
     }
@@ -169,18 +197,24 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
           </a>
         )}
 
-        {post.pollOptions && post.pollOptions.length > 0 && (
-          <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#151932] border border-[#E2E8F0] dark:border-[#00E5FF]/30 p-3 space-y-2">
-            <p className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#00E5FF] flex items-center gap-1.5">
-              <BarChart2 className="w-3.5 h-3.5" />
-              <span>PlayVibe Poll 📊</span>
-            </p>
-            {(() => {
-              const totalVotes = post.pollOptions.reduce(
-                (sum, opt) => sum + opt.votes + (votedOptionId === opt.id ? 1 : 0),
-                0
-              );
-              return post.pollOptions.map((opt) => {
+        {Array.isArray(post.pollOptions) && post.pollOptions.length > 0 && (() => {
+          const pollList = post.pollOptions!;
+          const totalVotes = pollList.reduce(
+            (sum, opt) => sum + (Number(opt.votes) || 0) + (votedOptionId === opt.id ? 1 : 0),
+            0
+          );
+          return (
+            <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#151932] border border-[#E2E8F0] dark:border-[#00E5FF]/30 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#00E5FF] flex items-center gap-1.5">
+                  <BarChart2 className="w-3.5 h-3.5" />
+                  <span>PlayVibe Poll 📊</span>
+                </p>
+                <span className="text-[10.5px] font-mono-tabular font-semibold text-slate-500 dark:text-slate-400">
+                  {totalVotes.toLocaleString()} votes
+                </span>
+              </div>
+              {pollList.map((opt) => {
                 const count = opt.votes + (votedOptionId === opt.id ? 1 : 0);
                 const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
                 const isSelected = votedOptionId === opt.id;
@@ -197,20 +231,23 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
                   >
                     {votedOptionId && (
                       <span
-                        className="absolute inset-y-0 left-0 bg-[#00E5FF]/15 pointer-events-none"
+                        className="absolute inset-y-0 left-0 bg-[#00E5FF]/15 pointer-events-none transition-[width] duration-300"
                         style={{ width: `${pct}%` }}
                       />
                     )}
                     <span className="relative flex items-center justify-between gap-2">
-                      <span className="truncate">{opt.text}</span>
+                      <span className="flex items-center gap-1.5 truncate">
+                        {isSelected && <Check className="w-3.5 h-3.5 text-[#00E5FF] shrink-0" />}
+                        <span className="truncate">{opt.text}</span>
+                      </span>
                       {votedOptionId && <span className="font-mono-tabular shrink-0">{pct}%</span>}
                     </span>
                   </button>
                 );
-              });
-            })()}
-          </div>
-        )}
+              })}
+            </div>
+          );
+        })()}
 
         {/* Original PlayVibe Engagement Pills: Vibe 🔥, Cheer ⚡, Reply 💬, Share 📲 */}
         <div className="pt-2 border-t border-[#E2E8F0] dark:border-white/10 flex flex-wrap items-center gap-2">
@@ -249,7 +286,7 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
           >
             <MessageCircle className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00E5FF]" />
             <span>Reply 💬</span>
-            <span className="font-mono-tabular text-[11px]">{post.replies.length}</span>
+            <span className="font-mono-tabular text-[11px]">{(Array.isArray(post.replies) ? post.replies : []).length}</span>
           </button>
 
           <button
@@ -282,7 +319,7 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
               </button>
             </form>
 
-            {post.replies.length > 0 && (
+            {Array.isArray(post.replies) && post.replies.length > 0 && (
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {post.replies.map((rep) => (
                   <div

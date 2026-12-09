@@ -22,7 +22,7 @@ import { SmartImage } from './SmartImage';
 interface VibePostModalProps {
   open: boolean;
   user: UserSession | null;
-  embeddedBottomBar?: React.ReactNode;
+  embedded?: boolean;
   onClose: () => void;
   onPublishPost: (post: VibePostItem) => void;
 }
@@ -48,7 +48,7 @@ function safeHostname(url: string): string {
 export const VibePostModal: React.FC<VibePostModalProps> = ({
   open,
   user,
-  embeddedBottomBar,
+  embedded = false,
   onClose,
   onPublishPost,
 }) => {
@@ -184,7 +184,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
   return (
     <div
       className={
-        embeddedBottomBar
+        embedded
           ? 'flex-1 flex flex-col bg-[#FFFFFF] text-[#0F172A] overflow-hidden'
           : 'fixed inset-0 z-[90] flex flex-col bg-[#FFFFFF] text-[#0F172A] overflow-hidden'
       }
@@ -482,8 +482,6 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
         </div>
       </div>
 
-      {/* Bottom Horizontal Switcher when embedded in + Create Studio */}
-      {embeddedBottomBar}
     </div>
   );
 };

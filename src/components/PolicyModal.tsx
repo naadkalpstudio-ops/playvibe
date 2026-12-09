@@ -2,17 +2,34 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
+  BookOpen,
   CheckCircle2,
+  Coins,
   Copyright,
   FileText,
   Flag,
   Lock,
+  Scale,
   Shield,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import {
+  APP_GUIDE_LANGUAGES,
+  APP_GUIDE_TRANSLATIONS,
+  GuideLangCode,
+} from '../data/appGuide';
 
-export type PolicyType = 'privacy' | 'dmca' | 'safety' | 'terms';
+export type PolicyType =
+  | 'guide'
+  | 'monetization'
+  | 'dmca'
+  | 'prohibited'
+  | 'disclaimer'
+  | 'privacy'
+  | 'safety'
+  | 'terms';
 
 interface PolicyModalProps {
   policy: PolicyType | null;
@@ -28,10 +45,14 @@ interface PolicyModalProps {
 }
 
 const POLICY_TABS: { id: PolicyType; label: string; shortLabel: string; icon: React.ReactNode }[] = [
-  { id: 'privacy', label: 'Privacy Policy 🔒', shortLabel: 'Privacy 🔒', icon: <Lock className="w-3.5 h-3.5" /> },
-  { id: 'dmca', label: 'Copyright & Fair Use ©️', shortLabel: 'Copyright ©️', icon: <Copyright className="w-3.5 h-3.5" /> },
-  { id: 'safety', label: 'Community Guidelines 🛡️', shortLabel: 'Guidelines 🛡️', icon: <Shield className="w-3.5 h-3.5" /> },
-  { id: 'terms', label: 'Terms of Service 📄', shortLabel: 'Terms 📄', icon: <FileText className="w-3.5 h-3.5" /> },
+  { id: 'guide', label: 'How PlayVibe Works', shortLabel: 'App Guide', icon: <BookOpen className="w-3.5 h-3.5" /> },
+  { id: 'monetization', label: 'Monetization Criteria', shortLabel: 'Monetization', icon: <Coins className="w-3.5 h-3.5" /> },
+  { id: 'dmca', label: 'Copyright & Fair Use', shortLabel: 'Copyright', icon: <Copyright className="w-3.5 h-3.5" /> },
+  { id: 'prohibited', label: 'Prohibited Content', shortLabel: 'Banned Rules', icon: <Ban className="w-3.5 h-3.5" /> },
+  { id: 'disclaimer', label: 'Legal Disclaimer', shortLabel: 'Disclaimer', icon: <Scale className="w-3.5 h-3.5" /> },
+  { id: 'privacy', label: 'Privacy Policy', shortLabel: 'Privacy', icon: <Lock className="w-3.5 h-3.5" /> },
+  { id: 'safety', label: 'Community Guidelines', shortLabel: 'Guidelines', icon: <Shield className="w-3.5 h-3.5" /> },
+  { id: 'terms', label: 'Terms of Service', shortLabel: 'Terms', icon: <FileText className="w-3.5 h-3.5" /> },
 ];
 
 const POLICY_CONTENT: Record<
@@ -43,8 +64,115 @@ const POLICY_CONTENT: Record<
     sections: { heading: string; body: string }[];
   }
 > = {
+  guide: {
+    title: 'How PlayVibe Works (Complete Guide)',
+    badge: '8 Languages · PlayVibe Media Technologies',
+    summary:
+      'Complete multi-language handbook covering account privacy isolation, PlayVibeMediaVault Turbo Upload, [ Video | Audio ] mode, Smart Sound Booster, and Partner milestones.',
+    sections: [],
+  },
+  monetization: {
+    title: 'Monetization Eligibility Criteria (PlayVibe Partner Program)',
+    badge: 'Tier 1: 100 Vibers (Vibe Boost ⚡) · Tier 2: 500 Vibers + 1,000 Watch Hours or 50K Vibes Views',
+    summary:
+      'PlayVibe creators unlock monetization in two creator-friendly milestone tiers—starting with Vibe Boost ⚡ fan support at 100 Vibers, followed by full Partner Ad Revenue sharing at 500 Vibers.',
+    sections: [
+      {
+        heading: 'Tier 1: Vibe Boost ⚡ — 100 Vibers',
+        body: 'Unlock Vibe Boost ⚡ fan support (Mini Spark ₹19, Super Vibe ₹49, Mega Boost ₹99, Royal Legend ₹199) automatically as soon as your channel reaches 100 Vibers (Subscribers) with 0 active strikes.',
+      },
+      {
+        heading: 'Tier 2: Partner Monetization — 500 Vibers + 1,000 Watch Hours or 50K Vibes Views',
+        body: 'Reach at least 500 Vibers (Subscribers) AND meet either 1,000 valid public watch hours in the last 12 months OR 50,000 (50K) valid public Vibes (Shorts) views in the last 90 days to unlock full Partner Ad Revenue sharing.',
+      },
+      {
+        heading: '3. Zero Active Community or Copyright Strikes',
+        body: 'Your channel must maintain 0 active Community Guidelines strikes and 0 unresolved Copyright strikes across both Tier 1 and Tier 2 Partner status.',
+      },
+      {
+        heading: '4. 2-Step Verification & Original Creator Compliance',
+        body: '2-Step Account Verification must be enabled on your Google account. Only authentic, original creator content qualifies—reused, scraped, or unoriginal spam uploads are ineligible.',
+      },
+    ],
+  },
+  dmca: {
+    title: 'Copyright & Fair Use Policy',
+    badge: 'Original & Licensed Works Only · 3-Strike Policy',
+    summary:
+      'PlayVibe respects creators, musicians, filmmakers, and rights holders. Upload only content you created yourself or hold legal rights or written permission to distribute.',
+    sections: [
+      {
+        heading: '1. Upload Only Original or Licensed Content',
+        body: 'Creators must only upload videos, music tracks, movie clips, thumbnails, and 9:16 Vibes Shorts that they originally created or hold a valid commercial license or written permission to use.',
+      },
+      {
+        heading: '2. Zero Unauthorized Re-Uploads',
+        body: 'Unauthorized re-uploads of movies, TV shows, full copyrighted songs, sports broadcasts, or other creators’ videos are strictly prohibited and subject to immediate removal.',
+      },
+      {
+        heading: '3. 3-Strike Copyright Enforcement & Content ID Claims',
+        body: 'Automated Content ID matching and verified takedown notices may mute, block, or remove infringing content. Channels receiving 3 active copyright strikes will have monetization suspended and uploads disabled.',
+      },
+      {
+        heading: '4. Fair Use & Transformative Works',
+        body: 'Genuine commentary, criticism, news reporting, education, and transformative remix/parody works may qualify under Fair Use when adding significant original context without substituting for the original work.',
+      },
+    ],
+  },
+  prohibited: {
+    title: 'Prohibited & Illegal Content Rules',
+    badge: 'Strictly Banned Uploads · Zero Tolerance',
+    summary:
+      'To protect viewers, creators, and minors, the following categories are strictly banned from being uploaded, streamed, or shared anywhere on PlayVibe.',
+    sections: [
+      {
+        heading: '1. Pirated Movies, Songs & Unlicensed Videos',
+        body: 'Uploading pirated full movies, web series, copyrighted music tracks, paid streams, or other creators’ videos without explicit rights or license is strictly prohibited.',
+      },
+      {
+        heading: '2. Hate Speech, Harassment, Bullying & Threats',
+        body: 'Content promoting hatred, discrimination, violence, targeted harassment, doxxing, cyberbullying, or threats against individuals or protected groups is banned.',
+      },
+      {
+        heading: '3. Nudity, Sexually Explicit Content & Child Exploitation',
+        body: 'Pornography, sexually explicit footage, non-consensual intimate imagery, and any form of child sexual abuse or exploitation result in immediate permanent termination and reporting to authorities.',
+      },
+      {
+        heading: '4. Extreme Violence, Gore, Self-Harm & Dangerous Acts',
+        body: 'Graphic violence, gore, animal cruelty, suicide or self-harm encouragement, weapons manufacturing, and dangerous/illegal challenges are strictly forbidden.',
+      },
+      {
+        heading: '5. Scams, Phishing, Malware, Spam & Impersonation',
+        body: 'Deceptive financial scams, phishing URLs, malware downloads, misleading engagement spam, and impersonating another person, creator, or brand are banned.',
+      },
+    ],
+  },
+  disclaimer: {
+    title: 'Platform Legal Disclaimer',
+    badge: 'User-Generated Content Intermediary · IT Rules Compliance',
+    summary:
+      'Important legal notice governing user-uploaded Videos, Vibes Shorts, comments, and community activity hosted on PlayVibe.',
+    sections: [
+      {
+        heading: '1. User-Generated Content Views',
+        body: 'Videos, 9:16 Vibes Shorts, Vibe Circle posts, audio tracks, and comments reflect solely the views and opinions of their respective creators and uploaders, not those of PlayVibe.',
+      },
+      {
+        heading: '2. Intermediary Platform Status',
+        body: 'PlayVibe operates strictly as a user-generated video sharing intermediary platform and does not endorse, verify, or assume liability for third-party creator uploads.',
+      },
+      {
+        heading: '3. Copyright Takedown & Safety Compliance',
+        body: 'PlayVibe respects intellectual property rights, honors verified copyright takedown requests promptly, and enforces strict community safety and Indian IT compliance guidelines (Information Technology Intermediary Guidelines).',
+      },
+      {
+        heading: '4. Reporting Violations',
+        body: 'Rightsholders and viewers can report copyright infringement, illegal uploads, or safety violations anytime through our Legal & Copyright Report form or in-player Report button.',
+      },
+    ],
+  },
   privacy: {
-    title: 'Privacy Policy 🔒',
+    title: 'Privacy Policy',
     badge: 'Your Data Stays Yours · Zero Third-Party Data Sales',
     summary:
       'PlayVibe is designed around strict per-account privacy and on-device data isolation so creators and viewers stay in full control.',
@@ -55,41 +183,21 @@ const POLICY_CONTENT: Record<
       },
       {
         heading: '2. Zero Personal Data Sold',
-        body: 'PlayVibe sells zero personal data, viewing profiles, or email addresses to third-party data brokers or advertisers. Analytics inside PlayVibe Studio 📊 are computed privately for the channel owner only.',
+        body: 'PlayVibe sells zero personal data, viewing profiles, or email addresses to third-party data brokers or advertisers. Analytics inside Creator Studio are computed privately for the channel owner only.',
       },
       {
         heading: '3. Full Control to Clear or Delete Anytime',
-        body: 'You can delete individual watch history items, clear all search or watch history, remove offline downloads, switch into Incognito Mode 🕵️, or permanently delete your uploaded videos and Shorts at any time with 1 tap.',
+        body: 'You can delete individual watch history items, clear all search or watch history, remove offline downloads, switch into Incognito Mode, or permanently delete your uploaded videos and Shorts at any time with 1 tap.',
       },
       {
         heading: '4. Microphone & Media Gallery Permissions',
-        body: 'Microphone permission is requested only when you tap Voice Search 🎙️ or Voice Dictation in comments. Media file access only reads the exact video, audio, or thumbnail files you explicitly select to upload.',
-      },
-    ],
-  },
-  dmca: {
-    title: 'Copyright & Fair Use Policy ©️',
-    badge: 'Original Content Only · 3-Strike Policy',
-    summary:
-      'PlayVibe respects creators, musicians, filmmakers, and rights holders. Only upload original works or content you have explicit rights or fair-use permission to share.',
-    sections: [
-      {
-        heading: '1. Original & Authorized Content Only',
-        body: 'Creators must only upload videos, music tracks, movie clips, thumbnails, and 9:16 Shorts that they originally created or hold written license/permission to distribute. Unauthorized re-uploads of another creator’s work are strictly prohibited.',
-      },
-      {
-        heading: '2. Copyright Notice & 3-Strike Enforcement',
-        body: 'Verified unauthorized re-uploads are removed and receive an active Copyright Notice / Strike. Channels accumulating 3 unresolved copyright strikes will have monetization privileges and channel upload access suspended.',
-      },
-      {
-        heading: '3. Fair Use & Creative Remixes',
-        body: 'Genuine commentary, criticism, news reporting, education, and transformative remix/parody works may qualify under Fair Use when they add meaningful original context without substituting for the original work.',
+        body: 'Microphone permission is requested only when you tap Voice Search or Voice Dictation in comments. Media file access only reads the exact video, audio, or thumbnail files you explicitly select to upload.',
       },
     ],
   },
   safety: {
-    title: 'Community Guidelines 🛡️',
-    badge: '0 Community Flags Required for Monetization Earn 💰',
+    title: 'Community Guidelines',
+    badge: '0 Active Strikes Required for Monetization',
     summary:
       'Every PlayVibe creator and viewer helps keep our community safe, constructive, and authentic. Clean standing is required to unlock Creator Monetization.',
     sections: [
@@ -99,35 +207,35 @@ const POLICY_CONTENT: Record<
       },
       {
         heading: '2. No Hate Speech, Harassment or Harmful Content',
-        body: 'Hate speech, targeted harassment, bullying, explicit sexual content, graphic violence, self-harm encouragement, weapons/arson hazards, and illegal acts are strictly prohibited and removed immediately.',
+        body: 'Hate speech, targeted harassment, bullying, explicit sexual content, graphic violence, self-harm encouragement, weapons hazards, and illegal acts are strictly prohibited and removed immediately.',
       },
       {
-        heading: '3. How Violations Impact Earn 💰 Monetization',
-        body: 'To qualify for and keep PlayVibe Partner Monetization alongside 1,000 Vibers and 2,000 Watch Hours (or 30,000 Shorts Views), your channel must maintain 0 active Community Flags inside the Earn 💰 dashboard.',
+        heading: '3. How Violations Impact Partner Monetization',
+        body: 'To qualify for Tier 1 Vibe Boost ⚡ (100 Vibers) and Tier 2 Partner Monetization (500 Vibers + 1,000 valid public watch hours or 50K valid public Vibes views), your channel must maintain 0 active Community Guidelines or Copyright strikes.',
       },
     ],
   },
   terms: {
-    title: 'Terms of Service 📄',
-    badge: '100% Creator Ownership · Transparent Monetization',
+    title: 'Terms of Service',
+    badge: '100% Creator Ownership · Transparent Partner Terms',
     summary:
-      'By using PlayVibe, uploading content, or joining the Creator Monetization program, you agree to these clear and fair platform terms.',
+      'By using PlayVibe, uploading content, or joining the PlayVibe Partner Program, you agree to these clear and fair platform terms.',
     sections: [
       {
         heading: '1. Creators Retain 100% Ownership',
         body: 'You retain 100% copyright and intellectual property ownership of your original uploaded videos, Shorts, thumbnails, and audio tracks. Uploading to PlayVibe grants PlayVibe only the limited license required to stream, cache offline when requested by viewers, and display your public content on the platform.',
       },
       {
-        heading: '2. Creator Monetization Eligibility',
-        body: 'Channels become eligible for PlayVibe Monetization Earn 💰 when they reach 1,000 Vibers (subscribers) AND either 2,000 Public Watch Hours OR 30,000 Shorts Views, while maintaining 0 Community Flags and compliance with Copyright & Community Guidelines.',
+        heading: '2. Creator Monetization Eligibility (PlayVibe Partner Program)',
+        body: 'Tier 1 Vibe Boost ⚡ unlocks at 100 Vibers. Tier 2 Partner Ad Revenue unlocks at 500 Vibers (subscribers) AND either 1,000 valid public watch hours in the last 12 months OR 50,000 (50K) valid public Vibes views in the last 90 days, with 0 active strikes and 2-Step Verification enabled.',
       },
       {
         heading: '3. Non-Intrusive Ad Revenue Sharing',
-        body: 'Eligible creators can track transparent estimated shares from non-intrusive feed and watch banner ads directly inside PlayVibe Studio Earn 💰 once Partner milestones are met.',
+        body: 'Eligible creators can track transparent estimated shares from non-intrusive feed and watch banner ads directly inside Creator Studio once Partner milestones are met.',
       },
       {
         heading: '4. Account & Enforcement',
-        body: 'You are responsible for activity under your signed-in account. PlayVibe may remove violating uploads or suspend accounts that breach Terms of Service, Copyright, or Community Guidelines.',
+        body: 'You are responsible for activity under your signed-in account. PlayVibe may remove violating uploads or suspend accounts that breach Terms of Service, Copyright, Prohibited Content Rules, or Community Guidelines.',
       },
     ],
   },
@@ -139,7 +247,8 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
   onSubmitCopyrightReport,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<PolicyType>(policy || 'privacy');
+  const [activeTab, setActiveTab] = useState<PolicyType>(policy || 'monetization');
+  const [guideLang, setGuideLang] = useState<GuideLangCode>('English');
   const [targetRef, setTargetRef] = useState('');
   const [claimType, setClaimType] = useState('Copyright Infringement ©️');
   const [claimantName, setClaimantName] = useState('');
@@ -159,7 +268,7 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
 
   if (!policy) return null;
 
-  const doc = POLICY_CONTENT[activeTab];
+  const doc = POLICY_CONTENT[activeTab] || POLICY_CONTENT.monetization;
 
   const handleTabSwitch = (tab: PolicyType) => {
     setActiveTab(tab);
@@ -180,7 +289,8 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
     }
     const ticketId = `PV-${Date.now().toString().slice(-6)}`;
     try {
-      const existing = JSON.parse(localStorage.getItem('playvibe_policy_reports') || '[]') as unknown[];
+      const parsed: unknown = JSON.parse(localStorage.getItem('playvibe_policy_reports') || '[]');
+      const existing = Array.isArray(parsed) ? parsed : [];
       localStorage.setItem(
         'playvibe_policy_reports',
         JSON.stringify([
@@ -237,9 +347,9 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
               <ShieldCheck className="w-4 h-4 text-white" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold truncate">PlayVibe Legal &amp; Safety Center 📜</h2>
+              <h2 className="text-sm sm:text-base font-extrabold truncate">PlayVibe Media Technologies · Legal &amp; Guide 📜</h2>
               <p className="text-[11px] text-[#00D2FF] truncate">
-                Privacy · Copyright &amp; Fair Use · Guidelines · Terms
+                App Guide · Monetization · Copyright · Privacy · Terms
               </p>
             </div>
           </div>
@@ -287,17 +397,53 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
             <p className="text-xs text-slate-300 leading-relaxed">{doc.summary}</p>
           </div>
 
-          <div className="space-y-3">
-            {doc.sections.map((sec) => (
-              <div
-                key={sec.heading}
-                className="rounded-2xl bg-[#151932]/80 border border-white/10 p-3.5 space-y-1.5"
-              >
-                <h4 className="text-xs sm:text-sm font-extrabold text-[#00D2FF]">{sec.heading}</h4>
-                <p className="text-xs leading-relaxed text-slate-200">{sec.body}</p>
+          {activeTab === 'guide' ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {APP_GUIDE_LANGUAGES.map((lang) => {
+                  const isSel = guideLang === lang;
+                  return (
+                    <button
+                      key={lang}
+                      type="button"
+                      onClick={() => setGuideLang(lang)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-colors ${
+                        isSel
+                          ? 'bg-[#00D2FF] border-[#00D2FF] text-[#0D1021]'
+                          : 'bg-[#151932] border-white/15 text-slate-200 hover:border-[#00D2FF]'
+                      }`}
+                    >
+                      {lang}
+                    </button>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+
+              <div className="space-y-2.5">
+                {APP_GUIDE_TRANSLATIONS[guideLang].sections.map((sec) => (
+                  <div
+                    key={sec.title}
+                    className="rounded-2xl bg-[#151932]/85 border border-white/10 p-3.5 space-y-1.5"
+                  >
+                    <h4 className="text-xs sm:text-sm font-extrabold text-[#00D2FF]">{sec.title}</h4>
+                    <p className="text-xs leading-relaxed text-slate-200">{sec.body}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {doc.sections.map((sec) => (
+                <div
+                  key={sec.heading}
+                  className="rounded-2xl bg-[#151932]/80 border border-white/10 p-3.5 space-y-1.5"
+                >
+                  <h4 className="text-xs sm:text-sm font-extrabold text-[#00D2FF]">{sec.heading}</h4>
+                  <p className="text-xs leading-relaxed text-slate-200">{sec.body}</p>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Interactive Copyright / Content Report 🚩 Form inside Copyright & Fair Use Tab */}
           {activeTab === 'dmca' && (
@@ -401,6 +547,10 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
               )}
             </div>
           )}
+
+          <p className="text-[11px] text-slate-400 text-center pt-2">
+            © 2026–2027 PlayVibe Media Technologies. All rights reserved.
+          </p>
         </div>
       </div>
     </div>

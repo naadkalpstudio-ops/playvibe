@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Bell, Check, ExternalLink, KeyRound, Link2, Rocket, Trash2, X } from 'lucide-react';
-import { loadVibeTubeVipNotified, saveVibeTubeVipNotified } from '../utils/db';
+import { ExternalLink, KeyRound, Link2, Trash2, X } from 'lucide-react';
+import { BrandLogo, BrandLogoSVG } from './BrandLogo';
 
 interface PlayVibeStudioLauncherCardProps {
   ownerPin: string;
   liveStudioUrl: string;
+  canManageOwnerConfig?: boolean;
   onSaveLiveStudioUrl: (url: string) => void;
   onToast?: (msg: string) => void;
   onCloseModal?: () => void;
@@ -13,26 +14,17 @@ interface PlayVibeStudioLauncherCardProps {
 export const PlayVibeStudioLauncherCard: React.FC<PlayVibeStudioLauncherCardProps> = ({
   ownerPin,
   liveStudioUrl,
+  canManageOwnerConfig = false,
   onSaveLiveStudioUrl,
   onToast,
   onCloseModal,
 }) => {
-  const [vipJoined, setVipJoined] = useState<boolean>(() => loadVibeTubeVipNotified());
   const [ownerSectionOpen, setOwnerSectionOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinUnlocked, setPinUnlocked] = useState(false);
   const [pinError, setPinError] = useState('');
   const [urlInput, setUrlInput] = useState(liveStudioUrl);
   const [urlError, setUrlError] = useState('');
-
-  const handleToggleNotify = () => {
-    const next = !vipJoined;
-    setVipJoined(next);
-    saveVibeTubeVipNotified(next);
-    if (next) {
-      onToast?.("You're on the PlayVibe Studio Launch List ✓");
-    }
-  };
 
   const handleUnlockOwner = (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,19 +55,27 @@ export const PlayVibeStudioLauncherCard: React.FC<PlayVibeStudioLauncherCardProp
     onToast?.('PlayVibe Studio live URL attached ✓');
   };
 
+  const effectiveStudioUrl =
+    /^https?:\/\/\S+/i.test((liveStudioUrl || '').trim())
+      ? liveStudioUrl.trim()
+      : 'https://playvibeofficial.netlify.app';
+
   return (
     <div className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-[#0F172A] space-y-4 shadow-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-cyan-50 border border-cyan-200 flex items-center justify-center shrink-0">
-            <Rocket className="w-5 h-5 text-[#0284C7]" />
+          <div className="w-12 h-12 rounded-2xl bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-center shrink-0">
+            <BrandLogoSVG className="w-9 h-9" />
           </div>
           <div className="space-y-1">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-cyan-50 border border-cyan-200 text-[11px] font-extrabold text-[#0284C7]">
-              Official Creator App
-            </span>
-            <h2 className="text-base font-extrabold text-[#0F172A] leading-snug">
-              PlayVibe Studio — Official Creator App Coming Soon 🚀
+            <div className="flex items-center gap-2 flex-wrap">
+              <BrandLogo size="sm" />
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold text-emerald-700">
+                Live ↗
+              </span>
+            </div>
+            <h2 className="text-base font-extrabold text-[#0F0F0F] leading-snug">
+              PlayVibe Studio ↗
             </h2>
             <p className="text-xs text-[#475569] leading-relaxed">
               Manage Analytics, Monetization &amp; Uploads in the dedicated Studio App.
@@ -94,48 +94,25 @@ export const PlayVibeStudioLauncherCard: React.FC<PlayVibeStudioLauncherCardProp
         )}
       </div>
 
-      {liveStudioUrl && (
-        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-extrabold text-emerald-800">Live Studio URL Attached ✓</p>
-            <p className="text-[11px] text-emerald-700 truncate">{liveStudioUrl}</p>
-          </div>
-          <a
-            href={liveStudioUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="h-9 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 hover:bg-emerald-700"
-          >
-            <span>Open Studio</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+      <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-extrabold text-emerald-800">PlayVibe Studio Ready</p>
+          <p className="text-[11px] text-emerald-700 truncate">{effectiveStudioUrl}</p>
         </div>
-      )}
+        <a
+          href={effectiveStudioUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="h-9 px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 hover:bg-emerald-700"
+        >
+          <span>PlayVibe Studio ↗</span>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
 
-      <button
-        type="button"
-        onClick={handleToggleNotify}
-        className={`w-full h-11 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-colors ${
-          vipJoined
-            ? 'bg-emerald-50 border border-emerald-300 text-emerald-700'
-            : 'bg-[#00D2FF] hover:bg-[#00BAE5] text-[#0F172A]'
-        }`}
-      >
-        {vipJoined ? (
-          <>
-            <Check className="w-4 h-4" />
-            <span>You&apos;re on the Launch List ✓</span>
-          </>
-        ) : (
-          <>
-            <Bell className="w-4 h-4" />
-            <span>Notify Me 🔔</span>
-          </>
-        )}
-      </button>
-
-      <div className="pt-2 border-t border-[#E2E8F0]">
-        {!ownerSectionOpen ? (
+      {canManageOwnerConfig && (
+        <div className="pt-2 border-t border-[#E2E8F0]">
+          {!ownerSectionOpen ? (
           <button
             type="button"
             onClick={() => setOwnerSectionOpen(true)}
@@ -233,7 +210,8 @@ export const PlayVibeStudioLauncherCard: React.FC<PlayVibeStudioLauncherCardProp
             </div>
           </form>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -242,6 +220,7 @@ interface PlayVibeStudioModalProps {
   open: boolean;
   ownerPin: string;
   liveStudioUrl: string;
+  canManageOwnerConfig?: boolean;
   onSaveLiveStudioUrl: (url: string) => void;
   onClose: () => void;
   onToast?: (msg: string) => void;
@@ -251,6 +230,7 @@ export const PlayVibeStudioModal: React.FC<PlayVibeStudioModalProps> = ({
   open,
   ownerPin,
   liveStudioUrl,
+  canManageOwnerConfig = false,
   onSaveLiveStudioUrl,
   onClose,
   onToast,
@@ -266,6 +246,7 @@ export const PlayVibeStudioModal: React.FC<PlayVibeStudioModalProps> = ({
         <PlayVibeStudioLauncherCard
           ownerPin={ownerPin}
           liveStudioUrl={liveStudioUrl}
+          canManageOwnerConfig={canManageOwnerConfig}
           onSaveLiveStudioUrl={onSaveLiveStudioUrl}
           onToast={onToast}
           onCloseModal={onClose}

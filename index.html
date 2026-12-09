@@ -1,151 +1,54 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" style="background-color:#F8FAFC;color:#0F0F0F;">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <meta name="theme-color" content="#090D16" />
-    <title>PlayVibe — Watch, Vibe &amp; Create</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>PlayVibe — Stream Videos &amp; Vibes</title>
+    <meta name="description" content="PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass." />
+    <meta property="og:title" content="PlayVibe — Stream Videos &amp; Vibes" />
+    <meta property="og:description" content="PlayVibe — Ultra-fast mobile-first video and short-video streaming platform with instant playback, Vibes shorts, Creator Studio, and QR Channel Pass." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#F8FAFC" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="PlayVibe" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
     <script>
       (function () {
         try {
-          for (var i = localStorage.length - 1; i >= 0; i--) {
-            var k = localStorage.key(i);
-            if (!k) continue;
-            var raw = localStorage.getItem(k);
-            if (!raw) continue;
-            var val = JSON.parse(raw);
-            var isArrayKey = /videos|vibes|accounts|posts|playlists|notifications|downloads|history/i.test(k);
-            if (isArrayKey && !Array.isArray(val)) {
-              localStorage.removeItem(k);
-            }
+          var theme = localStorage.getItem('playvibe_theme');
+          if (!theme) {
+            localStorage.setItem('playvibe_theme', 'light');
+            theme = 'light';
+          }
+          var root = document.documentElement;
+          if (theme === 'dark') {
+            root.classList.add('dark');
+            root.style.backgroundColor = '#090D16';
+            root.style.color = '#F8FAFC';
+          } else {
+            root.classList.remove('dark');
+            root.style.backgroundColor = '#F8FAFC';
+            root.style.color = '#0F0F0F';
           }
         } catch (e) {
-          try { localStorage.clear(); } catch (_) {}
+          document.documentElement.classList.remove('dark');
+          document.documentElement.style.backgroundColor = '#F8FAFC';
+          document.documentElement.style.color = '#0F0F0F';
         }
       })();
     </script>
-    <style>
-      @keyframes pvFloat3D {
-        0%, 100% {
-          transform: perspective(600px) rotateY(-8deg) rotateX(6deg) translateY(0px);
-        }
-        50% {
-          transform: perspective(600px) rotateY(8deg) rotateX(-6deg) translateY(-8px);
-        }
-      }
-      @keyframes pvPulseGlow {
-        0%, 100% {
-          box-shadow: 0 18px 45px rgba(0, 210, 255, 0.35), 0 0 65px rgba(139, 92, 246, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.35);
-        }
-        50% {
-          box-shadow: 0 24px 60px rgba(236, 72, 153, 0.45), 0 0 80px rgba(0, 210, 255, 0.65), inset 0 1px 1px rgba(255, 255, 255, 0.5);
-        }
-      }
-      #pv-splash {
-        position: fixed;
-        inset: 0;
-        z-index: 99999;
-        background: radial-gradient(circle at 50% 40%, #151D33 0%, #090D16 72%);
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        transition: opacity 0.45s ease, transform 0.45s ease;
-      }
-      #pv-splash.hide {
-        opacity: 0;
-        transform: scale(1.04);
-        pointer-events: none;
-      }
-      .pv-logo-3d {
-        width: 124px;
-        height: 124px;
-        border-radius: 34px;
-        background: linear-gradient(135deg, #00D2FF 0%, #8B5CF6 52%, #EC4899 100%);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        animation: pvFloat3D 3s ease-in-out infinite, pvPulseGlow 3s ease-in-out infinite;
-        position: relative;
-      }
-      .pv-logo-3d::after {
-        content: "";
-        position: absolute;
-        inset: 3px;
-        border-radius: 31px;
-        background: linear-gradient(160deg, rgba(15, 23, 42, 0.72), rgba(9, 13, 22, 0.92));
-      }
-      .pv-logo-3d svg {
-        position: relative;
-        z-index: 2;
-        width: 64px;
-        height: 64px;
-        filter: drop-shadow(0 6px 14px rgba(0, 210, 255, 0.5));
-      }
-      #pv-splash h1 {
-        margin: 24px 0 6px;
-        font-family: system-ui, -apple-system, sans-serif;
-        font-size: 32px;
-        font-weight: 900;
-        letter-spacing: 2.5px;
-        background: linear-gradient(90deg, #00D2FF, #8B5CF6, #EC4899);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-      }
-      #pv-splash p {
-        margin: 0;
-        font-family: system-ui, -apple-system, sans-serif;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 3px;
-        text-transform: uppercase;
-        color: #94A3B8;
-      }
-    </style>
   </head>
-  <body class="bg-[#090D16] text-slate-100">
-    <div id="pv-splash">
-      <div class="pv-logo-3d">
-        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <linearGradient id="pvTri" x1="16" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#00D2FF" />
-              <stop offset="50%" stop-color="#8B5CF6" />
-              <stop offset="100%" stop-color="#EC4899" />
-            </linearGradient>
-          </defs>
-          <path d="M22 15.5C22 13.1 24.6 11.6 26.7 12.8L50.5 27.3C52.5 28.5 52.5 31.5 50.5 32.7L26.7 47.2C24.6 48.4 22 46.9 22 44.5V15.5Z" fill="url(#pvTri)" />
-          <path d="M22 15.5L36 30L22 44.5V15.5Z" fill="#FFFFFF" fill-opacity="0.22" />
-        </svg>
-      </div>
-      <h1>PLAYVIBE</h1>
-      <p>Watch, Vibe &amp; Create</p>
-    </div>
+  <body style="background-color:#F8FAFC;color:#0F0F0F;margin:0;padding:0;">
     <div id="root"></div>
-    <div id="pv-err-box" style="display:none;position:fixed;inset:16px;z-index:99998;background:#111827;border:2px solid #F43F5E;border-radius:16px;padding:16px;color:#FDA4AF;font-family:monospace;font-size:12px;overflow:auto;"></div>
-    <script>
-      function showPvErr(msg) {
-        var box = document.getElementById('pv-err-box');
-        if (box) {
-          box.style.display = 'block';
-          box.innerHTML = '<strong style="color:#fff;font-size:14px;">App Runtime Error:</strong><br/><br/>' + String(msg) +
-            '<br/><br/><button onclick="localStorage.clear();location.reload();" style="background:#EC4899;color:#fff;border:none;padding:10px 16px;border-radius:10px;font-weight:bold;">Reset &amp; Reload App</button>';
-        }
-      }
-      window.addEventListener('error', function (e) {
-        showPvErr((e && e.message) ? e.message + ' (' + (e.filename || '') + ':' + (e.lineno || '') + ')' : e);
-      });
-      window.addEventListener('unhandledrejection', function (e) {
-        showPvErr(e && e.reason ? (e.reason.stack || e.reason.message || e.reason) : 'Promise error');
-      });
-      setTimeout(function () {
-        var s = document.getElementById('pv-splash');
-        if (s) {
-          s.classList.add('hide');
-          setTimeout(function () { s.remove(); }, 500);
-        }
-      }, 2200);
-    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

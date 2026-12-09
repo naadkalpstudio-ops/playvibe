@@ -1,16 +1,41 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
   <defs>
-    <linearGradient id="pvBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0D1021" />
-      <stop offset="100%" stop-color="#151932" />
+    <linearGradient id="pvObsidian" x1="8%" y1="6%" x2="94%" y2="94%">
+      <stop offset="0%" stop-color="#11182C"/>
+      <stop offset="50%" stop-color="#080B14"/>
+      <stop offset="100%" stop-color="#05070E"/>
     </linearGradient>
-    <linearGradient id="pvGrad" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#00D2FF" />
-      <stop offset="50%" stop-color="#8B5CF6" />
-      <stop offset="100%" stop-color="#EC4899" />
+    <linearGradient id="pvRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="52%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="pvEmblem" x1="15%" y1="15%" x2="92%" y2="85%">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="52%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="pvWave" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="55%" stop-color="#C4B5FD"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#pvBg)" />
-  <rect x="64" y="64" width="384" height="384" rx="88" fill="url(#pvGrad)" />
-  <polygon points="204,160 356,256 204,352" fill="#FFFFFF" />
+  <rect x="4" y="4" width="112" height="112" rx="28" fill="url(#pvObsidian)" stroke="url(#pvRim)" stroke-width="3.2"/>
+  <rect x="9" y="9" width="102" height="102" rx="24" fill="none" stroke="url(#pvRim)" stroke-opacity="0.45" stroke-width="1.2"/>
+  <path
+    d="M41 30 C41 25.5 46.2 22.8 50.1 25.2 L88.2 48.8 C93.5 52.1 93.5 67.9 88.2 71.2 L50.1 94.8 C46.2 97.2 41 94.5 41 90 Z"
+    fill="url(#pvEmblem)"
+    fill-opacity="0.34"
+    stroke="url(#pvRim)"
+    stroke-width="3.2"
+  />
+  <path
+    d="M17 60 H26 L33 48 L41 74 L51 37 L61 79 L70 46 L78 68 L85 60 H103"
+    fill="none"
+    stroke="url(#pvWave)"
+    stroke-width="4.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
 </svg>

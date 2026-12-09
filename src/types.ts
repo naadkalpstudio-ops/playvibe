@@ -1,22 +1,19 @@
-export type CategoryType =
-  | 'All'
-  | 'Music 🎵'
-  | 'Vlogs 📹'
-  | 'Full Movies 🎬'
-  | 'Gaming 🎮'
-  | 'Magic 🪄'
-  | 'AI & Tech 🤖'
-  | 'Tech 💻'
-  | 'Comedy 😂'
-  | 'Cartoon 🎨'
-  | 'Action 🔥'
-  | 'Education 📚'
-  | 'News 📰'
-  | 'Sports 🏏'
-  | 'Entertainment 🎭'
-  | 'Devotional 🙏'
-  | 'Bhakti 🙏'
-  | 'Short Films 🎬';
+export const CREATOR_CATEGORIES = [
+  'Odia Songs',
+  'Comedy',
+  'Full Movie',
+  'Music',
+  'Vlogs',
+  'Shorts',
+  'Live',
+  'Tech',
+  'Gaming',
+  'Education',
+  'Devotional',
+] as const;
+
+export type CreatorCategory = (typeof CREATOR_CATEGORIES)[number];
+export type CategoryType = 'All' | CreatorCategory;
 
 export type VibeMood = 'All' | 'Sad 💔' | 'Romantic ❤️' | 'DJ Beat 💃' | 'Magic ✨' | 'Comedy 😂';
 
@@ -24,7 +21,17 @@ export type VibeEffect = 'Normal' | 'Neon Glow' | 'Sparkles ✨' | 'Retro' | 'Sl
 
 export type AlertLevel = 'All Alerts' | 'Top Picks' | 'Off';
 
-export type QualityLevel = 'Auto' | '1080p' | '720p' | '480p' | '360p';
+export type QualityLevel =
+  | 'Auto'
+  | '2160p'
+  | '1440p'
+  | '1080p'
+  | '720p'
+  | '480p'
+  | '360p'
+  | '240p'
+  | '144p'
+  | 'Data Saver';
 
 export type VisibilityMode = 'Public 🌐' | 'Private 🔒' | 'Unlisted 🔗' | 'Schedule ⏰';
 
@@ -37,18 +44,72 @@ export interface VideoChapter {
   title: string;
 }
 
+export type CircleModerationMode = 'Standard' | 'Strict' | 'Off';
+export type CircleWhoCanPost = 'Creator Only' | 'Vibers Only' | 'Everyone';
+
+export interface CircleSettings {
+  moderation: CircleModerationMode;
+  whoCanPost: CircleWhoCanPost;
+  blockedWords: string[];
+  blockLinksAndHashtags: boolean;
+}
+
+export type FeedPlaybackMode = 'always' | 'wifi' | 'off';
+export type DownloadQualityOption = '1080p' | '720p' | '360p' | '144p';
+export type CaptionSize = 'Small' | 'Normal' | 'Large' | 'Extra Large';
+export type CaptionStyle = 'White on Black' | 'Yellow on Black' | 'Clean Outline';
+export type CaptionLanguage = 'Off' | 'Odia' | 'Hindi' | 'Kannada' | 'English';
+
+export const STUDIO_AUDIO_LANGUAGES = [
+  { slug: 'odia', label: 'Odia (ଓଡ଼ିଆ)', short: 'Odia' },
+  { slug: 'hindi', label: 'Hindi (हिन्दी)', short: 'Hindi' },
+  { slug: 'english', label: 'English', short: 'English' },
+  { slug: 'telugu', label: 'Telugu (తెలుగు)', short: 'Telugu' },
+  { slug: 'kannada', label: 'Kannada (ಕನ್ನಡ)', short: 'Kannada' },
+  { slug: 'tamil', label: 'Tamil (தமிழ்)', short: 'Tamil' },
+  { slug: 'bengali', label: 'Bengali (বাংলা)', short: 'Bengali' },
+  { slug: 'marathi', label: 'Marathi (मराठी)', short: 'Marathi' },
+  { slug: 'sambalpuri', label: 'Sambalpuri', short: 'Sambalpuri' },
+  { slug: 'bhojpuri', label: 'Bhojpuri', short: 'Bhojpuri' },
+] as const;
+
+export interface VideoAudioTrack {
+  language: string;
+  audioUrl?: string;
+  hasLocalBlob?: boolean;
+  fileName?: string;
+}
+
+export interface VideoPollOption {
+  id: string;
+  text: string;
+  votes: number;
+}
+
+export interface VideoPoll {
+  question: string;
+  options: VideoPollOption[];
+}
+
 export interface CreatorChannel {
   id: string;
   name: string;
   handle: string;
   email?: string;
+  businessEmail?: string;
   avatar: string;
   bannerUrl: string;
   bio: string;
   links: { label: string; url: string }[];
+  country?: string;
+  joinedAt?: string;
+  vibeCircleOpen?: boolean;
+  vibingListPrivate?: boolean;
+  phoneVerified?: boolean;
   verified: boolean;
   followers: number;
   isLive?: boolean;
+  upiId?: string;
 }
 
 export interface VideoItem {
@@ -85,21 +146,35 @@ export interface VideoItem {
   channelAvatar: string;
   channelVerified: boolean;
   ownerEmail?: string;
+  ownerId?: string;
   visibility?: VisibilityMode;
   scheduledAt?: string;
   views: number;
+  plays?: number;
+  clickRate?: string;
   likes: number;
   dislikes: number;
   fires: number;
   publishedAt: string;
+  uploadedAtMs?: number;
   hashtags: string[];
   tags: string[];
   isAIGenerated: boolean;
   chapters?: VideoChapter[];
   lyrics?: { time: number; line: string }[];
+  audioTracks?: VideoAudioTrack[];
+  videoPoll?: VideoPoll;
+  duetWithHandle?: string;
+  duetWithVideoUrl?: string;
   location?: string;
+  isKidsSafe?: boolean;
+  isAgeRestricted?: boolean;
+  mediaType?: 'video' | 'audio';
   isUserUpload?: boolean;
+  isDraft?: boolean;
 }
+
+export type SleepTimerSelection = number | 'end' | null;
 
 export interface ReplyItem {
   id: string;
@@ -119,6 +194,7 @@ export interface CommentItem {
   authorAvatar: string;
   text: string;
   createdAt: string;
+  createdAtMs?: number;
   likes: number;
   likedByMe?: boolean;
   creatorHeart?: boolean;
@@ -126,6 +202,9 @@ export interface CommentItem {
   isTopFan?: boolean;
   cheerAmount?: number;
   isSuperVibe?: boolean;
+  boostTierId?: 'spark' | 'super' | 'mega' | 'legend';
+  boostTierName?: string;
+  boostPaymentMethod?: string;
   replies: ReplyItem[];
 }
 
@@ -133,13 +212,19 @@ export interface UserSession {
   id: string;
   name: string;
   handle: string;
-  email: string;
+  email?: string;
+  businessEmail?: string;
   avatar: string;
   bannerUrl?: string;
   channelBio: string;
   channelLinks?: { label: string; url: string }[];
+  country?: string;
+  vibeCircleOpen?: boolean;
+  vibingListPrivate?: boolean;
+  phoneVerified?: boolean;
   verified: boolean;
   vibeCount: number;
+  upiId?: string;
   signedInAt: string;
 }
 
@@ -155,7 +240,11 @@ export interface NotificationItem {
   id: string;
   title: string;
   body: string;
+  channelId?: string;
   channelName: string;
+  channelAvatar?: string;
+  thumbnailUrl?: string;
+  isShort?: boolean;
   videoId?: string;
   createdAt: string;
   read: boolean;
@@ -164,10 +253,17 @@ export interface NotificationItem {
 export interface OwnerAdSettings {
   pin: string;
   adsEnabled: boolean;
+  adsensePublisherId?: string;
+  adsenseBannerSlotId?: string;
+  bottomBannerEnabled?: boolean;
   homeFeedScript: string;
   preRollScript: string;
   watchBelowScript: string;
   monetizationPreviewUnlocked?: boolean;
+  ownerEmail?: string;
+  googleOAuthClientId?: string;
+  mainAppUrl?: string;
+  firebaseConfigJson?: string;
 }
 
 export interface PayoutSettings {
@@ -185,11 +281,31 @@ export interface AppSettings {
   language: string;
   incognitoMode: boolean;
   nightEyeCare: boolean;
+  screenBrightness?: number;
   dataSaver: boolean;
   autoScrollVibes: boolean;
   seekIntervalSec: SeekIntervalSec;
   defaultQuality?: QualityLevel;
   autoplayNext?: boolean;
+  backgroundAudioPlay?: boolean;
+  restrictedMode?: boolean;
+  ambientMode?: boolean;
+  playbackInFeeds?: FeedPlaybackMode;
+  breakReminderMinutes?: number | null;
+  bedtimeReminderEnabled?: boolean;
+  downloadQuality?: DownloadQualityOption;
+  downloadWifiOnly?: boolean;
+  pauseWatchHistory?: boolean;
+  pauseSearchHistory?: boolean;
+  notifyVibingUploads?: boolean;
+  notifyCommentReplies?: boolean;
+  notifyCircleActivity?: boolean;
+  notifyScheduledDigest?: boolean;
+  captionSize?: CaptionSize;
+  captionStyle?: CaptionStyle;
+  captionLang?: CaptionLanguage;
+  accessibilityControls?: boolean;
+  viewMode?: 'mobile' | 'desktop';
 }
 
 export interface ReactionsState {
@@ -206,6 +322,8 @@ export interface ReactionsState {
   vibedPostIds?: string[];
   cheeredPostIds?: string[];
   votedPollPosts?: Record<string, string>;
+  votedVideoPolls?: Record<string, string>;
+  vipChannels?: string[];
 }
 
 export interface VibePostReply {
@@ -230,6 +348,7 @@ export interface VibePostItem {
   channelHandle: string;
   channelAvatar: string;
   channelVerified: boolean;
+  authorId?: string;
   ownerEmail?: string;
   visibility?: 'Public 🌐' | 'Vibers Only 🔒';
   text: string;
@@ -241,6 +360,7 @@ export interface VibePostItem {
   vibesCount: number;
   cheersCount: number;
   replies: VibePostReply[];
+  isFeatured?: boolean;
   createdAt: string;
   timestampMs: number;
 }
@@ -251,4 +371,6 @@ export interface LiveMetricsState {
   viberDeltas: Record<string, number>;
   cheerRevenueByVideo: Record<string, number>;
   totalCheerRevenue: number;
+  boostEarningsByChannel?: Record<string, number>;
+  videoPollVotes?: Record<string, Record<string, number>>;
 }

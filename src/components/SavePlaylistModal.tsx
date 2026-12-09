@@ -35,8 +35,9 @@ export const SavePlaylistModal: React.FC<SavePlaylistModalProps> = ({
 
   if (!open || !video) return null;
 
-  const watchLater = playlists.find((p) => p.id === 'pl-watch-later');
-  const otherPlaylists = playlists.filter((p) => p.id !== 'pl-watch-later');
+  const safePlaylists = Array.isArray(playlists) ? playlists : [];
+  const watchLater = safePlaylists.find((p) => p.id === 'pl-watch-later');
+  const otherPlaylists = safePlaylists.filter((p) => p.id !== 'pl-watch-later');
 
   return (
     <div
@@ -69,9 +70,10 @@ export const SavePlaylistModal: React.FC<SavePlaylistModalProps> = ({
               <div className="flex items-center gap-3 min-w-0">
                 <input
                   type="checkbox"
-                  checked={watchLater.videoIds.includes(video.id)}
+                  checked={(Array.isArray(watchLater.videoIds) ? watchLater.videoIds : []).includes(video.id)}
                   onChange={() => {
-                    const added = !watchLater.videoIds.includes(video.id);
+                    const wlIds = Array.isArray(watchLater.videoIds) ? watchLater.videoIds : [];
+                    const added = !wlIds.includes(video.id);
                     onToggleSaveToPlaylist(watchLater.id, video.id);
                     onToast?.(added ? 'Saved to Watch Later 🕒' : 'Removed from Watch Later');
                   }}
@@ -81,7 +83,7 @@ export const SavePlaylistModal: React.FC<SavePlaylistModalProps> = ({
                 <div className="min-w-0">
                   <span className="text-sm font-bold block truncate">Watch Later 🕒</span>
                   <span className="text-[10px] text-slate-400 font-mono-tabular">
-                    {watchLater.videoIds.length} saved · Private 🔒
+                    {(Array.isArray(watchLater.videoIds) ? watchLater.videoIds : []).length} saved · Private 🔒
                   </span>
                 </div>
               </div>
@@ -112,7 +114,8 @@ export const SavePlaylistModal: React.FC<SavePlaylistModalProps> = ({
 
           {/* User Custom Playlists */}
           {otherPlaylists.map((pl) => {
-            const checked = pl.videoIds.includes(video.id);
+            const plIds = Array.isArray(pl.videoIds) ? pl.videoIds : [];
+            const checked = plIds.includes(video.id);
             const isPriv = pl.visibility === 'Private 🔒';
             return (
               <label
@@ -132,7 +135,7 @@ export const SavePlaylistModal: React.FC<SavePlaylistModalProps> = ({
                   <div className="min-w-0">
                     <span className="text-sm font-semibold block truncate">{pl.name}</span>
                     <span className="text-[10px] text-slate-400 font-mono-tabular">
-                      {pl.videoIds.length} videos · {pl.visibility || 'Public 🌐'}
+                      {plIds.length} videos · {pl.visibility || 'Public 🌐'}
                     </span>
                   </div>
                 </div>
