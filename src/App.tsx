@@ -193,14 +193,16 @@ export default function App() {
     return cleaned;
   });
   const [reactions, setReactions] = useState<ReactionsState>(() => loadReactions(loadUser()?.id));
-  const [playlists, setPlaylists] = useState<PlaylistItem[]>(() => loadPlaylists(loadUser()?.id));
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>(() =>
+    safeArray<PlaylistItem>(loadPlaylists(loadUser()?.id))
+  );
   const [ownerAds, setOwnerAds] = useState<OwnerAdSettings>(() => loadOwnerAds());
   const [ownerModeration, setOwnerModeration] = useState<OwnerModerationState>(() => loadOwnerModeration());
   const [liveMetrics, setLiveMetrics] = useState<LiveMetricsState>(() => loadLiveMetrics(loadUser()?.id));
   const [payoutSettings, setPayoutSettings] = useState<PayoutSettings>(() => loadPayoutSettings(loadUser()?.id));
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
-    loadNotifications(SEED_NOTIFICATIONS)
+    safeArray<NotificationItem>(loadNotifications(SEED_NOTIFICATIONS))
   );
   const [cloudVideos, setCloudVideos] = useState<VideoItem[]>([]);
 
@@ -217,7 +219,7 @@ export default function App() {
     async (overrideConfigJson?: string): Promise<number> => {
       const cfg =
         overrideConfigJson !== undefined ? overrideConfigJson : ownerAds.firebaseConfigJson;
-      const fetched = await fetchCloudPublicVideos(cfg);
+      const fetched = safeArray<VideoItem>(await fetchCloudPublicVideos(cfg));
       setCloudVideos(fetched);
       return fetched.length;
     },
@@ -240,7 +242,7 @@ export default function App() {
     activeUserIdRef.current = nextUserId;
     setUserVideos(safeArray<VideoItem>(loadUserVideos(nextUserId)));
     setReactions(loadReactions(nextUserId));
-    setPlaylists(loadPlaylists(nextUserId));
+    setPlaylists(safeArray<PlaylistItem>(loadPlaylists(nextUserId)));
     setLiveMetrics(loadLiveMetrics(nextUserId));
     setPayoutSettings(loadPayoutSettings(nextUserId));
     setOfflineDownloads(safeArray<VideoItem>(loadOfflineDownloads(nextUserId)));
@@ -391,38 +393,42 @@ export default function App() {
           saveUser(idb.user);
           reloadScopedUserState(idb.user.id);
         }
-        if (idb.accounts && idb.accounts.length > 0) {
+        const safeIdbAccounts = safeArray<UserSession>(idb.accounts);
+        if (safeIdbAccounts.length > 0) {
           setSavedAccounts((prev) => {
+            const current = safeArray(prev);
             const byKey = new Map<string, UserSession>();
-            [...safeArray(idb.accounts), ...safeArray(prev)].forEach((a) => {
+            [...safeIdbAccounts, ...current].forEach((a) => {
               if (a && typeof a.handle === 'string' && !isDemoOrLegacyAccount(a)) {
                 const key = a.email ? a.email.toLowerCase() : `@${a.handle.toLowerCase()}`;
                 byKey.set(key, a);
               }
             });
             const merged = Array.from(byKey.values());
-            if (merged.length > prev.length) {
+            if (merged.length > current.length) {
               saveSavedAccounts(merged);
               return merged;
             }
-            return prev;
+            return current;
           });
         }
       }
-      if (idb.userVideos && idb.userVideos.length > 0) {
+      const safeIdbVideos = safeArray<VideoItem>(idb.userVideos);
+      if (safeIdbVideos.length > 0) {
         setUserVideos((prev) => {
-          if (prev.length === 0) {
-            saveUserVideos(idb.userVideos!, scopeId);
-            return idb.userVideos!;
+          const current = safeArray(prev);
+          if (current.length === 0) {
+            saveUserVideos(safeIdbVideos, scopeId);
+            return safeIdbVideos;
           }
-          const existingIds = new Set(prev.map((v) => v.id));
-          const missing = idb.userVideos!.filter((v) => !existingIds.has(v.id));
+          const existingIds = new Set(current.map((v) => v.id));
+          const missing = safeIdbVideos.filter((v) => !existingIds.has(v.id));
           if (missing.length > 0) {
-            const merged = [...prev, ...missing];
+            const merged = [...current, ...missing];
             saveUserVideos(merged, scopeId);
             return merged;
           }
-          return prev;
+          return current;
         });
       }
       if (idb.reactions) {
@@ -459,20 +465,22 @@ export default function App() {
           return prev;
         });
       }
-      if (idb.vibePosts && idb.vibePosts.length > 0) {
+      const safeIdbPosts = safeArray<VibePostItem>(idb.vibePosts);
+      if (safeIdbPosts.length > 0) {
         setVibePosts((prev) => {
-          if (prev.length === 0) {
-            saveVibePosts(idb.vibePosts!);
-            return idb.vibePosts!;
+          const current = safeArray(prev);
+          if (current.length === 0) {
+            saveVibePosts(safeIdbPosts);
+            return safeIdbPosts;
           }
-          const existingIds = new Set(prev.map((p) => p.id));
-          const missing = idb.vibePosts!.filter((p) => !existingIds.has(p.id));
+          const existingIds = new Set(current.map((p) => p.id));
+          const missing = safeIdbPosts.filter((p) => !existingIds.has(p.id));
           if (missing.length > 0) {
-            const merged = [...prev, ...missing];
+            const merged = [...current, ...missing];
             saveVibePosts(merged);
             return merged;
           }
-          return prev;
+          return current;
         });
       }
     });
@@ -576,7 +584,7 @@ export default function App() {
       const now = Date.now();
       const newlyPublished: VideoItem[] = [];
       let changed = false;
-      const updated = userVideos.map((v) => {
+      const updated = safeArray(userVideos).map((v) => {
         if (v.visibility === 'Schedule ⏰' && v.scheduledAt) {
           const schedMs = Date.parse(v.scheduledAt);
           if (!Number.isNaN(schedMs) && now >= schedMs) {
@@ -603,7 +611,7 @@ export default function App() {
 
   const userVideoHydrationSig = useMemo(
     () =>
-      userVideos
+      safeArray(userVideos)
         .map(
           (v) =>
             `${v.id}:${v.hasLocalBlob ? 1 : 0}:${v.hasLocalThumbBlob ? 1 : 0}:${
@@ -623,7 +631,7 @@ export default function App() {
     const hydrate = async () => {
       const updates: Record<string, { videoUrl?: string; thumbUrl?: string; soundUrl?: string }> = {};
       const audioUpdates: Record<string, Record<string, string>> = {};
-      for (const item of userVideos) {
+      for (const item of safeArray(userVideos)) {
         if (item.hasLocalBlob) {
           const blob = await getMediaBlob(`video_${item.id}`);
           if (blob) updates[item.id] = { ...(updates[item.id] || {}), videoUrl: URL.createObjectURL(blob) };
@@ -637,7 +645,7 @@ export default function App() {
           if (sBlob) updates[item.id] = { ...(updates[item.id] || {}), soundUrl: URL.createObjectURL(sBlob) };
         }
         if (Array.isArray(item.audioTracks) && item.audioTracks.length > 0) {
-          for (const trk of item.audioTracks) {
+          for (const trk of safeArray(item.audioTracks)) {
             if (trk.hasLocalBlob) {
               const aBlob = await getMediaBlob(getAudioTrackBlobKey(item.id, trk.language));
               if (aBlob) {
@@ -648,7 +656,7 @@ export default function App() {
           }
         }
       }
-      for (const tid of customThumbIds) {
+      for (const tid of safeArray(customThumbIds)) {
         if (!updates[tid]?.thumbUrl) {
           const tBlob = await getMediaBlob(`thumb_${tid}`);
           if (tBlob) updates[tid] = { ...(updates[tid] || {}), thumbUrl: URL.createObjectURL(tBlob) };
@@ -671,12 +679,12 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [userVideoHydrationSig, customThumbIds.length]);
+  }, [userVideoHydrationSig, safeArray(customThumbIds).length]);
 
   const resolvedUserVideos = useMemo(
     () =>
-      userVideos.map((v) => {
-        const rawUrl = hydratedUrls[v.id]?.videoUrl || v.videoUrl;
+      safeArray(userVideos).map((v) => {
+        const rawUrl = String(hydratedUrls[v.id]?.videoUrl || v.videoUrl || '');
         const safeUrl = rawUrl.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/')
           ? 'https://media.w3.org/2010/05/sintel/trailer.mp4'
           : rawUrl;
@@ -704,7 +712,7 @@ export default function App() {
     let cancelled = false;
     const hydratePostImages = async () => {
       const updates: Record<string, string> = {};
-      for (const post of vibePosts) {
+      for (const post of safeArray(vibePosts)) {
         if (post.hasLocalImageBlob && !hydratedPostImages[post.id]) {
           const blob = await getMediaBlob(`vibepost_${post.id}`);
           if (blob) {
@@ -720,11 +728,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [vibePosts.length]);
+  }, [safeArray(vibePosts).length]);
 
   const resolvedVibePosts = useMemo(
     () =>
-      vibePosts.map((p) => ({
+      safeArray(vibePosts).map((p) => ({
         ...p,
         imageUrl: hydratedPostImages[p.id] || p.imageUrl,
       })),
@@ -734,7 +742,7 @@ export default function App() {
   // Hydrate offline downloaded video blobs per signed-in user
   useEffect(() => {
     let cancelled = false;
-    const items = loadOfflineDownloads(user?.id);
+    const items = safeArray<VideoItem>(loadOfflineDownloads(user?.id));
     setOfflineDownloads(items);
     (async () => {
       const updates: Record<string, { videoUrl?: string }> = {};
@@ -811,7 +819,7 @@ export default function App() {
       if (safeArray(reactions.reportedIds).includes(v.id)) return false;
       if (!settings.restrictedMode) return true;
       if (v.isAgeRestricted) return false;
-      const text = `${v.title} ${v.description} ${(v.hashtags || []).join(' ')} ${(v.tags || []).join(' ')}`.toLowerCase();
+      const text = `${v.title} ${v.description} ${safeArray(v.hashtags).join(' ')} ${safeArray(v.tags).join(' ')}`.toLowerCase();
       return !/\b(18\+|nsfw|explicit|gore|scam|gambling)\b/.test(text);
     },
     [settings.restrictedMode, reactions.reportedIds]
@@ -827,6 +835,7 @@ export default function App() {
   );
 
   const creatorsList = useMemo<CreatorChannel[]>(() => {
+    const verifiedIds = safeArray<string>(ownerModeration.verifiedChannelIds);
     const base = Object.values(CREATOR_CHANNELS).map((ch) => {
       // Sync live updates if user is signed in as this channel
       if (user && (user.id === ch.id || (user.handle || '').toLowerCase() === (ch.handle || '').toLowerCase())) {
@@ -838,14 +847,14 @@ export default function App() {
           avatar: user.avatar,
           bannerUrl: user.bannerUrl || ch.bannerUrl,
           bio: user.channelBio || ch.bio,
-          links: user.channelLinks || ch.links,
+          links: safeArray(user.channelLinks, safeArray(ch.links)),
           country: user.country || 'India',
           joinedAt: user.signedInAt,
           vibeCircleOpen: user.vibeCircleOpen ?? true,
           vibingListPrivate: user.vibingListPrivate ?? false,
           phoneVerified: user.phoneVerified ?? user.verified,
           followers: ch.followers + (liveMetrics.viberDeltas[ch.id] || 0),
-          verified: ownerModeration.verifiedChannelIds.includes(ch.id) || user.verified,
+          verified: verifiedIds.includes(ch.id) || user.verified,
         };
       }
       return {
@@ -855,7 +864,7 @@ export default function App() {
         vibeCircleOpen: ch.vibeCircleOpen ?? true,
         phoneVerified: ch.phoneVerified ?? ch.verified,
         followers: ch.followers + (liveMetrics.viberDeltas[ch.id] || 0),
-        verified: ownerModeration.verifiedChannelIds.includes(ch.id) || ch.verified,
+        verified: verifiedIds.includes(ch.id) || ch.verified,
       };
     });
 
@@ -873,13 +882,13 @@ export default function App() {
         avatar: user.avatar,
         bannerUrl: user.bannerUrl || '/src/assets/images/thumb_vlog_travel_1795574919273.jpg',
         bio: user.channelBio || 'Creating on PlayVibe.',
-        links: user.channelLinks || [],
+        links: safeArray(user.channelLinks),
         country: user.country || 'India',
         joinedAt: user.signedInAt,
         vibeCircleOpen: user.vibeCircleOpen ?? true,
         vibingListPrivate: user.vibingListPrivate ?? false,
         phoneVerified: user.phoneVerified ?? user.verified,
-        verified: ownerModeration.verifiedChannelIds.includes(user.id) || user.verified,
+        verified: verifiedIds.includes(user.id) || user.verified,
         followers: (user.vibeCount || 0) + (liveMetrics.viberDeltas[user.id] || 0),
       });
     }
@@ -1700,12 +1709,12 @@ export default function App() {
   };
 
   const handleDeleteUserVideo = async (videoId: string) => {
-    const target = userVideos.find((v) => v.id === videoId);
+    const target = safeArray(userVideos).find((v) => v.id === videoId);
     await deleteMediaBlob(`video_${videoId}`);
     await deleteMediaBlob(`thumb_${videoId}`);
     await deleteMediaBlob(`sound_${videoId}`);
     if (Array.isArray(target?.audioTracks)) {
-      for (const trk of target.audioTracks) {
+      for (const trk of safeArray(target.audioTracks)) {
         await deleteMediaBlob(getAudioTrackBlobKey(videoId, trk.language));
       }
     }
@@ -1818,7 +1827,7 @@ export default function App() {
   const handleDeleteVibePost = async (postId: string) => {
     await deleteMediaBlob(`vibepost_${postId}`);
     setVibePosts((prev) => {
-      const next = prev.filter((p) => p.id !== postId);
+      const next = safeArray(prev).filter((p) => p.id !== postId);
       saveVibePosts(next);
       return next;
     });
@@ -1879,7 +1888,7 @@ export default function App() {
 
   const handlePlayNextInQueue = (video: VideoItem) => {
     if (video.type === 'short' || video.isShort) {
-      setPlayQueueIds((prev) => [video.id, ...prev.filter((id) => id !== video.id)]);
+      setPlayQueueIds((prev) => [video.id, ...safeArray(prev).filter((id) => id !== video.id)]);
       showAppToast(`Queued "${video.title}" next ▶️`);
       return;
     }
@@ -1888,7 +1897,7 @@ export default function App() {
       showAppToast(`Playing "${video.title}" ▶️`);
       return;
     }
-    setPlayQueueIds((prev) => [video.id, ...prev.filter((id) => id !== video.id && id !== watchTarget.video.id)]);
+    setPlayQueueIds((prev) => [video.id, ...safeArray(prev).filter((id) => id !== video.id && id !== watchTarget.video.id)]);
     showAppToast(`Playing next: ${video.title} ⏭️`);
   };
 
@@ -1900,10 +1909,11 @@ export default function App() {
       ...safeArray<VideoItem>(allVideosAllVis),
       ...safeArray<VideoItem>(allVibesAllVis),
     ];
-    const longMatches = videoIds
+    const safeIds = safeArray<string>(videoIds);
+    const longMatches = safeIds
       .map((id) => pool.find((v) => v.id === id))
       .filter((v): v is VideoItem => Boolean(v && v.type === 'long' && !v.isShort));
-    const anyMatches = videoIds
+    const anyMatches = safeIds
       .map((id) => pool.find((v) => v.id === id))
       .filter((v): v is VideoItem => Boolean(v));
     const list = longMatches.length > 0 ? longMatches : anyMatches;
@@ -1993,13 +2003,14 @@ export default function App() {
     saveUser(updated);
     setUser(updated);
     setSavedAccounts((prev) => {
-      const next = prev.map((a) => (a.id === updated.id ? updated : a));
+      const next = safeArray(prev).map((a) => (a.id === updated.id ? updated : a));
       saveSavedAccounts(next);
       return next;
     });
     setUserVideos((prev) => {
       let changed = false;
-      const next = prev.map((v) => {
+      const current = safeArray(prev);
+      const next = current.map((v) => {
         if (v.channelId === updated.id) {
           changed = true;
           return {
@@ -2012,11 +2023,12 @@ export default function App() {
         return v;
       });
       if (changed) saveUserVideos(next, updated.id);
-      return changed ? next : prev;
+      return changed ? next : current;
     });
     setVibePosts((prev) => {
       let changed = false;
-      const next = prev.map((p) => {
+      const current = safeArray(prev);
+      const next = current.map((p) => {
         if (p.channelId === updated.id || p.authorId === updated.id) {
           changed = true;
           return {
@@ -2029,7 +2041,7 @@ export default function App() {
         return p;
       });
       if (changed) saveVibePosts(next);
-      return changed ? next : prev;
+      return changed ? next : current;
     });
     showAppToast('Channel customization saved ✓');
   };
@@ -2287,7 +2299,7 @@ export default function App() {
             if (activeTab !== 'home') setActiveTab('home');
           }}
           onOpenMenu={() => setMenuOpen(true)}
-          unreadNotifications={notifications.filter((n) => {
+          unreadNotifications={safeArray(notifications).filter((n) => {
             if (n.read) return false;
             if (!n.videoId) return true;
             const matched = [...safeArray(allVideosAllVis), ...safeArray(allVibesAllVis)].find(
@@ -2372,7 +2384,7 @@ export default function App() {
             allVibes={publicVibes}
             user={user}
             reactions={reactions}
-            comments={commentsMap[watchTarget.video.id] || []}
+            comments={safeArray(commentsMap?.[watchTarget.video.id])}
             playlists={playlists}
             ownerAds={ownerAds}
             seekIntervalSec={settings.seekIntervalSec || 10}
@@ -2445,8 +2457,8 @@ export default function App() {
             onDownloadVideo={handleDownloadVideo}
             onRemoveDownload={handleRemoveOfflineDownload}
             isDownloadedOffline={
-              offlineDownloads.some((d) => d.id === resolvedWatchVideo.id) ||
-              reactions.downloadedIds.includes(resolvedWatchVideo.id)
+              safeArray(offlineDownloads).some((d) => d.id === resolvedWatchVideo.id) ||
+              safeArray(reactions.downloadedIds).includes(resolvedWatchVideo.id)
             }
             onToggleSaveToPlaylist={handleToggleSaveToPlaylist}
             onCreatePlaylist={handleCreatePlaylist}
@@ -2492,7 +2504,7 @@ export default function App() {
                 isUserTopViber({
                   channelId: resolvedWatchVideo.channelId,
                   reactions,
-                  allVideos: [...allVideosAllVis, ...allVibesAllVis],
+                  allVideos: [...safeArray(allVideosAllVis), ...safeArray(allVibesAllVis)],
                   commentsMap,
                   userHandle: user.handle,
                 })
@@ -2526,7 +2538,7 @@ export default function App() {
             queueShuffle={queueShuffle}
             queueLoop={queueLoop}
             onConsumeQueueItem={(vidId) =>
-              setPlayQueueIds((prev) => prev.filter((id) => id !== vidId))
+              setPlayQueueIds((prev) => safeArray(prev).filter((id) => id !== vidId))
             }
             onToggleQueueShuffle={() => {
               setQueueShuffle((s) => {
@@ -2572,7 +2584,7 @@ export default function App() {
                 isUserTopViber({
                   channelId: resolvedChannelProfile.id,
                   reactions,
-                  allVideos: [...allVideosAllVis, ...allVibesAllVis],
+                  allVideos: [...safeArray(allVideosAllVis), ...safeArray(allVibesAllVis)],
                   commentsMap,
                   userHandle: user.handle,
                 })
@@ -2941,7 +2953,7 @@ export default function App() {
             : null
         }
         playlists={playlists}
-        isLiked={Boolean(playlistPickerVideoId && reactions.likedIds.includes(playlistPickerVideoId))}
+        isLiked={Boolean(playlistPickerVideoId && safeArray(reactions.likedIds).includes(playlistPickerVideoId))}
         onToggleLike={handleToggleLike}
         onToggleSaveToPlaylist={handleToggleSaveToPlaylist}
         onCreatePlaylist={handleCreatePlaylist}
@@ -3015,7 +3027,7 @@ export default function App() {
         tr={tr}
         historyCount={safeArray(reactions.watchHistory).length}
         watchLaterCount={
-          safeArray(playlists.find((p) => p.id === 'pl-watch-later')?.videoIds).length
+          safeArray(safeArray(playlists).find((p) => p.id === 'pl-watch-later')?.videoIds).length
         }
         likedCount={safeArray(reactions.likedIds).length}
         playlistsCount={safeArray(playlists).length}
@@ -3173,7 +3185,7 @@ export default function App() {
 
       <NotificationsDrawer
         open={notifOpen}
-        notifications={notifications
+        notifications={safeArray(notifications)
           .filter((n) => {
             if (!n.videoId) return true;
             const matched = [...safeArray(allVideosAllVis), ...safeArray(allVibesAllVis)].find(
@@ -3204,12 +3216,12 @@ export default function App() {
             };
           })}
         onMarkAllRead={() => {
-          const next = notifications.map((n) => ({ ...n, read: true }));
+          const next = safeArray(notifications).map((n) => ({ ...n, read: true }));
           setNotifications(next);
           saveNotifications(next);
         }}
         onSelectNotification={(n) => {
-          const next = notifications.map((item) => (item.id === n.id ? { ...item, read: true } : item));
+          const next = safeArray(notifications).map((item) => (item.id === n.id ? { ...item, read: true } : item));
           setNotifications(next);
           saveNotifications(next);
           setNotifOpen(false);

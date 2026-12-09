@@ -116,24 +116,37 @@ if (typeof window !== 'undefined') {
   let swRegistration: ServiceWorkerRegistration | undefined;
   try {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        void triggerCleanReload();
-      });
+      if (import.meta.env.PROD) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          void triggerCleanReload();
+        });
 
-      const updateSW = registerSW({
-        immediate: true,
-        onRegisteredSW(_swUrl, registration) {
-          swRegistration = registration;
-          if (registration) {
-            window.setInterval(() => {
-              void registration.update().catch(() => {});
-            }, 60 * 1000);
-          }
-        },
-        onNeedRefresh() {
-          void updateSW(true);
-        },
-      });
+        const updateSW = registerSW({
+          immediate: true,
+          onRegisteredSW(_swUrl, registration) {
+            swRegistration = registration;
+            if (registration) {
+              window.setInterval(() => {
+                void registration.update().catch(() => {});
+              }, 60 * 1000);
+            }
+          },
+          onNeedRefresh() {
+            void updateSW(true);
+          },
+        });
+      } else {
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) =>
+            Promise.all(
+              regs
+                .filter((r) => r.active?.scriptURL?.includes('dev-sw'))
+                .map((r) => r.unregister())
+            )
+          )
+          .catch(() => {});
+      }
     }
   } catch {
     // ignore service worker restrictions in sandboxed preview iframes

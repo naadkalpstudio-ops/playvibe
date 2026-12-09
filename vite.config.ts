@@ -102,7 +102,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
         },
       }),
       // Emit un-cached version.json for instant Netlify deploy detection & copy src/assets into dist/

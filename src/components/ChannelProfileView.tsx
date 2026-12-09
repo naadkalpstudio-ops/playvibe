@@ -393,7 +393,7 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
   );
 
   const filteredCirclePosts = useMemo(() => {
-    const list = [...channelCommunityPosts];
+    const list = [...safeArray(channelCommunityPosts)];
     if (circleFilter === 'Featured') {
       return list
         .filter((p) => p.isFeatured || p.vibesCount >= 2 || (Array.isArray(p.pollOptions) && p.pollOptions.length > 0))
@@ -439,7 +439,7 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
       .map((w) => w.trim())
       .filter(Boolean);
     if (parsed.length === 0) return;
-    const merged = Array.from(new Set([...circleSettings.blockedWords, ...parsed]));
+    const merged = Array.from(new Set([...safeArray<string>(circleSettings?.blockedWords), ...parsed]));
     updateCircleSettings({ ...circleSettings, blockedWords: merged });
     setBlockedWordsInput('');
     showToast('Blocked words updated 🛡️');
@@ -1591,7 +1591,7 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
                     {pollOptions.length < 4 && (
                       <button
                         type="button"
-                        onClick={() => setPollOptions((prev) => [...prev, ''])}
+                        onClick={() => setPollOptions((prev) => [...safeArray<string>(prev), ''])}
                         className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />

@@ -230,14 +230,16 @@ export const YouTab: React.FC<YouTabProps> = ({
 
   const downloadedVideos = useMemo(() => {
     const map = new Map<string, VideoItem>();
-    offlineVideos.forEach((v) => map.set(v.id, combined.find((c) => c.id === v.id) || v));
+    const safeOffline = Array.isArray(offlineVideos) ? offlineVideos : [];
+    const safeDownloadedIds = Array.isArray(reactions?.downloadedIds) ? reactions.downloadedIds : [];
+    safeOffline.forEach((v) => map.set(v.id, combined.find((c) => c.id === v.id) || v));
     combined
-      .filter((v) => reactions.downloadedIds.includes(v.id))
+      .filter((v) => safeDownloadedIds.includes(v.id))
       .forEach((v) => {
         if (!map.has(v.id)) map.set(v.id, v);
       });
     return Array.from(map.values());
-  }, [offlineVideos, combined, reactions.downloadedIds]);
+  }, [offlineVideos, combined, reactions?.downloadedIds]);
 
   const likedVideos = useMemo(
     () => combined.filter((v) => (Array.isArray(reactions?.likedIds) ? reactions.likedIds : []).includes(v.id)),

@@ -167,7 +167,7 @@ export const ChannelEditModal: React.FC<ChannelEditModalProps> = ({
       return;
     }
     const cleanLabel = newLinkLabel.trim() || 'Website';
-    setLinks((prev) => [...prev, { label: cleanLabel, url: cleanUrl }]);
+    setLinks((prev) => [...(Array.isArray(prev) ? prev : []), { label: cleanLabel, url: cleanUrl }]);
     setNewLinkLabel('');
     setNewLinkUrl('');
     setError('');
@@ -177,7 +177,7 @@ export const ChannelEditModal: React.FC<ChannelEditModalProps> = ({
     const targetIdx = idx + dir;
     if (targetIdx < 0 || targetIdx >= links.length) return;
     setLinks((prev) => {
-      const next = [...prev];
+      const next = [...(Array.isArray(prev) ? prev : [])];
       const [moved] = next.splice(idx, 1);
       next.splice(targetIdx, 0, moved);
       return next;

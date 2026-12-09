@@ -262,7 +262,8 @@ export function getOfflineCacheKey(userId: string | undefined, videoId: string):
 export function safeArray<T>(val: T[] | null | undefined, fallback?: T[]): T[];
 export function safeArray<T = unknown>(val: unknown, fallback?: T[]): T[];
 export function safeArray<T>(val: unknown, fallback: T[] = []): T[] {
-  return Array.isArray(val) ? (val as T[]) : fallback;
+  if (Array.isArray(val)) return val as T[];
+  return Array.isArray(fallback) ? fallback : [];
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -1435,13 +1436,13 @@ export async function fetchCloudPublicVideos(
       documents?: Array<{ fields?: { payloadJson?: { stringValue?: string } } }>;
     };
     const items: VideoItem[] = [];
-    for (const doc of data.documents || []) {
-      const rawJson = doc.fields?.payloadJson?.stringValue;
+    for (const doc of safeArray<{ fields?: { payloadJson?: { stringValue?: string } } }>(data?.documents)) {
+      const rawJson = doc?.fields?.payloadJson?.stringValue;
       if (!rawJson) continue;
       try {
         const parsed = JSON.parse(rawJson) as VideoItem;
-        if (parsed && typeof parsed.id === 'string' && parsed.videoUrl && isCloudVideoPublic(parsed)) {
-          items.push(parsed);
+        if (isPlainObject(parsed) && typeof parsed.id === 'string' && parsed.videoUrl && isCloudVideoPublic(parsed)) {
+          items.push(normalizeVideoItem(parsed));
         }
       } catch {
         // skip malformed document
@@ -1698,8 +1699,8 @@ export function validateChannelHandle(
     };
   }
   const ownLower = ownHandle?.replace(/^@+/, '').toLowerCase();
-  const taken = existingHandles.some((h) => {
-    const hClean = h.replace(/^@+/, '').toLowerCase();
+  const taken = safeArray<string>(existingHandles).some((h) => {
+    const hClean = typeof h === 'string' ? h.replace(/^@+/, '').toLowerCase() : '';
     return hClean === clean && hClean !== ownLower;
   });
   if (taken) {
@@ -1739,9 +1740,15 @@ export const loadOwnerModeration = (): OwnerModerationState => {
   const raw = readJSON<unknown>(KEYS.OWNER_MOD, fallback);
   if (!isPlainObject(raw)) return fallback;
   return {
-    featuredVideoIds: safeArray<string>(raw.featuredVideoIds, fallback.featuredVideoIds),
-    removedVideoIds: safeArray<string>(raw.removedVideoIds, fallback.removedVideoIds),
-    verifiedChannelIds: safeArray<string>(raw.verifiedChannelIds, fallback.verifiedChannelIds),
+    featuredVideoIds: safeArray<string>(raw.featuredVideoIds, fallback.featuredVideoIds).filter(
+      (id): id is string => typeof id === 'string'
+    ),
+    removedVideoIds: safeArray<string>(raw.removedVideoIds, fallback.removedVideoIds).filter(
+      (id): id is string => typeof id === 'string'
+    ),
+    verifiedChannelIds: safeArray<string>(raw.verifiedChannelIds, fallback.verifiedChannelIds).filter(
+      (id): id is string => typeof id === 'string'
+    ),
   };
 };
 export const saveOwnerModeration = (m: OwnerModerationState) => {

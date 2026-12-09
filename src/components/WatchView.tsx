@@ -780,7 +780,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       const item = sampleFeed[idx % sampleFeed.length];
       idx += 1;
       setLiveChatMessages((prev) => [
-        ...prev.slice(-30),
+        ...safeArray(prev).slice(-30),
         { id: `lc-sim-${Date.now()}-${idx}`, author: item.author, text: item.text },
       ]);
     }, 6000);
@@ -4994,7 +4994,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       if (!clean) return;
                       if (!onRequireSignIn('chat in Live Stream')) return;
                       setLiveChatMessages((prev) => [
-                        ...prev.slice(-40),
+                        ...safeArray(prev).slice(-40),
                         {
                           id: `lc-user-${Date.now()}`,
                           author: user ? `@${user.handle}` : '@you',

@@ -14,7 +14,7 @@ import {
   TranslationMap,
 } from '../data/i18n';
 import { UserSession } from '../types';
-import { loadSearchHistory, saveSearchHistory } from '../utils/db';
+import { loadSearchHistory, safeArray, saveSearchHistory } from '../utils/db';
 import { BrandLogo } from './BrandLogo';
 
 interface TopHeaderProps {
@@ -71,7 +71,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const userKey = user?.id || 'guest';
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
   const [inputFocused, setInputFocused] = useState(false);
-  const [searchHistory, setSearchHistory] = useState<string[]>(() => loadSearchHistory(userKey));
+  const [searchHistory, setSearchHistory] = useState<string[]>(() => safeArray<string>(loadSearchHistory(userKey)));
   const [listening, setListening] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voiceBlocked, setVoiceBlocked] = useState(false);
@@ -90,7 +90,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   }, [voiceLanguage]);
 
   useEffect(() => {
-    setSearchHistory(loadSearchHistory(userKey));
+    setSearchHistory(safeArray<string>(loadSearchHistory(userKey)));
   }, [userKey]);
 
   useEffect(() => {
@@ -138,7 +138,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     const clean = term.trim();
     if (!clean || incognitoMode || pauseSearchHistory) return;
     setSearchHistory((prev) => {
-      const next = [clean, ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 15);
+      const next = [clean, ...safeArray<string>(prev).filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 15);
       saveSearchHistory(userKey, next);
       return next;
     });
@@ -147,7 +147,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const deleteHistoryItem = (e: React.MouseEvent, term: string) => {
     e.stopPropagation();
     setSearchHistory((prev) => {
-      const next = prev.filter((item) => item !== term);
+      const next = safeArray<string>(prev).filter((item) => item !== term);
       saveSearchHistory(userKey, next);
       return next;
     });

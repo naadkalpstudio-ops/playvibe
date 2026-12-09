@@ -86,8 +86,9 @@ export const TrendingModal: React.FC<TrendingModalProps> = ({ open, videos, onSe
   const [radarTab, setRadarTab] = useState<RegionalRadarTab>('All India');
 
   const ranked = useMemo(() => {
-    const matched = videos.filter((v) => matchesRegionalRadar(v, radarTab));
-    const source = matched.length > 0 ? matched : videos;
+    const safeVideos = Array.isArray(videos) ? videos : [];
+    const matched = safeVideos.filter((v) => matchesRegionalRadar(v, radarTab));
+    const source = matched.length > 0 ? matched : safeVideos;
     return source
       .slice()
       .sort((a, b) => b.views + b.fires * 4 - (a.views + a.fires * 4))

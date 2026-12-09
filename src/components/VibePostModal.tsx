@@ -330,7 +330,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
                   value={opt}
                   maxLength={60}
                   onChange={(e) => {
-                    const next = [...pollOptions];
+                    const next = [...(Array.isArray(pollOptions) ? pollOptions : [])];
                     next[idx] = e.target.value;
                     setPollOptions(next);
                   }}
@@ -341,7 +341,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
               {pollOptions.length < 4 && (
                 <button
                   type="button"
-                  onClick={() => setPollOptions((prev) => [...prev, ''])}
+                  onClick={() => setPollOptions((prev) => [...(Array.isArray(prev) ? prev : []), ''])}
                   className="h-9 px-3 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00E5FF] text-xs font-bold text-[#0284C7] inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" />

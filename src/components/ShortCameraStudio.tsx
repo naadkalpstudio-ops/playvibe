@@ -126,7 +126,7 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   const savedSoundsList = useMemo(() => {
     const seen = new Set<string>();
     const list: { id: string; title: string; creator: string; url: string; durationLabel: string }[] = [];
-    for (const v of allVibes) {
+    for (const v of Array.isArray(allVibes) ? allVibes : []) {
       const sTitle = v.shortSoundTitle || v.audioTitle;
       const sUrl = v.shortSoundUrl || v.videoUrl;
       if (sTitle && sUrl && !seen.has(sTitle.toLowerCase())) {

@@ -20,7 +20,8 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
 }) => {
   if (!open) return null;
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const safeNotifications = Array.isArray(notifications) ? notifications : [];
+  const unreadCount = safeNotifications.filter((n) => !n.read).length;
 
   return (
     <div
@@ -64,7 +65,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-24 space-y-2">
-          {notifications.length === 0 ? (
+          {safeNotifications.length === 0 ? (
             <div className="py-16 text-center space-y-2 text-slate-500 dark:text-slate-400">
               <Bell className="w-10 h-10 mx-auto opacity-40" />
               <p className="text-sm font-bold text-slate-700 dark:text-slate-200">No notifications yet</p>
@@ -73,7 +74,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
               </p>
             </div>
           ) : (
-            notifications.map((n) => (
+            safeNotifications.map((n) => (
               <button
                 key={n.id}
                 type="button"

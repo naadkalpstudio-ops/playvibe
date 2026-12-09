@@ -668,12 +668,12 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
   const spawnFloatingReaction = (label: string, isVibe = false) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const offsetPct = 8 + Math.floor(Math.random() * 72);
-    setFloatingReactions((prev) => [...prev.slice(-18), { id, label, offsetPct }]);
+    setFloatingReactions((prev) => [...(Array.isArray(prev) ? prev : []).slice(-18), { id, label, offsetPct }]);
     if (isVibe) {
       setNewVibesCount((prev) => prev + 1);
     }
     window.setTimeout(() => {
-      setFloatingReactions((prev) => prev.filter((item) => item.id !== id));
+      setFloatingReactions((prev) => (Array.isArray(prev) ? prev : []).filter((item) => item.id !== id));
     }, 1600);
   };
 
@@ -682,7 +682,7 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
     const clean = chatInput.trim();
     if (!clean) return;
     setChatMessages((prev) => [
-      ...prev.slice(-45),
+      ...(Array.isArray(prev) ? prev : []).slice(-45),
       {
         id: `msg-${Date.now()}`,
         author: user ? `@${user.handle}` : 'You (Host)',

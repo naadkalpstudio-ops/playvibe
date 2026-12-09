@@ -1943,11 +1943,12 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                               checked={isChecked}
                               onChange={(e) => {
                                 const checked = e.target.checked;
-                                setCheckedAudioLangs((prev) =>
-                                  checked
-                                    ? Array.from(new Set([...prev, langEntry.label]))
-                                    : prev.filter((item) => item !== langEntry.label)
-                                );
+                                setCheckedAudioLangs((prev) => {
+                                  const list = Array.isArray(prev) ? prev : [];
+                                  return checked
+                                    ? Array.from(new Set([...list, langEntry.label]))
+                                    : list.filter((item) => item !== langEntry.label);
+                                });
                                 if (!checked) {
                                   setStudioAudioFiles((prev) => {
                                     const next = { ...prev };
@@ -2114,7 +2115,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                     {pollOptionsInput.length < 4 && (
                       <button
                         type="button"
-                        onClick={() => setPollOptionsInput((prev) => [...prev, ''])}
+                        onClick={() => setPollOptionsInput((prev) => [...(Array.isArray(prev) ? prev : []), ''])}
                         className="h-8 px-3 rounded-lg bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 text-[11px] font-bold inline-flex items-center gap-1 hover:border-[#00D2FF]"
                       >
                         <Plus className="w-3.5 h-3.5" />
