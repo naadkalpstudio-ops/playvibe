@@ -425,7 +425,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
                         }}
                         className="min-h-[32px] font-semibold hover:text-white"
                       >
-                        {tr.reply} {c.replies.length > 0 ? `(${c.replies.length})` : ''}
+                        {tr.reply} {Array.isArray(c.replies) && c.replies.length > 0 ? `(${c.replies.length})` : ''}
                       </button>
 
                       {/* Creator Heart indicator (interactive for Creator, visible Creator Heart badge if hearted) */}
@@ -517,7 +517,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
                     )}
 
                     {/* Nested Replies */}
-                    {c.replies.length > 0 && (
+                    {Array.isArray(c.replies) && c.replies.length > 0 && (
                       <div className="mt-2.5 pl-3 border-l border-white/15 space-y-2.5">
                         {c.replies.map((r) => (
                           <div key={r.id} className="flex items-start gap-2">

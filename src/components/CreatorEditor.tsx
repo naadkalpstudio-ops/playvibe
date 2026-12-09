@@ -414,7 +414,9 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     formatLyricsForEdit(initialVideo?.lyrics)
   );
   const [tagsInput, setTagsInput] = useState<string>(
-    initialVideo?.hashtags?.length ? initialVideo.hashtags.join(', ') : '#PlayVibe, #Trending'
+    Array.isArray(initialVideo?.hashtags) && initialVideo.hashtags.length
+      ? initialVideo.hashtags.join(', ')
+      : '#PlayVibe, #Trending'
   );
   const [selectedCategoryLabel, setSelectedCategoryLabel] = useState<string>(resolvedInitialCatLabel);
   const [language, setLanguage] = useState<string>(initialVideo?.language || 'English');
@@ -470,7 +472,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
 
   // Studio-Original Multi-Language Audio Folder state (zero TTS — dedicated mixed audio per language)
   const [audioFolderOpen, setAudioFolderOpen] = useState<boolean>(
-    Boolean(initialVideo?.audioTracks && initialVideo.audioTracks.length > 0)
+    Array.isArray(initialVideo?.audioTracks) && initialVideo.audioTracks.length > 0
   );
   const [checkedAudioLangs, setCheckedAudioLangs] = useState<string[]>(() =>
     Array.isArray(initialVideo?.audioTracks)

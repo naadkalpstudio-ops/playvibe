@@ -593,7 +593,7 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
       const sample = SAMPLE_VIEWER_CHAT[chatIdx % SAMPLE_VIEWER_CHAT.length];
       chatIdx += 1;
       setChatMessages((prev) => [
-        ...prev.slice(-45),
+        ...(Array.isArray(prev) ? prev : []).slice(-45),
         {
           id: `sim-${Date.now()}-${chatIdx}`,
           author: sample.author,
