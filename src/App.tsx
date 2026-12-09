@@ -368,8 +368,8 @@ export default function App() {
   }, [settings.breakReminderMinutes]);
 
   useEffect(() => {
-    const exitTimer = window.setTimeout(() => setSplashExiting(true), 960);
-    const hideTimer = window.setTimeout(() => setShowSplash(false), 1220);
+    const exitTimer = window.setTimeout(() => setSplashExiting(true), 1140);
+    const hideTimer = window.setTimeout(() => setShowSplash(false), 1400);
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(hideTimer);

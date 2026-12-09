@@ -273,15 +273,15 @@ html:not(.dark) .pv-card-border {
 @keyframes pv-splash-emblem-3d {
   0% {
     opacity: 0;
-    transform: perspective(1000px) rotateY(-56deg) rotateX(14deg) translate3d(0, 14px, -110px) scale3d(0.6, 0.6, 0.6);
+    transform: perspective(1000px) rotateY(-64deg) rotateX(16deg) translate3d(0, 18px, -160px) scale3d(0.56, 0.56, 0.56);
   }
-  42% {
+  44% {
     opacity: 1;
-    transform: perspective(1000px) rotateY(14deg) rotateX(-4deg) translate3d(0, -2px, 34px) scale3d(1.06, 1.06, 1.12);
+    transform: perspective(1000px) rotateY(15deg) rotateX(-5deg) translate3d(0, -3px, 46px) scale3d(1.07, 1.07, 1.14);
   }
-  74% {
+  76% {
     opacity: 1;
-    transform: perspective(1000px) rotateY(-3deg) rotateX(2deg) translate3d(0, 0, 12px) scale3d(1, 1, 1.04);
+    transform: perspective(1000px) rotateY(-3deg) rotateX(2deg) translate3d(0, 0, 18px) scale3d(1.01, 1.01, 1.05);
   }
   100% {
     opacity: 1;
@@ -306,27 +306,42 @@ html:not(.dark) .pv-card-border {
 @keyframes pv-splash-text-rise {
   0% {
     opacity: 0;
-    transform: perspective(800px) translate3d(0, 16px, -30px) scale(0.92);
+    transform: perspective(1000px) rotateX(22deg) translate3d(0, 20px, -45px) scale(0.9);
   }
   100% {
     opacity: 1;
-    transform: perspective(800px) translate3d(0, 0, 0) scale(1);
+    transform: perspective(1000px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
   }
 }
 
 .pv-splash-emblem-3d {
   transform-style: preserve-3d;
-  animation: pv-splash-emblem-3d 880ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: pv-splash-emblem-3d 1060ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
 .pv-splash-streak {
-  animation: pv-splash-streak-fly 920ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: pv-splash-streak-fly 1020ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
   will-change: transform, opacity;
 }
 
 .pv-splash-text-rise {
-  animation: pv-splash-text-rise 600ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+  animation: pv-splash-text-rise 560ms cubic-bezier(0.16, 1, 0.3, 1) 160ms both;
+}
+
+.pv-splash-sub-rise {
+  animation: pv-splash-text-rise 540ms cubic-bezier(0.16, 1, 0.3, 1) 280ms both;
+}
+
+.pv-splash-tag-rise {
+  animation: pv-splash-text-rise 540ms cubic-bezier(0.16, 1, 0.3, 1) 390ms both;
+}
+
+.pv-splash-title-3d {
+  text-shadow:
+    0 2px 0 rgba(6, 182, 212, 0.45),
+    0 5px 18px rgba(6, 182, 212, 0.55),
+    0 10px 30px rgba(124, 58, 237, 0.55);
 }
 
 .pv-3d-card {

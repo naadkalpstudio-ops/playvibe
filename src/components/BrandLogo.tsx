@@ -58,70 +58,15 @@ interface BrandLogoProps {
   darkBackground?: boolean;
 }
 
-export const BrandLogoSVG: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => {
-  const uid = React.useId().replace(/:/g, '');
-  return (
-    <svg
-      className={`${className} shrink-0 drop-shadow-[0_3px_10px_rgba(0,240,255,0.28)]`}
-      viewBox="0 0 120 120"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={`${uid}-obsidian`} x1="10" y1="8" x2="112" y2="112" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#11182C" />
-          <stop offset="50%" stopColor="#080B14" />
-          <stop offset="100%" stopColor="#05070E" />
-        </linearGradient>
-        <linearGradient id={`${uid}-rim`} x1="6" y1="6" x2="114" y2="114" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#00F0FF" />
-          <stop offset="52%" stopColor="#8B5CF6" />
-          <stop offset="100%" stopColor="#7C3AED" />
-        </linearGradient>
-        <linearGradient id={`${uid}-wave`} x1="17" y1="60" x2="103" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#00F0FF" />
-          <stop offset="55%" stopColor="#E0F2FE" />
-          <stop offset="100%" stopColor="#8B5CF6" />
-        </linearGradient>
-      </defs>
-      <rect
-        x="4"
-        y="4"
-        width="112"
-        height="112"
-        rx="28"
-        fill={`url(#${uid}-obsidian)`}
-        stroke={`url(#${uid}-rim)`}
-        strokeWidth="3.2"
-      />
-      <rect
-        x="9"
-        y="9"
-        width="102"
-        height="102"
-        rx="24"
-        stroke={`url(#${uid}-rim)`}
-        strokeOpacity="0.45"
-        strokeWidth="1.2"
-      />
-      <path
-        d="M41 30 C41 25.5 46.2 22.8 50.1 25.2 L88.2 48.8 C93.5 52.1 93.5 67.9 88.2 71.2 L50.1 94.8 C46.2 97.2 41 94.5 41 90 Z"
-        fill={`url(#${uid}-rim)`}
-        fillOpacity="0.34"
-        stroke={`url(#${uid}-rim)`}
-        strokeWidth="3.2"
-      />
-      <path
-        d="M17 60 H26 L33 48 L41 74 L51 37 L61 79 L70 46 L78 68 L85 60 H103"
-        stroke={`url(#${uid}-wave)`}
-        strokeWidth="5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-};
+export const BrandLogoSVG: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
+  <img
+    src="/pwa-512x512.png"
+    alt=""
+    aria-hidden="true"
+    referrerPolicy="no-referrer"
+    className={`${className} shrink-0 rounded-[22%] object-contain drop-shadow-[0_3px_10px_rgba(6,182,212,0.34)]`}
+  />
+);
 
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 'header',
@@ -211,34 +156,34 @@ export const LaunchSplash: React.FC<{ visible: boolean; exiting?: boolean }> = (
         ))}
       </div>
 
-      {/* Center 3D Squircle Emblem + Brand Lockup */}
-      <div className="relative z-10 flex flex-col items-center gap-4 pv-preserve-3d">
+      {/* Center 3D Squircle Emblem + 3D Animated Brand Title, Subtitle & Tagline */}
+      <div className="relative z-10 flex flex-col items-center gap-4 text-center pv-preserve-3d">
         <div
-          className="pv-splash-emblem-3d relative p-[2.5px] rounded-[30px]"
+          className="pv-splash-emblem-3d relative rounded-[28px]"
           style={{
-            background: 'linear-gradient(135deg, #06B6D4 0%, #3B82F6 48%, #7C3AED 100%)',
-            boxShadow:
-              '0 20px 50px -10px rgba(6, 182, 212, 0.45), 0 12px 38px -8px rgba(124, 58, 237, 0.52), inset 0 1px 2px rgba(255,255,255,0.45)',
+            filter:
+              'drop-shadow(0 20px 44px rgba(6, 182, 212, 0.45)) drop-shadow(0 12px 32px rgba(124, 58, 237, 0.5))',
           }}
         >
-          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-[27.5px] bg-[#080B14] flex items-center justify-center relative overflow-hidden">
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 opacity-35"
-              style={{
-                background:
-                  'linear-gradient(145deg, rgba(6,182,212,0.28) 0%, transparent 48%, rgba(124,58,237,0.32) 100%)',
-              }}
-            />
-            <BrandLogoSVG className="w-16 h-16 sm:w-20 sm:h-20 relative z-10" />
-          </div>
+          <img
+            src="/pwa-512x512.png"
+            alt="PlayVibe"
+            referrerPolicy="no-referrer"
+            className="w-28 h-28 sm:w-32 sm:h-32 rounded-[26px] object-contain"
+          />
         </div>
 
-        <div className="pv-splash-text-rise flex flex-col items-center gap-2">
-          <span className="font-display font-extrabold text-[26px] sm:text-[30px] tracking-tight leading-none text-white">
+        <div className="flex flex-col items-center gap-2 max-w-xs">
+          <h1 className="pv-splash-text-rise pv-splash-title-3d font-display font-extrabold text-[30px] sm:text-[34px] tracking-tight leading-none text-white">
             Play<span className="pv-gradient-text">Vibe</span>
-          </span>
-          <div className="w-24 h-1 rounded-full pv-progress-flow mx-auto shadow-[0_0_12px_rgba(6,182,212,0.55)]" />
+          </h1>
+          <p className="pv-splash-sub-rise text-[10.5px] sm:text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#38BDF8] drop-shadow-[0_0_10px_rgba(6,182,212,0.55)]">
+            LONG VIDEOS • SHORTS • LIVE STREAM
+          </p>
+          <p className="pv-splash-tag-rise text-xs font-medium text-slate-300/95 tracking-wide">
+            Upload, Watch &amp; Share Videos Anytime
+          </p>
+          <div className="pv-splash-tag-rise w-28 h-1 rounded-full pv-progress-flow mx-auto mt-1 shadow-[0_0_12px_rgba(6,182,212,0.6)]" />
         </div>
       </div>
     </div>

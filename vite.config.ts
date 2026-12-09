@@ -27,10 +27,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'PlayVibe',
+          name: 'PlayVibe — Long Videos, Shorts & Live Stream',
           short_name: 'PlayVibe',
           description:
-            'Ultra-fast mobile-first video and short-video streaming platform with Vibes shorts, Creator Studio, and offline downloads.',
+            'Upload, Watch & Share Videos Anytime — Long Videos, Vibes Shorts, Creator Studio, and Live Stream.',
           theme_color: '#06B6D4',
           background_color: '#F8FAFC',
           display: 'standalone',
