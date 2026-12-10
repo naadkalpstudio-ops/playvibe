@@ -7,6 +7,39 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   const buildId = String(Date.now());
+  const playvibeManifest = {
+    id: '/',
+    name: 'PlayVibe — Long Videos, Shorts & Live Stream',
+    short_name: 'PlayVibe',
+    description:
+      'Upload, Watch & Share Videos Anytime — Long Videos, Vibes Shorts, Creator Studio, and Live Stream.',
+    theme_color: '#06B6D4',
+    background_color: '#F8FAFC',
+    display: 'standalone' as const,
+    orientation: 'any' as const,
+    start_url: '/',
+    scope: '/',
+    icons: [
+      {
+        src: '/pwa-192x192.png',
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/pwa-512x512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: '/pwa-maskable-512x512.png',
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+    ],
+  };
 
   return {
     define: {
@@ -25,39 +58,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
         ],
-        manifest: {
-          id: '/',
-          name: 'PlayVibe — Long Videos, Shorts & Live Stream',
-          short_name: 'PlayVibe',
-          description:
-            'Upload, Watch & Share Videos Anytime — Long Videos, Vibes Shorts, Creator Studio, and Live Stream.',
-          theme_color: '#06B6D4',
-          background_color: '#F8FAFC',
-          display: 'standalone',
-          orientation: 'any',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        manifest: playvibeManifest,
         workbox: {
           skipWaiting: true,
           clientsClaim: true,
@@ -113,6 +114,11 @@ export default defineConfig(() => {
             res.setHeader('Content-Type', 'application/json');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.end(JSON.stringify({buildId}));
+          });
+          server.middlewares.use('/manifest.webmanifest', (_req, res) => {
+            res.setHeader('Content-Type', 'application/manifest+json');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(JSON.stringify(playvibeManifest, null, 2));
           });
         },
         closeBundle(error?: Error): void {
