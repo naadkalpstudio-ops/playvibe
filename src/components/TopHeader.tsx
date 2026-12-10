@@ -31,6 +31,7 @@ interface TopHeaderProps {
   incognitoMode?: boolean;
   pauseSearchHistory?: boolean;
   tr?: TranslationMap;
+  hidden?: boolean;
 }
 
 const VOICE_SUGGESTIONS = ['PlayVibe Studio', 'Horizon Trails', 'Full Movies', 'Music', 'Tech Hub'];
@@ -67,6 +68,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   incognitoMode = false,
   pauseSearchHistory = false,
   tr = DEFAULT_TR,
+  hidden = false,
 }) => {
   const userKey = user?.id || 'guest';
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
@@ -244,9 +246,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     ? searchHistory.filter((item) => (item || '').toLowerCase().includes(searchQuery.trim().toLowerCase()))
     : searchHistory;
 
+  const isHeaderHidden = hidden && !searchOpen && !inputFocused && !voiceModalOpen;
+
   return (
     <>
-      <header className="sticky top-0 z-40 h-[52px] bg-[#FFFFFF]/86 dark:bg-[#090D16]/86 backdrop-blur-xl border-b border-[#E5E7EB]/90 dark:border-cyan-500/20 shadow-[0_6px_18px_-12px_rgba(15,23,42,0.16)] px-3 flex items-center justify-between gap-2">
+      <header
+        style={{ transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)' }}
+        className={`sticky top-0 z-40 h-[52px] bg-[#FFFFFF]/86 dark:bg-[#090D16]/86 backdrop-blur-xl border-b border-[#E5E7EB]/90 dark:border-cyan-500/20 shadow-[0_6px_18px_-12px_rgba(15,23,42,0.16)] px-3 flex items-center justify-between gap-2 ${
+          isHeaderHidden ? '-translate-y-full pointer-events-none' : 'translate-y-0'
+        }`}
+      >
         {searchOpen ? (
           <div ref={searchBoxRef} className="relative flex items-center gap-2 w-full">
             <form

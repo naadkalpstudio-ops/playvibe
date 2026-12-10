@@ -13,8 +13,8 @@ export default defineConfig(() => {
     short_name: 'PlayVibe',
     description:
       'Upload, Watch & Share Videos Anytime — Long Videos, Vibes Shorts, Creator Studio, and Live Stream.',
-    theme_color: '#06B6D4',
-    background_color: '#F8FAFC',
+    theme_color: '#05060A',
+    background_color: '#05060A',
     display: 'standalone' as const,
     orientation: 'any' as const,
     start_url: '/',

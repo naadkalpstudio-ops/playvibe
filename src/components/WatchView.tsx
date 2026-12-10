@@ -119,6 +119,7 @@ interface WatchViewProps {
   initialPaused?: boolean;
   initialCommentsOpen?: boolean;
   isMiniMode?: boolean;
+  bottomNavHidden?: boolean;
   onExpandFromMini?: (resumeSec?: number) => void;
   allVideos: VideoItem[];
   allVibes?: VideoItem[];
@@ -414,6 +415,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   initialPaused = false,
   initialCommentsOpen = false,
   isMiniMode = false,
+  bottomNavHidden = false,
   onExpandFromMini,
   allVideos,
   allVibes = [],
@@ -2826,7 +2828,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
                   const leftX = Math.min(0, -(vw - cardW - 24));
                   const rightX = 0;
-                  const topY = Math.min(0, -(vh - cardH - 68 - 64));
+                  const topY = Math.min(0, -(vh - cardH - (bottomNavHidden ? 12 : 68) - 64));
                   const bottomY = 0;
 
                   const elapsed = Math.max(16, Date.now() - drag.startTime);
@@ -2888,7 +2890,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     : 1,
                 transition: isMiniDragging
                   ? 'none'
-                  : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease',
+                  : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, bottom 280ms cubic-bezier(0.22, 1, 0.36, 1)',
                 touchAction: 'none',
               }
             : isAnyFullscreen
@@ -2916,7 +2918,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         className={
           isMiniMode
-            ? `fixed bottom-[68px] right-3 z-[80] ${
+            ? `fixed ${bottomNavHidden ? 'bottom-[12px]' : 'bottom-[68px]'} right-3 z-[80] ${
                 isShortMini ? 'w-[105px] h-[175px]' : 'w-[175px] h-[100px]'
               } rounded-[12px] shadow-[0_12px_32px_rgba(0,0,0,0.48)] border border-white/25 bg-black group overflow-hidden select-none cursor-pointer`
             : undefined

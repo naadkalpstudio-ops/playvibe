@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { DEFAULT_GOOGLE_OAUTH_CLIENT_ID, maskEmail, safeArray, validateChannelHandle } from '../utils/db';
+import { signInWithGoogleAccountPicker, syncUserProfileToCloud } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
@@ -89,25 +90,6 @@ const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' })
     />
   </svg>
 );
-
-function decodeJwtPayload(jwtToken: string): Record<string, unknown> | null {
-  try {
-    const parts = jwtToken.split('.');
-    if (parts.length < 2) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-    const json = decodeURIComponent(
-      atob(padded)
-        .split('')
-        .map((c) => `%${`00${c.charCodeAt(0).toString(16)}`.slice(-2)}`)
-        .join('')
-    );
-    const parsed: unknown = JSON.parse(json);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
 
 function buildUniqueHandle(seed: string, existingHandles: string[], ownHandle?: string): string {
   const baseRaw = seed
@@ -201,6 +183,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   );
 
   const finalizeGoogleSession = (profile: {
+    uid?: string;
     sub?: string;
     email?: string;
     name: string;
@@ -208,23 +191,25 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   }) => {
     const cleanEmail = profile.email ? profile.email.trim().toLowerCase() : undefined;
     const cleanName = profile.name.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+    const stableId = profile.uid || (profile.sub ? `google-${profile.sub}` : undefined);
     const existing = safeSavedAccounts.find(
       (a) =>
         (cleanEmail && a.email && a.email.toLowerCase() === cleanEmail) ||
-        (profile.sub && a.id === `google-${profile.sub}`)
+        (stableId && (a.id === stableId || a.id === `google-${stableId}`))
     );
     const nextHandle = existing?.handle || buildUniqueHandle(cleanName, safeHandles);
 
     const session: UserSession = existing
       ? {
           ...existing,
+          id: stableId || existing.id,
           name: cleanName || existing.name,
           email: cleanEmail || existing.email,
           avatar: profile.picture || existing.avatar,
           signedInAt: new Date().toISOString(),
         }
       : {
-          id: profile.sub ? `google-${profile.sub}` : `google-${Date.now()}`,
+          id: stableId || `google-${Date.now()}`,
           name: cleanName,
           handle: nextHandle,
           email: cleanEmail,
@@ -235,90 +220,82 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           signedInAt: new Date().toISOString(),
         };
 
+    void syncUserProfileToCloud(session).catch(() => {});
     onAddAccount(session);
     setGoogleLoading(false);
     onClose();
   };
 
-  const openDeviceGoogleFlow = () => {
-    setGoogleLoading(false);
-    setStep(safeSavedAccounts.length > 0 ? 'accounts' : 'add');
-  };
-
-  const handleContinueWithGoogle = () => {
+  const handleContinueWithGoogle = async () => {
     setError('');
-    const win = window as unknown as { google?: GoogleAccountsGlobal };
-
-    // 1. Attempt real Google Identity Services (window.google.accounts.id) when Client ID is configured
-    if (googleClientId && win.google?.accounts?.id) {
-      setGoogleLoading(true);
-      try {
-        win.google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: (credResp) => {
-            const payload = credResp.credential ? decodeJwtPayload(credResp.credential) : null;
-            const gEmail = typeof payload?.email === 'string' ? payload.email : undefined;
-            const gName = typeof payload?.name === 'string' ? payload.name : '';
-            const gSub = typeof payload?.sub === 'string' ? payload.sub : undefined;
-            const gPicture = typeof payload?.picture === 'string' ? payload.picture : undefined;
-            if (gEmail || gName || gSub) {
-              finalizeGoogleSession({
-                sub: gSub,
-                email: gEmail,
-                name: gName || (gEmail ? gEmail.split('@')[0] : 'PlayVibe Creator'),
-                picture: gPicture,
-              });
-            } else {
-              openDeviceGoogleFlow();
-            }
-          },
+    setGoogleLoading(true);
+    try {
+      const fbUser = await signInWithGoogleAccountPicker();
+      if (fbUser) {
+        finalizeGoogleSession({
+          uid: fbUser.uid,
+          email: fbUser.email || undefined,
+          name:
+            fbUser.displayName ||
+            (fbUser.email ? fbUser.email.split('@')[0] : 'PlayVibe Creator'),
+          picture: fbUser.photoURL || undefined,
         });
-
-        win.google.accounts.id.prompt((notification) => {
-          if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
-            if (win.google?.accounts?.oauth2) {
-              try {
-                const tokenClient = win.google.accounts.oauth2.initTokenClient({
-                  client_id: googleClientId,
-                  scope: 'openid email profile',
-                  callback: (tokenResp) => {
-                    if (!tokenResp.access_token || tokenResp.error) {
-                      openDeviceGoogleFlow();
-                      return;
-                    }
-                    fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                      headers: { Authorization: `Bearer ${tokenResp.access_token}` },
-                    })
-                      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Lookup failed'))))
-                      .then((info: { sub?: string; email?: string; name?: string; picture?: string }) => {
-                        finalizeGoogleSession({
-                          sub: info.sub,
-                          email: info.email,
-                          name: info.name || (info.email ? info.email.split('@')[0] : 'PlayVibe Creator'),
-                          picture: info.picture,
-                        });
-                      })
-                      .catch(() => openDeviceGoogleFlow());
-                  },
-                  error_callback: () => openDeviceGoogleFlow(),
-                });
-                tokenClient.requestAccessToken({ prompt: 'select_account' });
-                return;
-              } catch {
-                // fall through to clean device Google Sign-In flow
-              }
-            }
-            openDeviceGoogleFlow();
-          }
-        });
-        return;
-      } catch {
+      } else {
+        // Redirect flow started; browser will return with authenticated user
         setGoogleLoading(false);
       }
+    } catch (err: unknown) {
+      setGoogleLoading(false);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setError('Google sign-in was cancelled. Tap "Continue with Google" to pick an account.');
+        return;
+      }
+      if (code === 'auth/network-request-failed') {
+        setError('Network unavailable. Connect to internet or use an existing account below.');
+        return;
+      }
+      // If browser blocks third-party GIS/popup or domain isn't yet authorized, try GIS or surface clear message
+      const win = window as unknown as { google?: GoogleAccountsGlobal };
+      if (googleClientId && win.google?.accounts?.oauth2) {
+        try {
+          const tokenClient = win.google.accounts.oauth2.initTokenClient({
+            client_id: googleClientId,
+            scope: 'openid email profile',
+            callback: (tokenResp) => {
+              if (!tokenResp.access_token || tokenResp.error) {
+                setError('Unable to open Google Account picker. Please check browser popup settings.');
+                return;
+              }
+              fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${tokenResp.access_token}` },
+              })
+                .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Lookup failed'))))
+                .then((info: { sub?: string; email?: string; name?: string; picture?: string }) => {
+                  finalizeGoogleSession({
+                    sub: info.sub,
+                    email: info.email,
+                    name: info.name || (info.email ? info.email.split('@')[0] : 'PlayVibe Creator'),
+                    picture: info.picture,
+                  });
+                })
+                .catch(() => setError('Could not fetch Google profile details.'));
+            },
+            error_callback: () =>
+              setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.'),
+          });
+          tokenClient.requestAccessToken({ prompt: 'select_account' });
+          return;
+        } catch {
+          // ignore
+        }
+      }
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setError(msg);
     }
-
-    // 2. Otherwise open clean Google Sign-In flow scoped strictly to this device's saved accounts
-    openDeviceGoogleFlow();
   };
 
   const handleEmailChange = (val: string) => {
@@ -469,6 +446,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   <span className="px-2.5 py-1 rounded-full bg-cyan-50 dark:bg-[#00D2FF]/15 border border-cyan-300 dark:border-[#00D2FF]/50 text-[10px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-1 shrink-0">
                     <Check className="w-3 h-3" /> Active
                   </span>
+                </div>
+              )}
+
+              {error && (
+                <div className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200">
+                  {error}
                 </div>
               )}
 

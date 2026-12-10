@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "Video": {
+      "title": "Video",
+      "description": "Long-form video, 9:16 Vibe Short, or Live stream synced across PlayVibe apps.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "videoUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "durationSec": { "type": "number" },
+        "durationLabel": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["long", "short"] },
+        "isShort": { "type": "boolean" },
+        "isFullMovie": { "type": "boolean" },
+        "isLive": { "type": "boolean" },
+        "category": { "type": "string", "maxLength": 64 },
+        "language": { "type": "string", "maxLength": 64 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "channelHandle": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "channelAvatar": { "type": "string", "maxLength": 2048 },
+        "channelVerified": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "visibility": { "type": "string", "maxLength": 32 },
+        "scheduledAt": { "type": "string", "maxLength": 64 },
+        "views": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "dislikes": { "type": "integer" },
+        "fires": { "type": "integer" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "uploadedAtMs": { "type": "integer" },
+        "hashtags": { "type": "array" },
+        "tags": { "type": "array" },
+        "isAIGenerated": { "type": "boolean" },
+        "isKidsSafe": { "type": "boolean" },
+        "isAgeRestricted": { "type": "boolean" },
+        "isDraft": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "videoUrl",
+        "type",
+        "isShort",
+        "category",
+        "channelId",
+        "channelName",
+        "channelHandle",
+        "ownerId",
+        "visibility",
+        "views",
+        "likes",
+        "isDraft",
+        "updatedAt"
+      ]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Public comment, reply thread, or Vibe Boost message on a video or short.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorHandle": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "authorAvatar": { "type": "string", "maxLength": 2048 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "creatorHeart": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "isTopFan": { "type": "boolean" },
+        "cheerAmount": { "type": "number" },
+        "isSuperVibe": { "type": "boolean" },
+        "boostTierId": { "type": "string", "maxLength": 32 },
+        "boostTierName": { "type": "string", "maxLength": 64 },
+        "replies": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "videoId",
+        "authorId",
+        "authorName",
+        "authorHandle",
+        "text",
+        "likes",
+        "replies",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public creator channel profile without private PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "handle": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "avatar": { "type": "string", "maxLength": 2048 },
+        "bannerUrl": { "type": "string", "maxLength": 2048 },
+        "channelBio": { "type": "string", "maxLength": 1000 },
+        "country": { "type": "string", "maxLength": 64 },
+        "verified": { "type": "boolean" },
+        "vibeCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "handle", "verified", "vibeCount", "updatedAt"]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Strictly owner-only private PII and cross-device preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "businessEmail": { "type": "string", "maxLength": 254 },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "vibingChannels": { "type": "array" },
+        "likedIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "Character": {
+      "title": "Character",
+      "description": "AI or Creator Studio character synced across PlayVibe Character Studio.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "handle": { "type": "string", "maxLength": 64 },
+        "avatar": { "type": "string", "maxLength": 2048 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "voiceStyle": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "videos/{videoId}": {
+      "schema": { "$ref": "#/entities/Video" },
+      "description": "Publicly synced PlayVibe videos, Shorts, and Live Streams, plus private drafts visible only to owner/admin."
+    },
+    "comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Real-time synced video comments, replies, and Vibe Boost messages."
+    },
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public channel profile (no PII) keyed by Firebase Auth UID."
+    },
+    "users/{userId}/private/account": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Strict owner-only PII document containing email, payout info, and synced library state."
+    },
+    "characters/{characterId}": {
+      "schema": { "$ref": "#/entities/Character" },
+      "description": "Synced character assets shared between PlayVibe Character Studio, PlayVibe Studio, and PlayVibe."
+    }
+  }
+}

@@ -86,6 +86,7 @@ interface HomeFeedProps {
   onChangeAlert?: (channelId: string, level: AlertLevel) => void;
   tr?: TranslationMap;
   feedFilterPreset?: { filter: SearchFilterChip; nonce: number } | null;
+  headerHidden?: boolean;
   labels: {
     continueWatching: string;
     vibesShelf: string;
@@ -444,6 +445,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onChangeAlert,
   tr = DEFAULT_TR,
   feedFilterPreset = null,
+  headerHidden = false,
   labels,
 }) => {
   const [centeredVideoId, setCenteredVideoId] = useState<string | null>(null);
@@ -639,7 +641,12 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       )}
 
       {/* Clean Category Filter Strip + Quick Voice Search Trigger */}
-      <div className="sticky top-[52px] z-20 bg-[#FFFFFF]/95 dark:bg-[#090D16]/95 backdrop-blur-md border-b border-[#E5E7EB] dark:border-cyan-500/15 px-3 py-2 space-y-2">
+      <div
+        style={{ transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)' }}
+        className={`sticky top-[52px] z-20 bg-[#FFFFFF]/95 dark:bg-[#090D16]/95 backdrop-blur-md border-b border-[#E5E7EB] dark:border-cyan-500/15 px-3 py-2 space-y-2 ${
+          headerHidden && !q ? '-translate-y-[calc(100%+52px)] pointer-events-none' : 'translate-y-0'
+        }`}
+      >
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <button
             type="button"

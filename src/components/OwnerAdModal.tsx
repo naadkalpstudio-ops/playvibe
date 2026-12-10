@@ -25,6 +25,7 @@ import {
   OwnerModerationState,
   parseFirebaseConfigJson,
 } from '../utils/db';
+import { getDefaultFirebaseProjectId } from '../utils/firebase';
 import { SmartImage } from './SmartImage';
 
 interface OwnerAdModalProps {
@@ -219,11 +220,11 @@ export const OwnerAdModal: React.FC<OwnerAdModalProps> = ({
       return;
     }
 
-    if (cleanedFirebase && onSyncCloudNow) {
+    if (onSyncCloudNow) {
       setCloudSyncing(true);
       try {
         const count = await onSyncCloudNow(cleanedFirebase);
-        showSaved(`Ecosystem Cloud Synced · ${count} public video${count === 1 ? '' : 's'} synced ✓`);
+        showSaved(`Ecosystem Cloud Synced · ${count} public video${count === 1 ? '' : 's'} active ✓`);
       } finally {
         setCloudSyncing(false);
       }
@@ -519,6 +520,7 @@ export const OwnerAdModal: React.FC<OwnerAdModalProps> = ({
                   >
                     {(() => {
                       const parsedCfg = parseFirebaseConfigJson(firebaseConfigInput);
+                      const activeProjId = parsedCfg?.projectId || getDefaultFirebaseProjectId();
                       return (
                         <div className="flex items-center justify-between gap-2">
                           <div>
@@ -527,17 +529,11 @@ export const OwnerAdModal: React.FC<OwnerAdModalProps> = ({
                             </p>
                             <h3 className="text-sm font-extrabold text-white flex items-center gap-1.5">
                               <Cloud className="w-4 h-4 text-[#00D2FF]" />
-                              <span>Ecosystem Cloud Sync</span>
+                              <span>PlayVibe · Studio · Character Studio</span>
                             </h3>
                           </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                              parsedCfg
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                : 'bg-white/10 text-slate-300'
-                            }`}
-                          >
-                            {parsedCfg ? `Connected: ${parsedCfg.projectId}` : 'Local Mode'}
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                            {`Connected: ${activeProjId}`}
                           </span>
                         </div>
                       );

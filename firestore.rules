@@ -1,0 +1,321 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Reusable Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'playvibe.officialapp@gmail.com' ||
+        request.auth.token.email == 'naadkalpstudio@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---- Connection Health Check ----
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // ---- Admin Registry (Server / Bootstrapped Admin Only) ----
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId) || isAdmin();
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Validation Helpers ----
+    function isValidVideo(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'videoUrl', 'type', 'isShort', 'category',
+          'channelId', 'channelName', 'channelHandle', 'ownerId',
+          'visibility', 'views', 'likes', 'isDraft', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'videoUrl', 'youtubeId', 'thumbnailUrl',
+          'durationSec', 'durationLabel', 'type', 'isShort', 'isFullMovie', 'isLive',
+          'isFeatured', 'mood', 'audioTitle', 'shortSoundTitle', 'shortSoundUrl',
+          'clipDurationSec', 'category', 'language', 'channelId', 'channelName',
+          'channelHandle', 'channelAvatar', 'channelVerified', 'ownerId',
+          'visibility', 'scheduledAt', 'views', 'likes', 'dislikes', 'fires',
+          'publishedAt', 'uploadedAtMs', 'hashtags', 'tags', 'isAIGenerated',
+          'chapters', 'lyrics', 'audioTracks', 'videoPoll', 'location',
+          'isKidsSafe', 'isAgeRestricted', 'mediaType', 'isUserUpload', 'isDraft',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (!('description' in data) || (data.description is string && data.description.size() <= 5000))
+        && data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 2048
+        && (!('youtubeId' in data) || (data.youtubeId is string && data.youtubeId.size() <= 64))
+        && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 2048))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+        && (!('durationLabel' in data) || (data.durationLabel is string && data.durationLabel.size() <= 32))
+        && (data.type == 'long' || data.type == 'short')
+        && data.isShort is bool
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && (!('language' in data) || (data.language is string && data.language.size() <= 64))
+        && isValidId(data.channelId)
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120
+        && data.channelHandle is string && data.channelHandle.size() >= 1 && data.channelHandle.size() <= 64
+        && (!('channelAvatar' in data) || (data.channelAvatar is string && data.channelAvatar.size() <= 2048))
+        && (!('channelVerified' in data) || data.channelVerified is bool)
+        && isValidId(data.ownerId)
+        && data.visibility is string && data.visibility.size() >= 1 && data.visibility.size() <= 32
+        && data.views is int && data.views >= 0
+        && data.likes is int && data.likes >= 0
+        && (!('dislikes' in data) || (data.dislikes is int && data.dislikes >= 0))
+        && (!('fires' in data) || (data.fires is int && data.fires >= 0))
+        && (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 20 && (data.hashtags.size() == 0 || data.hashtags[0] is string)))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 30 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && data.isDraft is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll([
+          'id', 'videoId', 'authorId', 'authorName', 'authorHandle',
+          'text', 'likes', 'replies', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'videoId', 'authorId', 'authorName', 'authorHandle', 'authorAvatar',
+          'text', 'createdAt', 'createdAtMs', 'likes', 'creatorHeart', 'pinned',
+          'isTopFan', 'cheerAmount', 'isSuperVibe', 'boostTierId', 'boostTierName',
+          'replies', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.videoId)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorHandle is string && data.authorHandle.size() >= 1 && data.authorHandle.size() <= 64
+        && (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 2048))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64))
+        && data.likes is int && data.likes >= 0
+        && data.replies is list && data.replies.size() <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['id', 'name', 'handle', 'verified', 'vibeCount', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'handle', 'avatar', 'bannerUrl', 'channelBio',
+          'country', 'verified', 'vibeCount', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.handle is string && data.handle.size() >= 3 && data.handle.size() <= 32
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 2048))
+        && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 2048))
+        && (!('channelBio' in data) || (data.channelBio is string && data.channelBio.size() <= 1000))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 64))
+        && data.verified is bool
+        && data.vibeCount is int && data.vibeCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateAccount(data) {
+      return data.keys().hasAll(['uid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'businessEmail', 'upiId',
+          'vibingChannels', 'likedIds', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('businessEmail' in data) || (data.businessEmail is string && data.businessEmail.size() <= 254))
+        && (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 120))
+        && (!('vibingChannels' in data) || (data.vibingChannels is list && data.vibingChannels.size() <= 500))
+        && (!('likedIds' in data) || (data.likedIds is list && data.likedIds.size() <= 1000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'handle', 'avatar', 'description',
+          'voiceStyle', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('handle' in data) || (data.handle is string && data.handle.size() <= 64))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 2048))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('voiceStyle' in data) || (data.voiceStyle is string && data.voiceStyle.size() <= 120))
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Videos Collection (Shared across PlayVibe Apps) ----
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId) && (
+        (existing().isDraft == false && existing().visibility == 'Public 🌐') ||
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if (existing().isDraft == false && existing().visibility == 'Public 🌐') ||
+        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidVideo(incoming())
+        && incoming().id == videoId
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidVideo(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          existing().ownerId == request.auth.uid ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['views', 'likes', 'dislikes', 'fires', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(videoId)
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // ---- Comments Collection (Shared Real-Time Comments) ----
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidComment(incoming())
+        && incoming().id == commentId
+        && incoming().authorId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(commentId)
+        && isValidComment(incoming())
+        && incoming().id == existing().id
+        && incoming().videoId == existing().videoId
+        && incoming().authorId == existing().authorId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'replies', 'creatorHeart', 'pinned', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(commentId)
+        && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    // ---- Users Public Channel Profile Collection (No PII) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().id == userId
+        && incoming().verified == false
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().verified == existing().verified &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'handle', 'avatar', 'bannerUrl', 'channelBio', 'country', 'vibeCount', 'updatedAt'
+            ])) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['vibeCount', 'updatedAt'])
+        );
+
+      allow delete: if isAdmin();
+
+      // Strictly isolated PII subcollection
+      match /private/account {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivateAccount(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && (isOwner(userId) || isAdmin())
+          && isValidUserPrivateAccount(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() || isOwner(userId);
+      }
+    }
+
+    // ---- Characters Collection (Synced with PlayVibe Character Studio) ----
+    match /characters/{characterId} {
+      allow get: if isValidId(characterId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(characterId)
+        && isValidCharacter(incoming())
+        && incoming().id == characterId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(characterId)
+        && isValidCharacter(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(characterId)
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+  }
+}

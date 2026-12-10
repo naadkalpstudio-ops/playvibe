@@ -1117,7 +1117,11 @@ export const loadPlaylists = (userId?: string): PlaylistItem[] => {
 export const savePlaylists = (p: PlaylistItem[], userId?: string) =>
   writeJSON(scopedKey(KEYS.PLAYLISTS, userId), safeArray<PlaylistItem>(p));
 
-export const DEFAULT_OWNER_EMAIL = 'naadkalpstudio@gmail.com';
+export const DEFAULT_OWNER_EMAIL = 'playvibe.officialapp@gmail.com';
+export const OWNER_EMAILS = [
+  'playvibe.officialapp@gmail.com',
+  'naadkalpstudio@gmail.com',
+] as const;
 export const DEFAULT_GOOGLE_OAUTH_CLIENT_ID =
   '445126120711-uklqi1q9dnm5bmqlkgs3ma7cg1mj27fk.apps.googleusercontent.com';
 const FIREBASE_CONFIG_STORAGE_KEY = 'playvibe_firebase_config';
@@ -1128,8 +1132,10 @@ export function isVerifiedOwnerSession(
   ownerAds?: Pick<OwnerAdSettings, 'ownerEmail'> | null
 ): boolean {
   if (!user?.email) return false;
-  const configuredOwner = (ownerAds?.ownerEmail || DEFAULT_OWNER_EMAIL).trim().toLowerCase();
-  return user.email.trim().toLowerCase() === configuredOwner;
+  const email = user.email.trim().toLowerCase();
+  if ((OWNER_EMAILS as readonly string[]).includes(email)) return true;
+  const configuredOwner = (ownerAds?.ownerEmail || '').trim().toLowerCase();
+  return Boolean(configuredOwner && email === configuredOwner);
 }
 
 export const loadOwnerAds = (): OwnerAdSettings => {
@@ -1370,6 +1376,10 @@ export interface ParsedFirebaseWebConfig {
   apiKey: string;
   projectId: string;
   authDomain?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
 }
 
 export function parseFirebaseConfigJson(raw?: string): ParsedFirebaseWebConfig | null {
@@ -1392,6 +1402,12 @@ export function parseFirebaseConfigJson(raw?: string): ParsedFirebaseWebConfig |
           apiKey,
           projectId,
           authDomain: typeof parsed.authDomain === 'string' ? parsed.authDomain.trim() : undefined,
+          storageBucket: typeof parsed.storageBucket === 'string' ? parsed.storageBucket.trim() : undefined,
+          messagingSenderId:
+            typeof parsed.messagingSenderId === 'string' ? parsed.messagingSenderId.trim() : undefined,
+          appId: typeof parsed.appId === 'string' ? parsed.appId.trim() : undefined,
+          firestoreDatabaseId:
+            typeof parsed.firestoreDatabaseId === 'string' ? parsed.firestoreDatabaseId.trim() : undefined,
         };
       }
     }
@@ -1399,10 +1415,16 @@ export function parseFirebaseConfigJson(raw?: string): ParsedFirebaseWebConfig |
     // Fallback regex extraction for unquoted JS keys
     const apiMatch = /apiKey\s*:\s*['"]([^'"]+)['"]/.exec(cleaned);
     const projMatch = /projectId\s*:\s*['"]([^'"]+)['"]/.exec(cleaned);
+    const authMatch = /authDomain\s*:\s*['"]([^'"]+)['"]/.exec(cleaned);
+    const appMatch = /appId\s*:\s*['"]([^'"]+)['"]/.exec(cleaned);
+    const dbMatch = /firestoreDatabaseId\s*:\s*['"]([^'"]+)['"]/.exec(cleaned);
     if (apiMatch?.[1] && projMatch?.[1]) {
       return {
         apiKey: apiMatch[1].trim(),
         projectId: projMatch[1].trim(),
+        authDomain: authMatch?.[1]?.trim(),
+        appId: appMatch?.[1]?.trim(),
+        firestoreDatabaseId: dbMatch?.[1]?.trim(),
       };
     }
   }

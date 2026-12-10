@@ -109,6 +109,21 @@ import {
   subscribePlayVibeSync,
   wasExplicitlySignedOut,
 } from './utils/db';
+import {
+  CharacterItem,
+  consumeGoogleRedirectResult,
+  deleteCloudVideoSDK,
+  fetchPublicVideosOnceSDK,
+  pushCloudCommentSDK,
+  pushCloudVideoSDK,
+  signOutFirebase,
+  subscribeCloudCharacters,
+  subscribeCloudComments,
+  subscribeCloudPublicVideos,
+  subscribeFirebaseAuthState,
+  syncUserProfileToCloud,
+  updateCloudCommentFieldsSDK,
+} from './utils/firebase';
 
 function isPubliclyVisible(v: VideoItem): boolean {
   if (v.isDraft) return false;
@@ -205,6 +220,8 @@ export default function App() {
     safeArray<NotificationItem>(loadNotifications(SEED_NOTIFICATIONS))
   );
   const [cloudVideos, setCloudVideos] = useState<VideoItem[]>([]);
+  const [cloudCharacters, setCloudCharacters] = useState<CharacterItem[]>([]);
+  const [barsHidden, setBarsHidden] = useState(false);
 
   const isOwnerVerified = useMemo(
     () => isVerifiedOwnerSession(user, ownerAds),
@@ -219,23 +236,68 @@ export default function App() {
     async (overrideConfigJson?: string): Promise<number> => {
       const cfg =
         overrideConfigJson !== undefined ? overrideConfigJson : ownerAds.firebaseConfigJson;
-      const fetched = safeArray<VideoItem>(await fetchCloudPublicVideos(cfg));
-      setCloudVideos(fetched);
-      return fetched.length;
+      const sdkFetched = safeArray<VideoItem>(await fetchPublicVideosOnceSDK(cfg));
+      if (sdkFetched.length > 0) {
+        setCloudVideos(sdkFetched);
+        return sdkFetched.length;
+      }
+      const restFetched = cfg?.trim() ? safeArray<VideoItem>(await fetchCloudPublicVideos(cfg)) : [];
+      setCloudVideos(restFetched);
+      return restFetched.length;
     },
     [ownerAds.firebaseConfigJson]
   );
 
   useEffect(() => {
-    if (!ownerAds.firebaseConfigJson?.trim()) {
-      setCloudVideos([]);
-      return;
+    let unsubVideos: (() => void) | null = null;
+    let unsubComments: (() => void) | null = null;
+    let unsubChars: (() => void) | null = null;
+    const cfg = ownerAds.firebaseConfigJson;
+
+    try {
+      unsubVideos = subscribeCloudPublicVideos((vids) => {
+        setCloudVideos(safeArray<VideoItem>(vids));
+      }, cfg);
+    } catch {
+      void syncCloudVideos(cfg);
     }
-    void syncCloudVideos();
-    const timer = window.setInterval(() => {
-      void syncCloudVideos();
-    }, 30000);
-    return () => window.clearInterval(timer);
+
+    try {
+      unsubComments = subscribeCloudComments((cloudMap) => {
+        setCommentsMap((prev) => {
+          const next: Record<string, CommentItem[]> = { ...(prev || {}) };
+          for (const [vidId, cloudList] of Object.entries(cloudMap || {})) {
+            const existing = safeArray<CommentItem>(next[vidId]);
+            const byId = new Map<string, CommentItem>();
+            existing.forEach((c) => byId.set(c.id, c));
+            safeArray<CommentItem>(cloudList).forEach((c) => {
+              const prevItem = byId.get(c.id);
+              byId.set(c.id, prevItem ? { ...c, likedByMe: prevItem.likedByMe } : c);
+            });
+            next[vidId] = Array.from(byId.values()).sort(
+              (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+            );
+          }
+          return next;
+        });
+      }, cfg);
+    } catch {
+      // ignore if listener unavailable
+    }
+
+    try {
+      unsubChars = subscribeCloudCharacters((chars) => {
+        setCloudCharacters(safeArray<CharacterItem>(chars));
+      }, cfg);
+    } catch {
+      // ignore if listener unavailable
+    }
+
+    return () => {
+      unsubVideos?.();
+      unsubComments?.();
+      unsubChars?.();
+    };
   }, [ownerAds.firebaseConfigJson, syncCloudVideos]);
 
   const reloadScopedUserState = useCallback((nextUserId?: string) => {
@@ -600,7 +662,9 @@ export default function App() {
         setUserVideos(updated);
         saveUserVideos(updated, activeUserIdRef.current);
         newlyPublished.forEach((pub) => {
-          void pushCloudPublicVideo(ownerAds.firebaseConfigJson, pub);
+          void pushCloudVideoSDK(pub, ownerAds.firebaseConfigJson).catch(() =>
+            pushCloudPublicVideo(ownerAds.firebaseConfigJson, pub)
+          );
         });
       }
     };
@@ -892,8 +956,27 @@ export default function App() {
         followers: (user.vibeCount || 0) + (liveMetrics.viberDeltas[user.id] || 0),
       });
     }
+    safeArray<CharacterItem>(cloudCharacters).forEach((char) => {
+      const charHandle = (char.handle || char.name.toLowerCase().replace(/[^a-z0-9_]/g, '') || char.id).replace(/^@+/, '');
+      if (base.some((c) => c.id === char.id || c.handle.toLowerCase() === charHandle.toLowerCase())) return;
+      base.push({
+        id: char.id,
+        name: char.name,
+        handle: charHandle,
+        avatar: char.avatar || makeChannelAvatar(char.name, '#00D2FF', '#8B5CF6'),
+        bannerUrl: '/src/assets/images/thumb_cinema_film_1795574920551.jpg',
+        bio: char.description || 'PlayVibe Character Studio Creator',
+        links: [],
+        country: 'India',
+        joinedAt: new Date().toISOString().slice(0, 10),
+        vibeCircleOpen: true,
+        phoneVerified: true,
+        verified: true,
+        followers: 1200 + (liveMetrics.viberDeltas[char.id] || 0),
+      });
+    });
     return base;
-  }, [user, ownerModeration.verifiedChannelIds, liveMetrics.viberDeltas]);
+  }, [user, ownerModeration.verifiedChannelIds, liveMetrics.viberDeltas, cloudCharacters]);
 
   const resolvedChannelProfile = useMemo<CreatorChannel | null>(() => {
     if (!channelViewTarget) return null;
@@ -1160,6 +1243,7 @@ export default function App() {
       saveCommentsMap(next);
       return next;
     });
+    void pushCloudCommentSDK(newComment, ownerAds.firebaseConfigJson).catch(() => {});
   };
 
   const handleSendVibeBoost = (payload: {
@@ -1181,6 +1265,7 @@ export default function App() {
       authorAvatar: user.avatar,
       text: message,
       createdAt: 'Just now',
+      createdAtMs: Date.now(),
       likes: 0,
       pinned: true,
       isSuperVibe: true,
@@ -1196,6 +1281,7 @@ export default function App() {
       saveCommentsMap(next);
       return next;
     });
+    void pushCloudCommentSDK(boostComment, ownerAds.firebaseConfigJson).catch(() => {});
     setLiveMetrics((prev) => {
       const prevByChannel = prev.boostEarningsByChannel || {};
       const next: LiveMetricsState = {
@@ -1320,66 +1406,87 @@ export default function App() {
   }, []);
 
   const handleLikeComment = (videoId: string, commentId: string) => {
+    let updatedLikes: number | null = null;
     setCommentsMap((prev) => {
-      const list = safeArray(prev[videoId]).map((c) =>
-        c.id === commentId
-          ? { ...c, likedByMe: !c.likedByMe, likes: c.likedByMe ? Math.max(0, c.likes - 1) : c.likes + 1 }
-          : c
-      );
+      const list = safeArray(prev[videoId]).map((c) => {
+        if (c.id !== commentId) return c;
+        const likes = c.likedByMe ? Math.max(0, c.likes - 1) : c.likes + 1;
+        updatedLikes = likes;
+        return { ...c, likedByMe: !c.likedByMe, likes };
+      });
       const next = { ...prev, [videoId]: list };
       saveCommentsMap(next);
       return next;
     });
+    if (updatedLikes !== null) {
+      void updateCloudCommentFieldsSDK(commentId, { likes: updatedLikes }, ownerAds.firebaseConfigJson);
+    }
   };
 
   const handleReplyComment = (videoId: string, commentId: string, text: string) => {
     if (!user) return;
+    let updatedReplies: CommentItem['replies'] | null = null;
     setCommentsMap((prev) => {
-      const list = safeArray(prev[videoId]).map((c) =>
-        c.id === commentId
-          ? {
-              ...c,
-              replies: [
-                ...safeArray(c.replies),
-                {
-                  id: `r-${Date.now()}`,
-                  authorName: user.name,
-                  authorHandle: user.handle,
-                  authorAvatar: user.avatar,
-                  text,
-                  createdAt: 'Just now',
-                  likes: 0,
-                },
-              ],
-            }
-          : c
-      );
+      const list = safeArray(prev[videoId]).map((c) => {
+        if (c.id !== commentId) return c;
+        const replies = [
+          ...safeArray(c.replies),
+          {
+            id: `r-${Date.now()}`,
+            authorName: user.name,
+            authorHandle: user.handle,
+            authorAvatar: user.avatar,
+            text,
+            createdAt: 'Just now',
+            likes: 0,
+          },
+        ];
+        updatedReplies = replies;
+        return { ...c, replies };
+      });
       const next = { ...prev, [videoId]: list };
       saveCommentsMap(next);
       return next;
     });
+    if (updatedReplies) {
+      void updateCloudCommentFieldsSDK(commentId, { replies: updatedReplies }, ownerAds.firebaseConfigJson);
+    }
   };
 
   const handleToggleHeartComment = (videoId: string, commentId: string) => {
+    let nextHeart: boolean | null = null;
     setCommentsMap((prev) => {
-      const list = safeArray(prev[videoId]).map((c) =>
-        c.id === commentId ? { ...c, creatorHeart: !c.creatorHeart } : c
-      );
+      const list = safeArray(prev[videoId]).map((c) => {
+        if (c.id !== commentId) return c;
+        nextHeart = !c.creatorHeart;
+        return { ...c, creatorHeart: nextHeart };
+      });
       const next = { ...prev, [videoId]: list };
       saveCommentsMap(next);
       return next;
     });
+    if (nextHeart !== null) {
+      void updateCloudCommentFieldsSDK(commentId, { creatorHeart: nextHeart }, ownerAds.firebaseConfigJson);
+    }
   };
 
   const handleTogglePinComment = (videoId: string, commentId: string) => {
+    let nextPin: boolean | null = null;
     setCommentsMap((prev) => {
-      const list = safeArray(prev[videoId]).map((c) =>
-        c.id === commentId ? { ...c, pinned: !c.pinned } : { ...c, pinned: false }
-      );
+      const list = safeArray(prev[videoId]).map((c) => {
+        if (c.id === commentId) {
+          nextPin = !c.pinned;
+          return { ...c, pinned: nextPin };
+        }
+        return { ...c, pinned: false };
+      });
       const next = { ...prev, [videoId]: list };
       saveCommentsMap(next);
       return next;
     });
+    if (nextPin !== null) {
+      void updateCloudCommentFieldsSDK(commentId, { pinned: nextPin }, ownerAds.firebaseConfigJson);
+    }
   };
 
   const handleToggleSaveToPlaylist = (playlistId: string, videoId: string) => {
@@ -1450,9 +1557,11 @@ export default function App() {
     }
 
     if (isPubliclyVisible(newItem)) {
-      void pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem).then((ok) => {
-        if (ok) void syncCloudVideos();
-      });
+      void pushCloudVideoSDK(newItem, ownerAds.firebaseConfigJson)
+        .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem))
+        .then((ok) => {
+          if (ok) void syncCloudVideos();
+        });
     }
 
     // Real-time notification bell trigger for Public uploads when Bell is All or Personalized (not None)
@@ -1531,13 +1640,17 @@ export default function App() {
     );
     setEditingVideoTarget(null);
     if (!isDraft && isPubliclyVisible(finalItem)) {
-      void pushCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem).then((ok) => {
-        if (ok) void syncCloudVideos();
-      });
+      void pushCloudVideoSDK(finalItem, ownerAds.firebaseConfigJson)
+        .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem))
+        .then((ok) => {
+          if (ok) void syncCloudVideos();
+        });
     } else {
-      void deleteCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem.id).then(() => {
-        void syncCloudVideos();
-      });
+      void deleteCloudVideoSDK(finalItem.id, ownerAds.firebaseConfigJson)
+        .catch(() => deleteCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem.id))
+        .then(() => {
+          void syncCloudVideos();
+        });
     }
     showAppToast(isDraft ? 'Draft saved 📝' : 'Changes saved & published ✓');
   };
@@ -1574,13 +1687,17 @@ export default function App() {
     });
     if (updatedTarget) {
       if (isPubliclyVisible(updatedTarget)) {
-        void pushCloudPublicVideo(ownerAds.firebaseConfigJson, updatedTarget).then((ok) => {
-          if (ok) void syncCloudVideos();
-        });
+        void pushCloudVideoSDK(updatedTarget, ownerAds.firebaseConfigJson)
+          .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, updatedTarget!))
+          .then((ok) => {
+            if (ok) void syncCloudVideos();
+          });
       } else {
-        void deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId).then(() => {
-          void syncCloudVideos();
-        });
+        void deleteCloudVideoSDK(videoId, ownerAds.firebaseConfigJson)
+          .catch(() => deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId))
+          .then(() => {
+            void syncCloudVideos();
+          });
       }
     }
     setWatchTarget((prev) =>
@@ -1614,9 +1731,11 @@ export default function App() {
       return next;
     });
     if (isPubliclyVisible(newItem)) {
-      void pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem).then((ok) => {
-        if (ok) void syncCloudVideos();
-      });
+      void pushCloudVideoSDK(newItem, ownerAds.firebaseConfigJson)
+        .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem))
+        .then((ok) => {
+          if (ok) void syncCloudVideos();
+        });
     }
 
     if (newItem.thumbnailUrl || (newItem.hasLocalBlob && newItem.videoUrl)) {
@@ -1723,9 +1842,11 @@ export default function App() {
       saveUserVideos(next, activeUserIdRef.current);
       return next;
     });
-    void deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId).then(() => {
-      void syncCloudVideos();
-    });
+    void deleteCloudVideoSDK(videoId, ownerAds.firebaseConfigJson)
+      .catch(() => deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId))
+      .then(() => {
+        void syncCloudVideos();
+      });
   };
 
   const handlePublishVibePost = (newPost: VibePostItem, stayOnChannel = false) => {
@@ -2071,6 +2192,146 @@ export default function App() {
   const showFullWatch = Boolean(resolvedWatchVideo && !isMiniPlayer);
   const showChannelView = Boolean(resolvedChannelProfile && !showFullWatch && activeTab !== 'vibes');
 
+  // Firebase Google Auth persistence + redirect result recovery
+  const handleAddAccountRef = useRef(handleAddAccount);
+  handleAddAccountRef.current = handleAddAccount;
+  const savedAccountsRef = useRef(savedAccounts);
+  savedAccountsRef.current = savedAccounts;
+  const userRef = useRef(user);
+  userRef.current = user;
+
+  useEffect(() => {
+    const syncFbUser = (fbUser: { uid: string; email: string | null; displayName: string | null; photoURL: string | null } | null, showWelcomeToast: boolean) => {
+      if (!fbUser || wasExplicitlySignedOut()) return;
+      const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
+      const cur = userRef.current;
+      if (cur && (cur.id === fbUser.uid || (cleanEmail && cur.email?.toLowerCase() === cleanEmail))) {
+        const nextSession: UserSession = {
+          ...cur,
+          id: fbUser.uid,
+          email: cleanEmail || cur.email,
+          name: fbUser.displayName || cur.name,
+          avatar: fbUser.photoURL || cur.avatar,
+        };
+        if (nextSession.id !== cur.id || nextSession.avatar !== cur.avatar) {
+          saveUser(nextSession);
+          setUser(nextSession);
+        }
+        void syncUserProfileToCloud(nextSession).catch(() => {});
+        return;
+      }
+      const existing = safeArray(savedAccountsRef.current).find(
+        (a) => a.id === fbUser.uid || (cleanEmail && a.email?.toLowerCase() === cleanEmail)
+      );
+      const cleanName =
+        fbUser.displayName?.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+      const fallbackHandle =
+        cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const session: UserSession = existing
+        ? {
+            ...existing,
+            id: fbUser.uid,
+            email: cleanEmail || existing.email,
+            name: cleanName || existing.name,
+            avatar: fbUser.photoURL || existing.avatar,
+            signedInAt: new Date().toISOString(),
+          }
+        : {
+            id: fbUser.uid,
+            name: cleanName,
+            handle: fallbackHandle.length >= 3 ? fallbackHandle : `${fallbackHandle}pv`,
+            email: cleanEmail,
+            avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+            channelBio: `Official PlayVibe channel for ${cleanName}.`,
+            verified: false,
+            vibeCount: 0,
+            signedInAt: new Date().toISOString(),
+          };
+      void syncUserProfileToCloud(session).catch(() => {});
+      if (showWelcomeToast) {
+        handleAddAccountRef.current(session);
+      } else {
+        saveUser(session);
+        setUser(session);
+        reloadScopedUserState(session.id);
+      }
+    };
+
+    void consumeGoogleRedirectResult().then((fbUser) => {
+      if (fbUser) syncFbUser(fbUser, true);
+    });
+    const unsub = subscribeFirebaseAuthState((fbUser) => {
+      if (fbUser) syncFbUser(fbUser, false);
+    });
+    return unsub;
+  }, [reloadScopedUserState]);
+
+  // YouTube-style Scroll Auto-Hide for TopHeader, Category Strip, and BottomNav
+  const hasBlockingOverlay =
+    showFullWatch ||
+    showChannelView ||
+    activeTab === 'vibes' ||
+    menuOpen ||
+    notifOpen ||
+    signInModal.open ||
+    uploadState.open ||
+    liveBroadcastOpen ||
+    vibePostModalOpen ||
+    trendingOpen ||
+    ownerAdOpen ||
+    channelEditOpen ||
+    playVibeStudioOpen ||
+    Boolean(playlistPickerVideoId) ||
+    Boolean(channelPassTarget) ||
+    Boolean(policyModal) ||
+    Boolean(editingVideoTarget);
+
+  const lastScrollYRef = useRef(0);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setBarsHidden(false);
+    lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY || 0 : 0;
+  }, [activeTab, hasBlockingOverlay]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onScroll = () => {
+      if (scrollRafRef.current !== null) return;
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        if (hasBlockingOverlay) {
+          setBarsHidden(false);
+          lastScrollYRef.current = window.scrollY || 0;
+          return;
+        }
+        const y = Math.max(0, window.scrollY || window.pageYOffset || 0);
+        if (y <= 20) {
+          setBarsHidden(false);
+          lastScrollYRef.current = y;
+          return;
+        }
+        const delta = y - lastScrollYRef.current;
+        if (Math.abs(delta) < 12) return;
+        if (delta > 0 && y > 60) {
+          setBarsHidden(true);
+        } else if (delta < 0) {
+          setBarsHidden(false);
+        }
+        lastScrollYRef.current = y;
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [hasBlockingOverlay]);
+
   useEffect(() => {
     const lockScroll = Boolean(showFullWatch && isWatchFullscreen);
     document.body.style.overflow = lockScroll ? 'hidden' : '';
@@ -2292,6 +2553,7 @@ export default function App() {
       {/* Top Header (hidden during Vibes full-screen, Watch full-screen, and Channel page) */}
       {activeTab !== 'vibes' && !showFullWatch && !showChannelView && (
         <TopHeader
+          hidden={barsHidden}
           user={user}
           searchQuery={searchQuery}
           onSearchChange={(q) => {
@@ -2365,6 +2627,7 @@ export default function App() {
             initialPaused={watchTarget.initialPaused}
             initialCommentsOpen={watchTarget.openComments}
             isMiniMode={isMiniPlayer}
+            bottomNavHidden={barsHidden && !(showFullWatch && isWatchFullscreen)}
             onExpandFromMini={(resumeSec) => {
               if (resolvedWatchVideo && (resolvedWatchVideo.isShort || resolvedWatchVideo.type === 'short')) {
                 setInitialVibeId(resolvedWatchVideo.id);
@@ -2652,6 +2915,7 @@ export default function App() {
           );
         })() : activeTab === 'home' ? (
           <HomeFeed
+            headerHidden={barsHidden}
             videos={publicVideos}
             vibes={publicVibes}
             selectedCategory={selectedCategory}
@@ -2904,6 +3168,7 @@ export default function App() {
       {/* Fixed 58px 5-Button Bottom Navigation (hidden in Watch fullscreen) */}
       {!(showFullWatch && isWatchFullscreen) && (
         <BottomNav
+          hidden={barsHidden}
           activeTab={activeTab}
           isLiveActive={liveBroadcastOpen}
           isSignedIn={Boolean(user)}
@@ -2975,6 +3240,7 @@ export default function App() {
         onSelectAccount={handleSelectAccount}
         onAddAccount={handleAddAccount}
         onSignOut={() => {
+          void signOutFirebase();
           saveUser(null);
           setUser(null);
           reloadScopedUserState(undefined);
@@ -3132,6 +3398,7 @@ export default function App() {
         onSignIn={() => setSignInModal({ open: true })}
         onOpenAccountSwitcher={() => setSignInModal({ open: true })}
         onSignOut={() => {
+          void signOutFirebase();
           saveUser(null);
           setUser(null);
           reloadScopedUserState(undefined);

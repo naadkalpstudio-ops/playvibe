@@ -3,11 +3,6 @@ import React from 'react';
 export const PLAYVIBE_COMPANY_LOGO_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
     <defs>
-      <linearGradient id="pvObsidian" x1="8%" y1="6%" x2="94%" y2="94%">
-        <stop offset="0%" stop-color="#11182C"/>
-        <stop offset="50%" stop-color="#080B14"/>
-        <stop offset="100%" stop-color="#05070E"/>
-      </linearGradient>
       <linearGradient id="pvRim" x1="0%" y1="0%" x2="100%" y2="100%">
         <stop offset="0%" stop-color="#00F0FF"/>
         <stop offset="52%" stop-color="#8B5CF6"/>
@@ -24,10 +19,9 @@ export const PLAYVIBE_COMPANY_LOGO_SVG = `data:image/svg+xml;utf8,${encodeURICom
         <stop offset="100%" stop-color="#8B5CF6"/>
       </linearGradient>
     </defs>
-    <rect x="4" y="4" width="112" height="112" rx="28" fill="url(#pvObsidian)" stroke="url(#pvRim)" stroke-width="3.2"/>
-    <rect x="9" y="9" width="102" height="102" rx="24" fill="none" stroke="url(#pvRim)" stroke-opacity="0.45" stroke-width="1.2"/>
-    <path d="M41 30 C41 25.5 46.2 22.8 50.1 25.2 L88.2 48.8 C93.5 52.1 93.5 67.9 88.2 71.2 L50.1 94.8 C46.2 97.2 41 94.5 41 90 Z" fill="url(#pvEmblem)" fill-opacity="0.34" stroke="url(#pvRim)" stroke-width="3.2"/>
-    <path d="M17 60 H26 L33 48 L41 74 L51 37 L61 79 L70 46 L78 68 L85 60 H103" fill="none" stroke="url(#pvWave)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="0" y="0" width="120" height="120" fill="#05060A"/>
+    <path d="M40 31 C40 26.8 44.9 24.3 48.6 26.5 L84.8 48.8 C89.8 52 89.8 68 84.8 71.2 L48.6 93.5 C44.9 95.7 40 93.2 40 89 Z" fill="url(#pvEmblem)" fill-opacity="0.34" stroke="url(#pvRim)" stroke-width="3.6"/>
+    <path d="M24 60 H31 L37 47 L45 75 L54 36 L63 82 L72 45 L80 69 L87 60 H96" fill="none" stroke="url(#pvWave)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`
 )}`;
 
