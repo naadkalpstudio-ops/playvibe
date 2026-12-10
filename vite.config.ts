@@ -120,6 +120,11 @@ export default defineConfig(() => {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.end(JSON.stringify(playvibeManifest, null, 2));
           });
+          server.middlewares.use('/manifest.json', (_req, res) => {
+            res.setHeader('Content-Type', 'application/manifest+json');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.end(JSON.stringify(playvibeManifest, null, 2));
+          });
         },
         closeBundle(error?: Error): void {
           if (error) {
@@ -135,6 +140,11 @@ export default defineConfig(() => {
             fs.writeFileSync(
               path.resolve(distDir, 'version.json'),
               JSON.stringify({buildId, builtAt: new Date().toISOString()}),
+              'utf-8'
+            );
+            fs.writeFileSync(
+              path.resolve(distDir, 'manifest.json'),
+              JSON.stringify(playvibeManifest, null, 2),
               'utf-8'
             );
           }
