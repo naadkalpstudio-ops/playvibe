@@ -2915,9 +2915,11 @@ export default function App() {
             } else if (tab === 'vibes' && watchTarget) {
               if (watchTarget.video.isShort || watchTarget.video.type === 'short') {
                 setInitialVibeId(watchTarget.video.id);
+                setWatchTarget(null);
+                setIsMiniPlayer(false);
+              } else if (!isMiniPlayer) {
+                setIsMiniPlayer(true);
               }
-              setWatchTarget(null);
-              setIsMiniPlayer(false);
             } else if (watchTarget && !isMiniPlayer) {
               setIsMiniPlayer(true);
             }

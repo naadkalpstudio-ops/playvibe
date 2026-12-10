@@ -488,3 +488,21 @@ html.dark .pv-3d-action-pill {
   }
 }
 
+/* Hide any third-party hosting badge or floating Netlify iframe/banner */
+iframe[src*="netlify" i],
+iframe[title*="netlify" i],
+[id*="netlify" i],
+[class*="netlify-badge" i],
+[class*="netlify" i][style*="fixed"],
+a[href*="netlify.com"][style*="fixed"],
+a[href*="netlify.app"][style*="fixed"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  max-width: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+}

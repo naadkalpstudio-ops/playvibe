@@ -512,8 +512,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
     key: 0,
   });
   const seekTimerRef = useRef<number | null>(null);
-  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
-  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const didVerticalDragRef = useRef(false);
+  const mouseDragCleanupRef = useRef<(() => void) | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [miniOffset, setMiniOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isMiniDragging, setIsMiniDragging] = useState(false);
@@ -521,13 +523,29 @@ export const WatchView: React.FC<WatchViewProps> = ({
     active: boolean;
     startX: number;
     startY: number;
+    startTime: number;
     baseX: number;
     baseY: number;
     moved: boolean;
-  }>({ active: false, startX: 0, startY: 0, baseX: 0, baseY: 0, moved: false });
+  }>({ active: false, startX: 0, startY: 0, startTime: 0, baseX: 0, baseY: 0, moved: false });
   const suppressMiniTapRef = useRef(false);
   const isMiniModeRef = useRef(isMiniMode);
   isMiniModeRef.current = isMiniMode;
+
+  useEffect(() => {
+    setDragOffsetY(0);
+    setMiniOffset({ x: 0, y: 0 });
+    didVerticalDragRef.current = false;
+    mouseDragCleanupRef.current?.();
+    mouseDragCleanupRef.current = null;
+  }, [isMiniMode, video.id]);
+
+  useEffect(() => {
+    return () => {
+      mouseDragCleanupRef.current?.();
+      mouseDragCleanupRef.current = null;
+    };
+  }, []);
   const lastSavedSecRef = useRef<number>(-1);
   const singleTapTimerRef = useRef<number | null>(null);
   const viewCountedForIdRef = useRef<string | null>(null);
@@ -1684,15 +1702,24 @@ export const WatchView: React.FC<WatchViewProps> = ({
     return true;
   };
 
+  const shouldMinimizeOnSwipe = (deltaY: number, absDeltaX: number, startTime: number): boolean => {
+    if (deltaY <= absDeltaX * 1.15) return false;
+    if (deltaY >= 85) return true;
+    const elapsedMs = Math.max(16, Date.now() - startTime);
+    const velocityY = deltaY / elapsedMs;
+    return deltaY >= 40 && velocityY >= 0.45;
+  };
+
   const handleZonePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
+    didVerticalDragRef.current = false;
     if (videoRef.current) resumeAudioBoostContext(videoRef.current);
     cancelHoldTimer();
     if (!touchLocked) {
       savedRateBeforeHoldRef.current = playbackRate;
       holdTimerRef.current = window.setTimeout(() => {
         const el = videoRef.current;
-        if (el && !touchLocked) {
+        if (el && !touchLocked && !didVerticalDragRef.current) {
           isHoldBoostRef.current = true;
           setIsHold2x(true);
           el.defaultPlaybackRate = 2.0;
@@ -1714,16 +1741,75 @@ export const WatchView: React.FC<WatchViewProps> = ({
       cancelHoldTimer();
     }
     if (
+      e.pointerType !== 'touch' &&
       !isMiniMode &&
       !isAnyFullscreen &&
       !touchLocked &&
       !isDraggingProgress &&
-      dy > 14 &&
+      dy > 12 &&
       dy > Math.abs(dx) * 1.15
     ) {
       cancelHoldTimer();
-      setDragOffsetY(Math.min(180, dy));
+      didVerticalDragRef.current = true;
+      setDragOffsetY(Math.min(260, dy));
     }
+  };
+
+  const handlePlayerMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isMiniMode || touchLocked || isDraggingProgress || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, a, [role="slider"]')) return;
+
+    mouseDragCleanupRef.current?.();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startTime = Date.now();
+    let movedVertically = false;
+
+    const onWindowMouseMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (dy > 12 && dy > Math.abs(dx) * 1.15) {
+        movedVertically = true;
+        didVerticalDragRef.current = true;
+        cancelHoldTimer();
+        setDragOffsetY(Math.min(260, dy));
+      }
+    };
+
+    const onWindowMouseUp = (ev: MouseEvent) => {
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      mouseDragCleanupRef.current = null;
+      setDragOffsetY(0);
+
+      const dy = ev.clientY - startY;
+      const absDx = Math.abs(ev.clientX - startX);
+      if (movedVertically || dy > 16) {
+        if (shouldMinimizeOnSwipe(dy, absDx, startTime)) {
+          didVerticalDragRef.current = true;
+          cancelHoldTimer();
+          if (isAnyFullscreen) {
+            void exitFullscreenModes();
+          } else {
+            onCloseToMini(videoRef.current?.currentTime ?? currentTime);
+          }
+        } else if (!isAnyFullscreen && dy <= -60 && Math.abs(dy) > absDx * 1.15) {
+          didVerticalDragRef.current = true;
+          void enterFullscreenMode();
+        }
+      }
+      window.requestAnimationFrame(() => {
+        didVerticalDragRef.current = false;
+      });
+    };
+
+    window.addEventListener('mousemove', onWindowMouseMove);
+    window.addEventListener('mouseup', onWindowMouseUp);
+    mouseDragCleanupRef.current = () => {
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+    };
   };
 
   const isTapGesture = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1762,21 +1848,28 @@ export const WatchView: React.FC<WatchViewProps> = ({
   // Dedicated Left 40% & Right 40% Touch-Seek Zone Handler
   const handleSeekZonePointerUp = (e: React.PointerEvent<HTMLDivElement>, side: 'left' | 'right') => {
     e.stopPropagation();
+    if (didVerticalDragRef.current) {
+      didVerticalDragRef.current = false;
+      pointerDownPosRef.current = null;
+      setDragOffsetY(0);
+      releaseHoldBoost();
+      return;
+    }
     const start = pointerDownPosRef.current;
-    if (start && !isMiniMode && !touchLocked) {
+    if (start && e.pointerType !== 'touch' && !isMiniMode && !touchLocked) {
       const dy = e.clientY - start.y;
       const absDx = Math.abs(e.clientX - start.x);
-      if (dy > 56 && dy > absDx * 1.15) {
+      if (shouldMinimizeOnSwipe(dy, absDx, start.time)) {
         pointerDownPosRef.current = null;
         setDragOffsetY(0);
         if (isAnyFullscreen) {
           void exitFullscreenModes();
         } else {
-          onCloseToMini(currentTime);
+          onCloseToMini(videoRef.current?.currentTime ?? currentTime);
         }
         return;
       }
-      if (!isAnyFullscreen && dy < -52 && Math.abs(dy) > absDx * 1.15) {
+      if (!isAnyFullscreen && dy <= -60 && Math.abs(dy) > absDx * 1.15) {
         pointerDownPosRef.current = null;
         setDragOffsetY(0);
         void enterFullscreenMode();
@@ -1820,21 +1913,28 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   // Single-Tap Anywhere Else (plus Pointer Swipe-Up Fullscreen & Swipe-Down Mini-Player/Exit)
   const handleBackgroundPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (didVerticalDragRef.current) {
+      didVerticalDragRef.current = false;
+      pointerDownPosRef.current = null;
+      setDragOffsetY(0);
+      releaseHoldBoost();
+      return;
+    }
     const start = pointerDownPosRef.current;
-    if (start && !isMiniMode && !touchLocked) {
+    if (start && e.pointerType !== 'touch' && !isMiniMode && !touchLocked) {
       const dy = e.clientY - start.y;
       const absDx = Math.abs(e.clientX - start.x);
-      if (dy > 56 && dy > absDx * 1.15) {
+      if (shouldMinimizeOnSwipe(dy, absDx, start.time)) {
         pointerDownPosRef.current = null;
         setDragOffsetY(0);
         if (isAnyFullscreen) {
           void exitFullscreenModes();
         } else {
-          onCloseToMini(currentTime);
+          onCloseToMini(videoRef.current?.currentTime ?? currentTime);
         }
         return;
       }
-      if (!isAnyFullscreen && dy < -52 && Math.abs(dy) > absDx * 1.15) {
+      if (!isAnyFullscreen && dy <= -60 && Math.abs(dy) > absDx * 1.15) {
         pointerDownPosRef.current = null;
         setDragOffsetY(0);
         void enterFullscreenMode();
@@ -1858,19 +1958,26 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   // Vertical Touch Gestures: Swipe Up -> Fullscreen, Swipe Down -> Mini-Player (or Exit Fullscreen)
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (touchLocked) return;
+    if (touchLocked || isDraggingProgress) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[role="slider"]')) return;
     const t = e.touches[0];
-    if (t) swipeStartRef.current = { x: t.clientX, y: t.clientY };
+    if (t) {
+      swipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+      didVerticalDragRef.current = false;
+    }
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (touchLocked || !swipeStartRef.current) return;
+    if (touchLocked || isDraggingProgress || !swipeStartRef.current) return;
     const t = e.touches[0];
     if (!t) return;
     const deltaY = t.clientY - swipeStartRef.current.y;
     const deltaX = Math.abs(t.clientX - swipeStartRef.current.x);
-    if (!isAnyFullscreen && deltaY > 14 && deltaY > deltaX * 1.15) {
-      setDragOffsetY(Math.min(180, deltaY));
+    if (deltaY > 10 && deltaY > deltaX * 1.15) {
+      didVerticalDragRef.current = true;
+      cancelHoldTimer();
+      setDragOffsetY(Math.min(260, deltaY));
     }
   };
 
@@ -1886,13 +1993,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
     if (!t) return;
     const deltaY = t.clientY - start.y;
     const deltaX = Math.abs(t.clientX - start.x);
-    if (deltaY > 56 && deltaY > deltaX * 1.15) {
+    if (shouldMinimizeOnSwipe(deltaY, deltaX, start.time)) {
+      didVerticalDragRef.current = true;
+      cancelHoldTimer();
       if (isAnyFullscreen) {
         void exitFullscreenModes();
       } else {
-        onCloseToMini(currentTime);
+        onCloseToMini(videoRef.current?.currentTime ?? currentTime);
       }
-    } else if (!isAnyFullscreen && deltaY < -52 && Math.abs(deltaY) > deltaX * 1.15) {
+    } else if (!isAnyFullscreen && deltaY < -58 && Math.abs(deltaY) > deltaX * 1.15) {
+      didVerticalDragRef.current = true;
       void enterFullscreenMode();
     }
   };
@@ -2615,6 +2725,19 @@ export const WatchView: React.FC<WatchViewProps> = ({
               overflow: 'hidden',
               display: 'flex',
               flexDirection: 'column',
+              transform:
+                dragOffsetY > 0
+                  ? `translate3d(0, ${dragOffsetY * 0.78}px, 0) scale(${Math.max(
+                      0.88,
+                      1 - dragOffsetY * 0.00058
+                    )})`
+                  : 'translate3d(0, 0, 0) scale(1)',
+              borderRadius: dragOffsetY > 8 ? '14px' : undefined,
+              boxShadow: dragOffsetY > 8 ? '0 24px 60px rgba(9, 13, 22, 0.42)' : undefined,
+              transition:
+                dragOffsetY > 0
+                  ? 'none'
+                  : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 200ms ease',
             }
       }
       className={
@@ -2631,7 +2754,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         </div>
       )}
 
-      {/* Exact YouTube 16:9 Video Player OR bottom-right floating YouTube-style PiP Mini-Player */}
+      {/* Exact YouTube 16:9 Video Player OR Modern YouTube Floating PiP Mini-Player Card */}
       <div
         ref={playerWrapperRef}
         onPointerDown={
@@ -2643,6 +2766,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   active: true,
                   startX: e.clientX,
                   startY: e.clientY,
+                  startTime: Date.now(),
                   baseX: miniOffset.x,
                   baseY: miniOffset.y,
                   moved: false,
@@ -2668,10 +2792,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   }
                 }
                 if (drag.moved) {
-                  const maxUp = typeof window !== 'undefined' ? -(window.innerHeight - 200) : -420;
                   setMiniOffset({
                     x: drag.baseX + dx,
-                    y: Math.min(24, Math.max(maxUp, drag.baseY + dy)),
+                    y: drag.baseY + dy,
                   });
                 }
               }
@@ -2694,20 +2817,39 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 if (drag.moved) {
                   const dx = e.clientX - drag.startX;
                   const dy = e.clientY - drag.startY;
-                  if (Math.abs(dx) > 78 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+                  const finalX = drag.baseX + dx;
+                  const finalY = drag.baseY + dy;
+
+                  const cardW = isShortMini ? 105 : 175;
+                  const cardH = isShortMini ? 175 : 100;
+                  const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+                  const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+                  const leftX = Math.min(0, -(vw - cardW - 24));
+                  const rightX = 0;
+                  const topY = Math.min(0, -(vh - cardH - 68 - 64));
+                  const bottomY = 0;
+
+                  const elapsed = Math.max(16, Date.now() - drag.startTime);
+                  const vx = dx / elapsed;
+                  const swipedOff =
+                    finalX > 72 ||
+                    finalX < leftX - 72 ||
+                    finalY > 80 ||
+                    (Math.abs(dx) > 68 && Math.abs(vx) > 0.48 && Math.abs(dx) > Math.abs(dy) * 1.35);
+
+                  if (swipedOff) {
                     userPausedRef.current = true;
                     videoRef.current?.pause();
+                    if (dubAudioRef.current && !dubAudioRef.current.paused) {
+                      dubAudioRef.current.pause();
+                    }
                     onCloseWatch();
                     return;
                   }
-                  const minX =
-                    typeof window !== 'undefined'
-                      ? -(window.innerWidth - (isShortMini ? 140 : 230))
-                      : -140;
-                  setMiniOffset((prev) => ({
-                    x: Math.min(12, Math.max(minX, prev.x)),
-                    y: prev.y,
-                  }));
+
+                  const snapX = Math.abs(finalX - leftX) < Math.abs(finalX - rightX) ? leftX : rightX;
+                  const snapY = Math.abs(finalY - topY) < Math.abs(finalY - bottomY) ? topY : bottomY;
+                  setMiniOffset({ x: snapX, y: snapY });
                   window.setTimeout(() => {
                     suppressMiniTapRef.current = false;
                   }, 60);
@@ -2724,17 +2866,29 @@ export const WatchView: React.FC<WatchViewProps> = ({
               }
             : undefined
         }
+        onClick={
+          isMiniMode
+            ? (e) => {
+                if ((e.target as HTMLElement).closest('button')) return;
+                if (suppressMiniTapRef.current) return;
+                onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+              }
+            : undefined
+        }
         style={
           isMiniMode
             ? {
-                transform: `translate3d(${miniOffset.x}px, ${miniOffset.y}px, 0)`,
+                transform:
+                  miniOffset.x !== 0 || miniOffset.y !== 0
+                    ? `translate3d(${miniOffset.x}px, ${miniOffset.y}px, 0)`
+                    : undefined,
                 opacity:
-                  Math.abs(miniOffset.x) > 36
-                    ? Math.max(0.25, 1 - Math.abs(miniOffset.x) / 160)
+                  miniOffset.x > 40 || miniOffset.y > 40
+                    ? Math.max(0.25, 1 - Math.max(miniOffset.x, miniOffset.y) / 140)
                     : 1,
                 transition: isMiniDragging
                   ? 'none'
-                  : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease',
+                  : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease',
                 touchAction: 'none',
               }
             : isAnyFullscreen
@@ -2749,6 +2903,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 overflow: 'hidden',
+                transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : 'translateY(0)',
+                transition: dragOffsetY > 0 ? 'none' : 'transform 200ms ease-out',
               }
             : {
                 flexShrink: 0,
@@ -2756,18 +2912,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 zIndex: 40,
                 width: '100%',
                 background: '#000',
-                transform:
-                  dragOffsetY > 0
-                    ? `translateY(${dragOffsetY * 0.45}px) scale(${1 - dragOffsetY * 0.0005})`
-                    : undefined,
-                transition: dragOffsetY > 0 ? 'none' : 'transform 200ms ease-out',
               }
         }
         className={
           isMiniMode
-            ? `fixed bottom-16 right-3 z-[80] ${
-                isShortMini ? 'w-[132px] sm:w-[148px]' : 'w-[216px] sm:w-[264px]'
-              } rounded-2xl shadow-2xl overflow-hidden border border-white/25 bg-black group select-none`
+            ? `fixed bottom-[68px] right-3 z-[80] ${
+                isShortMini ? 'w-[105px] h-[175px]' : 'w-[175px] h-[100px]'
+              } rounded-[12px] shadow-[0_12px_32px_rgba(0,0,0,0.48)] border border-white/25 bg-black group overflow-hidden select-none cursor-pointer`
             : undefined
         }
       >
@@ -2776,6 +2927,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
             isMiniMode
               ? {
                   width: '100%',
+                  height: '100%',
                   position: 'relative',
                 }
               : isCssLandscapeRotated
@@ -2831,27 +2983,27 @@ export const WatchView: React.FC<WatchViewProps> = ({
           onTouchStart={isMiniMode ? undefined : handleTouchStart}
           onTouchMove={isMiniMode ? undefined : handleTouchMove}
           onTouchEnd={isMiniMode ? undefined : handleTouchEnd}
+          onMouseDown={isMiniMode ? undefined : handlePlayerMouseDown}
           style={
             isMiniMode
               ? {
                   width: '100%',
-                  aspectRatio: isShortMini ? '9 / 16' : '16 / 9',
+                  height: '100%',
                   background: '#000',
                 }
               : isAnyFullscreen
-              ? undefined
+              ? { touchAction: 'none' }
               : {
                   width: '100%',
                   aspectRatio: '16 / 9',
                   maxHeight: '65dvh',
                   background: '#000',
+                  touchAction: 'none',
                 }
           }
           className={`relative z-10 bg-black overflow-hidden select-none ${
             isMiniMode
-              ? isShortMini
-                ? 'w-full aspect-[9/16]'
-                : 'w-full aspect-video'
+              ? 'w-full h-full'
               : isAnyFullscreen
               ? 'w-full flex-1 mx-auto'
               : 'w-full md:max-w-5xl mx-auto'
@@ -2862,7 +3014,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
               key={video.id}
               src={`https://www.youtube.com/embed/${video.youtubeId}?autoplay=1&playsinline=1&rel=0`}
               title={video.title}
-              className="w-full h-full border-0"
+              className={`w-full h-full border-0 ${isMiniMode ? 'pointer-events-none' : ''}`}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
             />
@@ -3248,106 +3400,27 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </div>
               )}
 
-              {/* Bottom-Right PiP Mini-Player Overlay Controls (Previous ⏮, Play/Pause ⏯, Next ⏭, Expand ⤢, Close ✕ & Thin Progress Bar) */}
-              {isMiniMode && (
-                <div
-                  onClick={() => {
-                    if (suppressMiniTapRef.current) return;
-                    onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+              {/* Subtle Always-Accessible Top-Left Chevron (⌄) Button for One-Tap Minimizing */}
+              {!isMiniMode && !controlsVisible && !touchLocked && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isAnyFullscreen) {
+                      void exitFullscreenModes();
+                    } else {
+                      onCloseToMini(videoRef.current?.currentTime ?? currentTime);
+                    }
                   }}
-                  className="absolute inset-0 z-20 cursor-pointer flex flex-col justify-between bg-black/15 sm:group-hover:bg-black/30 transition-colors"
-                  aria-label="Expand Mini-Player"
+                  className="absolute top-2.5 left-2.5 z-30 w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center shadow backdrop-blur-sm transition-colors"
+                  aria-label={isAnyFullscreen ? 'Exit Fullscreen' : 'Minimize to Mini-Player'}
+                  title={isAnyFullscreen ? 'Exit Fullscreen' : 'Minimize'}
                 >
-                  <div className="flex items-center justify-between p-1.5 opacity-95 sm:opacity-90 sm:group-hover:opacity-100 transition-opacity">
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
-                      }}
-                      className="w-7 h-7 rounded-full bg-black/75 hover:bg-black border border-white/25 text-white flex items-center justify-center shadow"
-                      aria-label="Expand video player"
-                      title="Expand"
-                    >
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        userPausedRef.current = true;
-                        videoRef.current?.pause();
-                        onCloseWatch();
-                      }}
-                      className="w-7 h-7 rounded-full bg-black/75 hover:bg-rose-600 border border-white/25 text-white flex items-center justify-center shadow"
-                      aria-label="Close mini player"
-                      title="Close"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="flex items-center justify-center gap-1.5 sm:gap-2 px-1 opacity-95 sm:opacity-90 sm:group-hover:opacity-100 transition-opacity">
-                    <button
-                      type="button"
-                      disabled={!miniPrevVideo}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (miniPrevVideo) {
-                          userPausedRef.current = false;
-                          onSelectVideo(miniPrevVideo, true);
-                        }
-                      }}
-                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-black/75 hover:bg-black border border-white/25 text-white flex items-center justify-center shadow disabled:opacity-40"
-                      aria-label="Previous video in mini player"
-                      title="Previous"
-                    >
-                      <SkipBack className="w-3.5 h-3.5 fill-white" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        togglePlay(e);
-                      }}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/85 hover:bg-black border border-white/35 text-white flex items-center justify-center shadow-lg"
-                      aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
-                      title={isPlaying ? 'Pause' : 'Play'}
-                    >
-                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5 fill-white" />}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!miniNextVideo}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (miniNextVideo) {
-                          userPausedRef.current = false;
-                          onSelectVideo(miniNextVideo, true);
-                        }
-                      }}
-                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-black/75 hover:bg-black border border-white/25 text-white flex items-center justify-center shadow disabled:opacity-40"
-                      aria-label="Next video in mini player"
-                      title="Next"
-                    >
-                      <SkipForward className="w-3.5 h-3.5 fill-white" />
-                    </button>
-                  </div>
-
-                  <div className="h-[3px] w-full bg-white/25 pointer-events-none">
-                    <div
-                      className="h-full bg-[#FF0033] transition-[width] duration-150"
-                      style={{ width: `${progressRatio}%` }}
-                    />
-                  </div>
-                </div>
+                  <ChevronDown className="w-5 h-5" />
+                </button>
               )}
 
               {/* Sleek YouTube-Style "Up Next in 5s..." Overlay Card on End */}
@@ -3693,20 +3766,27 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     </div>
                   ) : (
                     <>
-                      {/* Sleek Top Gradient Overlay Bar */}
+                      {/* Sleek Top Gradient Overlay Bar (Supports Touch & Mouse Drag-Down to Minimize) */}
                       <div
                         className="pt-2 pb-4 px-2.5 flex items-center justify-between gap-2 pointer-events-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent"
+                        onTouchStart={handleTouchStart}
+                        onTouchMove={handleTouchMove}
+                        onTouchEnd={handleTouchEnd}
+                        onMouseDown={handlePlayerMouseDown}
                         onPointerUp={(e) => e.stopPropagation()}
                       >
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                           <button
                             type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => {
                               e.stopPropagation();
                               if (isAnyFullscreen) {
                                 exitFullscreenModes();
                               } else {
-                                onCloseToMini(currentTime);
+                                onCloseToMini(videoRef.current?.currentTime ?? currentTime);
                               }
                             }}
                             className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center shrink-0 transition-colors"
@@ -3715,7 +3795,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                             <ChevronDown className="w-5 h-5" />
                           </button>
 
-                          <p className="text-xs sm:text-sm font-bold text-white truncate min-w-0 drop-shadow">
+                          <p className="text-xs sm:text-sm font-bold text-white truncate min-w-0 drop-shadow select-none">
                             {video.title}
                           </p>
                         </div>
@@ -4067,6 +4147,68 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </div>
               )}
             </>
+          )}
+          {/* Modern YouTube Floating PiP Mini-Player Overlay Controls */}
+          {isMiniMode && (
+            <div className="absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-b from-black/45 via-transparent to-black/30 opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+              <div className="flex items-center justify-between p-1.5">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+                  }}
+                  className="w-6 h-6 rounded-full bg-black/70 hover:bg-black border border-white/25 text-white flex items-center justify-center shadow"
+                  aria-label="Expand mini player"
+                  title="Expand"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                </button>
+
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    userPausedRef.current = true;
+                    videoRef.current?.pause();
+                    if (dubAudioRef.current && !dubAudioRef.current.paused) {
+                      dubAudioRef.current.pause();
+                    }
+                    onCloseWatch();
+                  }}
+                  className="w-6 h-6 rounded-full bg-black/70 hover:bg-rose-600 border border-white/25 text-white flex items-center justify-center shadow"
+                  aria-label="Close mini player"
+                  title="Close"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-center">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePlay(e);
+                  }}
+                  className="w-8 h-8 rounded-full bg-black/75 hover:bg-black border border-white/30 text-white flex items-center justify-center shadow-lg transition-transform active:scale-90"
+                  aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
+                  title={isPlaying ? 'Pause' : 'Play'}
+                >
+                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5 fill-white" />}
+                </button>
+              </div>
+
+              <div className="h-[2.5px] w-full bg-white/25 pointer-events-none">
+                <div
+                  className="h-full bg-[#FF0033] transition-[width] duration-150"
+                  style={{ width: `${progressRatio}%` }}
+                />
+              </div>
+            </div>
           )}
         </div>
 

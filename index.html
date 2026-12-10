@@ -22,6 +22,25 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+    <style>
+      iframe[src*="netlify" i],
+      iframe[title*="netlify" i],
+      [id*="netlify" i],
+      [class*="netlify-badge" i],
+      [class*="netlify" i][style*="fixed"],
+      a[href*="netlify.com"][style*="fixed"],
+      a[href*="netlify.app"][style*="fixed"] {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        width: 0 !important;
+        height: 0 !important;
+        max-width: 0 !important;
+        max-height: 0 !important;
+        overflow: hidden !important;
+      }
+    </style>
     <script>
       (function () {
         try {
@@ -44,6 +63,93 @@
           document.documentElement.classList.remove('dark');
           document.documentElement.style.backgroundColor = '#F8FAFC';
           document.documentElement.style.color = '#0F0F0F';
+        }
+      })();
+
+      (function () {
+        if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+        var isSafeTag = { HTML: 1, HEAD: 1, BODY: 1, SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, TITLE: 1 };
+        var matchesNetlifyBadge = function (el) {
+          if (!el || el.nodeType !== 1 || el.id === 'root') return false;
+          var rootEl = document.getElementById('root');
+          if (rootEl && (rootEl === el || rootEl.contains(el))) return false;
+          if (isSafeTag[el.tagName]) return false;
+
+          var tag = el.tagName;
+          var idStr = typeof el.id === 'string' ? el.id.toLowerCase() : '';
+          var clsStr = typeof el.className === 'string' ? el.className.toLowerCase() : '';
+          var srcStr = (el.getAttribute && (el.getAttribute('src') || '')).toLowerCase();
+          var hrefStr = (el.getAttribute && (el.getAttribute('href') || '')).toLowerCase();
+          var titleStr = (el.getAttribute && (el.getAttribute('title') || '')).toLowerCase();
+          var styleStr = (el.getAttribute && (el.getAttribute('style') || '')).toLowerCase();
+
+          if (tag === 'IFRAME' && (srcStr.indexOf('netlify') !== -1 || titleStr.indexOf('netlify') !== -1 || idStr.indexOf('netlify') !== -1 || clsStr.indexOf('netlify') !== -1)) {
+            return true;
+          }
+          if (idStr.indexOf('netlify') !== -1 || clsStr.indexOf('netlify-badge') !== -1 || clsStr.indexOf('netlify') !== -1) {
+            return true;
+          }
+          if (hrefStr.indexOf('netlify.com') !== -1 && styleStr.indexOf('fixed') !== -1) {
+            return true;
+          }
+
+          var pos = styleStr.indexOf('fixed') !== -1;
+          if (!pos && typeof window !== 'undefined' && window.getComputedStyle) {
+            try {
+              pos = window.getComputedStyle(el).position === 'fixed';
+            } catch (e) {}
+          }
+          if (pos) {
+            var text = (el.textContent || '').toLowerCase();
+            var html = (el.innerHTML || '').toLowerCase();
+            if (text.indexOf('netlify') !== -1 || html.indexOf('netlify') !== -1) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        var purgeInjected = function (node) {
+          if (!node || node.nodeType !== 1) return;
+          var rootEl = document.getElementById('root');
+          if (rootEl && (rootEl === node || rootEl.contains(node))) return;
+
+          if (matchesNetlifyBadge(node)) {
+            try { node.remove(); } catch (e) {}
+            return;
+          }
+
+          if (node.querySelectorAll) {
+            var candidates = node.querySelectorAll('iframe, [id*="netlify" i], [class*="netlify" i], a[href*="netlify"], [style*="fixed"]');
+            for (var i = 0; i < candidates.length; i++) {
+              var cand = candidates[i];
+              if (matchesNetlifyBadge(cand)) {
+                var parent = cand.parentElement;
+                try { cand.remove(); } catch (e) {}
+                if (parent && parent !== document.body && parent !== document.documentElement && (!rootEl || !rootEl.contains(parent)) && matchesNetlifyBadge(parent)) {
+                  try { parent.remove(); } catch (e) {}
+                }
+              }
+            }
+          }
+        };
+
+        var observer = new MutationObserver(function (mutations) {
+          for (var i = 0; i < mutations.length; i++) {
+            var added = mutations[i].addedNodes;
+            for (var j = 0; j < added.length; j++) {
+              purgeInjected(added[j]);
+            }
+          }
+        });
+
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', function () {
+            purgeInjected(document.body);
+          });
+        } else {
+          purgeInjected(document.body);
         }
       })();
     </script>
