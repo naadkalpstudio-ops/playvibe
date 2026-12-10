@@ -117,6 +117,7 @@ import {
   fetchPublicVideosOnceSDK,
   pushCloudCommentSDK,
   pushCloudVideoSDK,
+  signInWithGoogleAccountPicker,
   signOutFirebase,
   subscribeCloudCharacters,
   subscribeCloudComments,
@@ -3466,6 +3467,51 @@ export default function App() {
         }}
         onClose={() => setMenuOpen(false)}
         onSignIn={() => setSignInModal({ open: true })}
+        onGoogleSignIn={async () => {
+          try {
+            const fbUser = await signInWithGoogleAccountPicker();
+            if (fbUser) {
+              const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
+              const cleanName =
+                fbUser.displayName?.trim() ||
+                (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+              const existing = safeArray(savedAccounts).find(
+                (a) =>
+                  a.id === fbUser.uid ||
+                  (cleanEmail && a.email && a.email.toLowerCase() === cleanEmail)
+              );
+              const baseHandle =
+                cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+                `creator${Math.floor(100 + Math.random() * 899)}`;
+              const session: UserSession = existing
+                ? {
+                    ...existing,
+                    id: fbUser.uid,
+                    email: cleanEmail || existing.email,
+                    name: cleanName || existing.name,
+                    avatar: fbUser.photoURL || existing.avatar,
+                    signedInAt: new Date().toISOString(),
+                  }
+                : {
+                    id: fbUser.uid,
+                    name: cleanName,
+                    handle: baseHandle.length >= 3 ? baseHandle : `${baseHandle}pv`,
+                    email: cleanEmail,
+                    avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+                    channelBio: `Official PlayVibe channel for ${cleanName}.`,
+                    verified: false,
+                    vibeCount: 0,
+                    signedInAt: new Date().toISOString(),
+                  };
+              void syncUserProfileToCloud(session).catch(() => {});
+              handleAddAccount(session);
+              setMenuOpen(false);
+            }
+          } catch {
+            setMenuOpen(false);
+            setSignInModal({ open: true });
+          }
+        }}
         onOpenAccountSwitcher={() => setSignInModal({ open: true })}
         onSignOut={() => {
           void signOutFirebase();

@@ -30,6 +30,7 @@ import {
   Music2,
   Pause,
   Pencil,
+  PictureInPicture2,
   Play,
   Radio,
   Repeat,
@@ -38,7 +39,6 @@ import {
   Scan,
   Scissors,
   Send,
-  Settings,
   Share2,
   ShieldCheck,
   Shuffle,
@@ -81,16 +81,18 @@ import {
   VideoItem,
 } from '../types';
 import {
-  applyAudioBoost,
   applyAudioEqualizer,
+  applyAudioGainPercent,
   BoostLevel,
   EQ_BANDS,
   EQ_PRESETS,
   EqPresetId,
   loadBoostLevel,
+  loadBoostPercent,
   loadEqPreset,
   resumeAudioBoostContext,
   saveBoostLevel,
+  saveBoostPercent,
   saveEqPreset,
 } from '../utils/audioBooster';
 import {
@@ -590,6 +592,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
   }, [defaultAutoplay]);
   const [touchLocked, setTouchLocked] = useState(false);
   const [bgAudioMode, setBgAudioMode] = useState<boolean>(backgroundAudioPlay);
+  const [loopVideo, setLoopVideo] = useState<boolean>(false);
+  const [isSystemPiP, setIsSystemPiP] = useState<boolean>(false);
+  const [playerMode, setPlayerMode] = useState<'video' | 'audio'>('video');
 
   useEffect(() => {
     setBgAudioMode(backgroundAudioPlay);
@@ -609,18 +614,93 @@ export const WatchView: React.FC<WatchViewProps> = ({
     showToast('Sleep Timer finished — playback paused 😴');
   }, [externalPauseTick]);
 
+  const requestSystemPiP = async (silent = false): Promise<boolean> => {
+    if (video.youtubeId) {
+      if (!silent) showToast('Picture-in-Picture works on native PlayVibe streams');
+      return false;
+    }
+    const el = videoRef.current;
+    if (!el) return false;
+    try {
+      if (typeof document !== 'undefined' && document.pictureInPictureElement === el) {
+        if (!silent && document.exitPictureInPicture) {
+          await document.exitPictureInPicture();
+          setIsSystemPiP(false);
+        }
+        return true;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        document.pictureInPictureEnabled &&
+        !el.disablePictureInPicture &&
+        typeof el.requestPictureInPicture === 'function'
+      ) {
+        await el.requestPictureInPicture();
+        setIsSystemPiP(true);
+        return true;
+      }
+      const wkEl = el as HTMLVideoElement & {
+        webkitSupportsPresentationMode?: (mode: string) => boolean;
+        webkitSetPresentationMode?: (mode: string) => void;
+      };
+      if (wkEl.webkitSupportsPresentationMode?.('picture-in-picture')) {
+        wkEl.webkitSetPresentationMode?.('picture-in-picture');
+        setIsSystemPiP(true);
+        return true;
+      }
+    } catch {
+      // Ignore browser PiP gesture restriction during background transitions
+    }
+    if (!silent) {
+      showToast('Floating Mini-Player active (System PiP blocked by browser)');
+      if (!isMiniMode) {
+        onCloseToMini(el.currentTime || currentTime);
+      }
+    }
+    return false;
+  };
+
+  // Continuous Background Audio Playback (when Audio Mode is active) OR Automatic System PiP on app leave (in Video Mode)
   useEffect(() => {
-    if (!bgAudioMode || video.youtubeId) return;
-    const onVisibilityChange = () => {
+    if (video.youtubeId) return;
+    const handleVisibilityOrLeave = () => {
       const el = videoRef.current;
       if (!el || userPausedRef.current || el.ended) return;
-      if (document.visibilityState === 'hidden' && el.paused) {
-        el.play().catch(() => {});
+      const isHidden = document.visibilityState === 'hidden';
+      if (playerMode === 'audio' || bgAudioMode) {
+        resumeAudioBoostContext(el);
+        if (dubAudioRef.current) resumeAudioBoostContext(dubAudioRef.current);
+        if (isHidden && el.paused) {
+          el.play().catch(() => {});
+        }
+        if (isHidden && activeDubTrackUrlRef.current && dubAudioRef.current?.paused) {
+          dubAudioRef.current.play().catch(() => {});
+        }
+        return;
+      }
+      if (isHidden && playerMode === 'video' && !el.paused) {
+        void requestSystemPiP(true);
       }
     };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [bgAudioMode, video.youtubeId]);
+    const handlePageHide = () => {
+      const el = videoRef.current;
+      if (!el || userPausedRef.current || el.ended) return;
+      if (playerMode === 'audio' || bgAudioMode) {
+        resumeAudioBoostContext(el);
+        if (el.paused) el.play().catch(() => {});
+        return;
+      }
+      if (playerMode === 'video' && !el.paused) {
+        void requestSystemPiP(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrLeave);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrLeave);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [playerMode, bgAudioMode, video.youtubeId]);
 
   const [fullscreenMode, setFullscreenMode] = useState<'none' | 'straight' | 'landscape'>('none');
   const fullscreenModeRef = useRef<'none' | 'straight' | 'landscape'>('none');
@@ -639,6 +719,21 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const overlayBadgeTimerRef = useRef<number | null>(null);
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; amount: number; key: number } | null>(null);
   const [activeVideoSrc, setActiveVideoSrc] = useState<string>(video.videoUrl);
+
+  // Sync system Picture-in-Picture state with native DOM events
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || video.youtubeId) return;
+    const handleEnterPiP = () => setIsSystemPiP(true);
+    const handleLeavePiP = () => setIsSystemPiP(false);
+    el.addEventListener('enterpictureinpicture', handleEnterPiP);
+    el.addEventListener('leavepictureinpicture', handleLeavePiP);
+    return () => {
+      el.removeEventListener('enterpictureinpicture', handleEnterPiP);
+      el.removeEventListener('leavepictureinpicture', handleLeavePiP);
+    };
+  }, [video.id, video.youtubeId, activeVideoSrc]);
+
   const [isDraggingProgress, setIsDraggingProgress] = useState(false);
   const [scrubNeonActive, setScrubNeonActive] = useState(false);
   const [clipScrubActive, setClipScrubActive] = useState(false);
@@ -678,10 +773,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [upNextState, setUpNextState] = useState<{ target: VideoItem; secondsLeft: number } | null>(null);
   const [toastMsg, setToastMsg] = useState('');
-  const [playerMode, setPlayerMode] = useState<'video' | 'audio'>('video');
   const [boostLevel, setBoostLevel] = useState<BoostLevel>(() => loadBoostLevel());
+  const [soundPercent, setSoundPercent] = useState<number>(() => loadBoostPercent());
   const [eqPreset, setEqPreset] = useState<EqPresetId>(() => loadEqPreset());
-  const [boostMenuOpen, setBoostMenuOpen] = useState(false);
   const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [isAudioOnlyMedia, setIsAudioOnlyMedia] = useState(video.mediaType === 'audio');
   const [shareSheetVideo, setShareSheetVideo] = useState<VideoItem | null>(null);
@@ -744,7 +838,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
     setLiveChatOpen(Boolean(video.isLive));
     setLiveViewerCount(Math.max(24, video.views || 36));
     setLangPickerOpen(false);
-    setBoostMenuOpen(false);
     setIsAudioOnlyMedia(video.mediaType === 'audio');
     setShareActivated(false);
     setRemixActivated(false);
@@ -822,11 +915,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   useEffect(() => {
     if (video.youtubeId || !videoRef.current) return;
-    applyAudioBoost(videoRef.current, boostLevel, eqPreset);
+    applyAudioGainPercent(videoRef.current, soundPercent, eqPreset);
     if (dubAudioRef.current && activeDubTrackUrlRef.current) {
-      applyAudioBoost(dubAudioRef.current, boostLevel, eqPreset);
+      applyAudioGainPercent(dubAudioRef.current, soundPercent, eqPreset);
     }
-  }, [boostLevel, eqPreset, activeVideoSrc, activeDubTrack?.audioUrl, video.id, video.youtubeId]);
+  }, [soundPercent, eqPreset, activeVideoSrc, activeDubTrack?.audioUrl, video.id, video.youtubeId]);
 
   // Keep studio-mixed dubbed <audio> track strictly locked to <video> timing & playback state
   useEffect(() => {
@@ -841,7 +934,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         const targetEl = dubAudioRef.current;
         const masterEl = videoRef.current;
         targetEl.muted = userMutedRef.current;
-        targetEl.volume = 1.0;
+        targetEl.volume = soundPercent <= 100 ? soundPercent / 100 : 1.0;
         targetEl.playbackRate = masterEl.playbackRate || 1;
         if (targetEl.readyState >= 1 && isFinite(masterEl.currentTime)) {
           try {
@@ -850,7 +943,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
             // Ignore seek before metadata finishes loading
           }
         }
-        applyAudioBoost(targetEl, boostLevel, eqPreset);
+        applyAudioGainPercent(targetEl, soundPercent, eqPreset);
         resumeAudioBoostContext(targetEl);
         if (!masterEl.paused && !userPausedRef.current) {
           targetEl.play().catch(() => {});
@@ -878,30 +971,60 @@ export const WatchView: React.FC<WatchViewProps> = ({
     if (!userMutedRef.current) {
       vidEl.removeAttribute('muted');
       vidEl.muted = false;
-      vidEl.volume = 1.0;
+      vidEl.volume = soundPercent <= 100 ? soundPercent / 100 : 1.0;
       setIsMuted(false);
     }
-  }, [activeDubTrack?.audioUrl, video.id, video.youtubeId, boostLevel, eqPreset]);
+  }, [activeDubTrack?.audioUrl, video.id, video.youtubeId, soundPercent, eqPreset]);
 
   const handleSelectBoostLevel = (lvl: BoostLevel) => {
+    const pct = lvl === '1x' ? 100 : lvl === '1.4x' ? 140 : 200;
     setBoostLevel(lvl);
     saveBoostLevel(lvl);
+    setSoundPercent(pct);
+    saveBoostPercent(pct);
+    userMutedRef.current = false;
+    setIsMuted(false);
     if (videoRef.current) {
-      applyAudioBoost(videoRef.current, lvl, eqPreset);
+      if (!activeDubTrackUrlRef.current) videoRef.current.muted = false;
+      applyAudioGainPercent(videoRef.current, pct, eqPreset);
       resumeAudioBoostContext(videoRef.current);
     }
     if (dubAudioRef.current && activeDubTrackUrlRef.current) {
-      applyAudioBoost(dubAudioRef.current, lvl, eqPreset);
+      dubAudioRef.current.muted = false;
+      applyAudioGainPercent(dubAudioRef.current, pct, eqPreset);
       resumeAudioBoostContext(dubAudioRef.current);
     }
-    setBoostMenuOpen(false);
     showToast(
       lvl === '1x'
-        ? 'Standard Audio (1x)'
+        ? 'Standard Audio (100%)'
         : lvl === '1.4x'
-        ? 'Smart Sound Boost +35% ON 🔊'
-        : 'Max Sound Boost 2.0x ⚡🔊'
+        ? 'Smart Sound Boost 140% ON 🔊'
+        : 'Max Sound Boost 200% ⚡🔊'
     );
+  };
+
+  const handleSoundPercentChange = (nextPct: number) => {
+    const clamped = Math.max(0, Math.min(200, Math.round(nextPct)));
+    setSoundPercent(clamped);
+    saveBoostPercent(clamped);
+    const derivedLvl: BoostLevel = clamped >= 175 ? '2.0x' : clamped >= 120 ? '1.4x' : '1x';
+    setBoostLevel(derivedLvl);
+    saveBoostLevel(derivedLvl);
+    const shouldMute = clamped === 0;
+    userMutedRef.current = shouldMute;
+    setIsMuted(shouldMute);
+    const el = videoRef.current;
+    const dub = dubAudioRef.current;
+    if (activeDubTrackUrlRef.current && dub) {
+      if (el) el.muted = true;
+      dub.muted = shouldMute;
+      applyAudioGainPercent(dub, clamped, eqPreset);
+      resumeAudioBoostContext(dub);
+    } else if (el) {
+      el.muted = shouldMute;
+      applyAudioGainPercent(el, clamped, eqPreset);
+      resumeAudioBoostContext(el);
+    }
   };
 
   const handleSelectEqPreset = (preset: EqPresetId) => {
@@ -909,10 +1032,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
     saveEqPreset(preset);
     if (videoRef.current) {
       applyAudioEqualizer(videoRef.current, preset, boostLevel);
+      applyAudioGainPercent(videoRef.current, soundPercent, preset);
       resumeAudioBoostContext(videoRef.current);
     }
     if (dubAudioRef.current && activeDubTrackUrlRef.current) {
       applyAudioEqualizer(dubAudioRef.current, preset, boostLevel);
+      applyAudioGainPercent(dubAudioRef.current, soundPercent, preset);
       resumeAudioBoostContext(dubAudioRef.current);
     }
     showToast(`5-Band EQ: ${EQ_PRESETS[preset].label} 🎚️`);
@@ -920,12 +1045,21 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   const toggleAudioMode = () => {
     if (video.youtubeId) {
-      showToast('Audio-only stage is ready on native & uploaded PlayVibe videos 🎧');
+      showToast('Audio-Only background mode is ready on native & uploaded PlayVibe videos 🎧');
       return;
     }
     setPlayerMode((prev) => {
       const next = prev === 'video' ? 'audio' : 'video';
-      showToast(next === 'audio' ? '🎧 Audio Listening Mode ON' : '🎬 Video Mode ON');
+      if (next === 'audio') {
+        setBgAudioMode(true);
+        if (videoRef.current) {
+          resumeAudioBoostContext(videoRef.current);
+          if (!userPausedRef.current && videoRef.current.paused) {
+            videoRef.current.play().catch(() => {});
+          }
+        }
+      }
+      showToast(next === 'audio' ? '🎧 Audio Mode ON (Background Play Active)' : '🎬 Video Mode ON');
       return next;
     });
   };
@@ -1128,8 +1262,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
         try {
           el.removeAttribute('muted');
           el.currentTime = startAtSec && startAtSec > 0 ? startAtSec : 0;
-          el.muted = false;
-          el.volume = 1.0;
+          el.muted = soundPercent === 0;
+          applyAudioGainPercent(el, soundPercent, eqPreset);
           el.playbackRate = playbackRate;
           if (initialPaused) {
             el.pause();
@@ -1215,10 +1349,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
       }
       const el = videoRef.current;
       if (el && !video.youtubeId) {
-        if (!userMutedRef.current) {
+        if (!userMutedRef.current && soundPercent > 0) {
           el.removeAttribute('muted');
           el.muted = false;
-          el.volume = 1.0;
+          applyAudioGainPercent(el, soundPercent, eqPreset);
           setIsMuted(false);
         }
         el.playbackRate = isHoldBoostRef.current ? 2.0 : playbackRate;
@@ -1251,10 +1385,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (el.paused) {
         if (activeDubTrackUrlRef.current) {
           el.muted = true;
-        } else if (!userMutedRef.current) {
+        } else if (!userMutedRef.current && soundPercent > 0) {
           el.removeAttribute('muted');
           el.muted = false;
-          el.volume = 1.0;
+          applyAudioGainPercent(el, soundPercent, eqPreset);
         }
         el.play().catch(() => {
           if (!userMutedRef.current && !activeDubTrackUrlRef.current) {
@@ -1337,7 +1471,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
     } catch {
       // Ignore browsers that restrict specific MediaSession handlers
     }
-  }, [video.id, video.title, video.channelName, video.thumbnailUrl, video.youtubeId, isPlaying, playbackRate, bgAudioMode, duration]);
+  }, [video.id, video.title, video.channelName, video.thumbnailUrl, video.youtubeId, isPlaying, playbackRate, bgAudioMode, playerMode, duration]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -1645,11 +1779,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
     const el = videoRef.current;
     if (!el) return;
     resumeAudioBoostContext(el);
-    applyAudioBoost(el, boostLevel);
-    if (!userMutedRef.current) {
+    applyAudioGainPercent(el, soundPercent, eqPreset);
+    if (!userMutedRef.current && soundPercent > 0) {
       el.removeAttribute('muted');
       el.muted = false;
-      el.volume = 1.0;
       setIsMuted(false);
     }
     if (el.paused) {
@@ -1672,7 +1805,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
     e.stopPropagation();
     const el = videoRef.current;
     const dub = dubAudioRef.current;
-    const nextMuted = !isMuted;
+    const currentlySilent = isMuted || soundPercent === 0;
+    const nextMuted = !currentlySilent;
+    const targetPct = !nextMuted && soundPercent === 0 ? 100 : soundPercent;
+    if (!nextMuted && soundPercent === 0) {
+      setSoundPercent(100);
+      saveBoostPercent(100);
+    }
     userMutedRef.current = nextMuted;
     setIsMuted(nextMuted);
     if (activeDubTrackUrlRef.current && dub) {
@@ -1680,8 +1819,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       resumeAudioBoostContext(dub);
       dub.muted = nextMuted;
       if (!nextMuted) {
-        dub.volume = 1.0;
-        applyAudioBoost(dub, boostLevel);
+        applyAudioGainPercent(dub, targetPct, eqPreset);
         if (el && !el.paused && dub.paused) dub.play().catch(() => {});
       }
     } else if (el) {
@@ -1691,12 +1829,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
       } else {
         el.removeAttribute('muted');
         el.muted = false;
-        el.volume = 1.0;
-        applyAudioBoost(el, boostLevel);
+        applyAudioGainPercent(el, targetPct, eqPreset);
         if (el.paused) el.play().catch(() => {});
       }
     }
-    showToast(nextMuted ? 'Audio Muted 🔇' : 'Sound On 🔊');
+    showToast(nextMuted ? 'Audio Muted 🔇' : `Sound On · ${targetPct}% 🔊`);
     resetHideTimer();
   };
 
@@ -1706,22 +1843,20 @@ export const WatchView: React.FC<WatchViewProps> = ({
     if (activeDubTrackUrlRef.current && dub) {
       if (el) el.muted = true;
       resumeAudioBoostContext(dub);
-      applyAudioBoost(dub, boostLevel);
-      if (!userMutedRef.current && (isMuted || dub.muted)) {
+      applyAudioGainPercent(dub, soundPercent, eqPreset);
+      if (!userMutedRef.current && (isMuted || dub.muted) && soundPercent > 0) {
         dub.muted = false;
-        dub.volume = 1.0;
         setIsMuted(false);
       }
       return;
     }
     if (el) {
       resumeAudioBoostContext(el);
-      applyAudioBoost(el, boostLevel);
+      applyAudioGainPercent(el, soundPercent, eqPreset);
     }
-    if (el && !userMutedRef.current && (isMuted || el.muted)) {
+    if (el && !userMutedRef.current && (isMuted || el.muted) && soundPercent > 0) {
       el.removeAttribute('muted');
       el.muted = false;
-      el.volume = 1.0;
       setIsMuted(false);
     }
   };
@@ -2216,7 +2351,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
       CAPTION_LANG_OPTIONS.find((c) => c.value === localCaptionLang)?.tag || localCaptionLang;
     return { primary: `[${tag}] ${timedLine}`, secondary: null as string | null };
   }, [video.lyrics, video.title, currentTime, localCaptionLang, customCaptionTag]);
-  const activeCaption = dualCaption.primary;
 
   // Strict 0%-start progress calculation
   const progressRatio =
@@ -2324,54 +2458,321 @@ export const WatchView: React.FC<WatchViewProps> = ({
           </div>
 
           {settingsSheetView === 'main' && (
-            <div className={`overflow-y-auto px-2 ${isAnyFullscreen ? 'pb-4' : 'pb-6'} space-y-0.5`}>
+            <div className={`overflow-y-auto px-3 ${isAnyFullscreen ? 'pb-4' : 'pb-6'} space-y-2`}>
+              <div className="flex items-center justify-between px-1 pb-1">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Player Options
+                </p>
+                <span className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF]">
+                  {playerMode === 'audio' ? '🎧 Audio Background Mode' : activeQualityObj.summary}
+                </span>
+              </div>
+
+              {/* 1. Audio Mode (Background Play) Toggle */}
               <button
                 type="button"
-                onClick={() => setSettingsSheetView('quality')}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                role="switch"
+                aria-checked={playerMode === 'audio'}
+                onClick={() => toggleAudioMode()}
+                className="w-full min-h-[50px] px-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
-                  <SlidersHorizontal className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
-                  <span className="text-sm font-semibold">Quality</span>
-                </span>
-                <span className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                  {dataSaver && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-[10px] font-extrabold">
-                      Data Saver
+                  <Headphones className="w-5 h-5 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-bold">Audio Mode (Background Play)</span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {playerMode === 'audio'
+                        ? 'Plays with screen off & outside PlayVibe'
+                        : 'Hide video & keep continuous audio playing'}
                     </span>
-                  )}
-                  <span>{activeQualityObj.summary}</span>
-                  <ChevronRight className="w-4 h-4" />
+                  </span>
+                </span>
+                <span
+                  className={`w-10 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                    playerMode === 'audio'
+                      ? 'bg-[#0284C7] dark:bg-[#00D2FF] justify-end'
+                      : 'bg-slate-300 dark:bg-slate-600 justify-start'
+                  }`}
+                >
+                  <span className="w-4 h-4 rounded-full bg-white shadow" />
                 </span>
               </button>
 
+              {/* 2. Sound / Volume & Boost (0% Mute to 200% Gain Boost) */}
+              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={(e) => toggleSound(e)}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                        isMuted || soundPercent === 0
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-[#0284C7]/15 text-[#0284C7] dark:bg-[#00D2FF]/15 dark:text-[#00D2FF]'
+                      }`}
+                      aria-label={isMuted ? 'Unmute Sound' : 'Mute Sound'}
+                    >
+                      {isMuted || soundPercent === 0 ? (
+                        <VolumeX className="w-4 h-4" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                    </button>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold leading-tight">Sound / Volume &amp; Boost</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isMuted || soundPercent === 0
+                          ? 'Muted · Slide right or tap speaker'
+                          : soundPercent > 100
+                          ? `Boosted +${soundPercent - 100}% Web Audio Gain ⚡`
+                          : 'Standard Volume'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-white/10 text-xs font-mono-tabular font-extrabold shrink-0">
+                    {isMuted ? '0%' : `${soundPercent}%`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="range"
+                    min={0}
+                    max={200}
+                    step={5}
+                    value={isMuted ? 0 : soundPercent}
+                    onChange={(e) => handleSoundPercentChange(Number(e.target.value))}
+                    aria-label="Sound volume and boost"
+                    className="flex-1 h-2 accent-[#00D2FF] cursor-pointer"
+                  />
+                  <div className="flex items-center gap-1 shrink-0">
+                    {(
+                      [
+                        { id: '1x' as BoostLevel, label: '100%' },
+                        { id: '1.4x' as BoostLevel, label: '140%' },
+                        { id: '2.0x' as BoostLevel, label: '200%' },
+                      ]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectBoostLevel(opt.id)}
+                        className={`h-6 px-2 rounded-full text-[10px] font-extrabold border transition-colors ${
+                          !isMuted && boostLevel === opt.id
+                            ? 'bg-[#F59E0B] border-[#F59E0B] text-[#090D16]'
+                            : 'bg-white dark:bg-white/10 border-slate-200 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Playback Speed (0.5x, 1x, 1.25x, 1.5x, 2x) */}
+              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2.5 text-sm font-bold">
+                    <Gauge className="w-4.5 h-4.5 text-slate-700 dark:text-slate-200 shrink-0" />
+                    <span>Playback Speed</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSheetView('speed')}
+                    className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-0.5"
+                  >
+                    <span>All ({playbackRate === 1 ? '1x' : `${playbackRate}x`})</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[0.5, 1, 1.25, 1.5, 2].map((spd) => {
+                    const active = Math.abs(playbackRate - spd) < 0.01;
+                    return (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => {
+                          setPlaybackRate(spd);
+                          if (videoRef.current) {
+                            videoRef.current.defaultPlaybackRate = spd;
+                            videoRef.current.playbackRate = spd;
+                          }
+                          showToast(`Playback Speed: ${spd}x`);
+                        }}
+                        className={`h-8 rounded-lg text-xs font-extrabold border transition-colors ${
+                          active
+                            ? 'bg-[#0284C7] dark:bg-[#00D2FF] border-[#0284C7] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                            : 'bg-white dark:bg-white/10 border-slate-200 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:border-[#00D2FF]'
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. Video Quality (Auto, 1080p, 720p, 480p + Full Picker) */}
+              <div className="rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2.5 text-sm font-bold">
+                    <SlidersHorizontal className="w-4.5 h-4.5 text-slate-700 dark:text-slate-200 shrink-0" />
+                    <span>Video Quality</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSheetView('quality')}
+                    className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-0.5"
+                  >
+                    <span>{activeQualityObj.summary}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['Auto', '1080p', '720p', '480p'] as QualityLevel[]).map((qVal) => {
+                    const active = quality === qVal;
+                    return (
+                      <button
+                        key={qVal}
+                        type="button"
+                        onClick={() => {
+                          setQuality(qVal);
+                          onChangeQuality?.(qVal);
+                          onToggleDataSaver?.(false);
+                          showToast(`Video Quality: ${qVal}`);
+                        }}
+                        className={`h-8 rounded-lg text-xs font-extrabold border transition-colors ${
+                          active
+                            ? 'bg-[#0284C7] dark:bg-[#00D2FF] border-[#0284C7] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                            : 'bg-white dark:bg-white/10 border-slate-200 dark:border-white/15 text-slate-700 dark:text-slate-200 hover:border-[#00D2FF]'
+                        }`}
+                      >
+                        {qVal}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 5. Loop Video Toggle */}
               <button
                 type="button"
-                onClick={() => setSettingsSheetView('speed')}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                role="switch"
+                aria-checked={loopVideo}
+                onClick={() => {
+                  const next = !loopVideo;
+                  setLoopVideo(next);
+                  showToast(next ? 'Loop Video ON 🔁' : 'Loop Video OFF');
+                }}
+                className="w-full min-h-[46px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
-                  <Gauge className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
-                  <span className="text-sm font-semibold">Playback speed</span>
+                  <Repeat className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
+                  <span className="text-sm font-semibold">Loop Video</span>
                 </span>
-                <span className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                  <span>{playbackRate === 1 ? 'Normal' : `${playbackRate}x`}</span>
-                  <ChevronRight className="w-4 h-4" />
+                <span
+                  className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
+                    loopVideo
+                      ? 'bg-[#0284C7] dark:bg-[#00D2FF] justify-end'
+                      : 'bg-slate-300 dark:bg-slate-600 justify-start'
+                  }`}
+                >
+                  <span className="w-4 h-4 rounded-full bg-white shadow" />
                 </span>
               </button>
 
+              {/* 6. Picture-in-Picture (PiP) Mode */}
               <button
                 type="button"
-                onClick={() => setSettingsSheetView('captions')}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                onClick={() => {
+                  setSettingsSheetView(null);
+                  void requestSystemPiP(false);
+                }}
+                className="w-full min-h-[46px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
-                  <Captions className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
-                  <span className="text-sm font-semibold">Captions (CC)</span>
+                  <PictureInPicture2 className="w-5 h-5 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                  <span className="text-sm font-semibold">Picture-in-Picture (PiP)</span>
                 </span>
-                <span className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
-                  <span>{captionsOn ? (localCaptionLang === 'Off' ? 'On' : localCaptionLang) : 'Off'}</span>
-                  <ChevronRight className="w-4 h-4" />
+                <span className="text-xs font-bold text-[#0284C7] dark:text-[#00D2FF]">
+                  {isSystemPiP ? 'Active' : 'Float'}
+                </span>
+              </button>
+
+              <hr className="border-slate-200 dark:border-white/10 my-1" />
+
+              {/* Additional Tools (Autoplay, Captions, Lyrics, Resize, Rotate, Data Saver, Sleep Timer, Lock) */}
+              <div className="grid grid-cols-4 gap-1.5 px-1 py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !autoplayNext;
+                    setAutoplayNext(next);
+                    if (!next) setUpNextState(null);
+                    onToggleAutoplay?.(next);
+                    showToast(next ? 'Autoplay ON ⏯' : 'Autoplay OFF');
+                  }}
+                  className={`py-2 px-1 rounded-xl border text-[10.5px] font-bold flex flex-col items-center gap-1 ${
+                    autoplayNext
+                      ? 'bg-[#0284C7]/10 border-[#0284C7]/50 text-[#0284C7] dark:text-[#00D2FF]'
+                      : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Play className="w-4 h-4" />
+                  <span>Autoplay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsSheetView('captions')}
+                  className={`py-2 px-1 rounded-xl border text-[10.5px] font-bold flex flex-col items-center gap-1 ${
+                    captionsOn
+                      ? 'bg-[#0284C7]/10 border-[#0284C7]/50 text-[#0284C7] dark:text-[#00D2FF]'
+                      : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Captions className="w-4 h-4" />
+                  <span>Captions</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setSettingsSheetView(null);
+                    handleCycleResizeMode(e);
+                  }}
+                  className="py-2 px-1 rounded-xl border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-[10.5px] font-bold flex flex-col items-center gap-1"
+                >
+                  <Scan className="w-4 h-4" />
+                  <span>{videoResizeMode === 'fit' ? 'Fit' : videoResizeMode === 'fill' ? 'Zoom' : 'Stretch'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setSettingsSheetView(null);
+                    void handleManualRotate(e);
+                  }}
+                  className="py-2 px-1 rounded-xl border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 text-[10.5px] font-bold flex flex-col items-center gap-1"
+                >
+                  <RotateCw className="w-4 h-4" />
+                  <span>Rotate</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setKaraokeOpen((k) => !k);
+                  setSettingsSheetView(null);
+                }}
+                className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Mic className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
+                  <span className="text-sm font-semibold">Live Karaoke Lyrics</span>
+                </span>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {karaokeOpen ? 'Shown' : 'Off'}
                 </span>
               </button>
 
@@ -2382,7 +2783,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   onToggleAmbientMode?.(next);
                   showToast(next ? 'Ambient Mode ON ✨' : 'Ambient Mode OFF');
                 }}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <Sparkles className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
@@ -2407,7 +2808,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   setControlsVisible(false);
                   showToast('Screen Locked 🔒');
                 }}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <Lock className="w-5 h-5 text-slate-700 dark:text-slate-200 shrink-0" />
@@ -2432,16 +2833,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   onToggleDataSaver?.(next);
                   showToast(next ? '📶 Mobile Data Saver ON (360p lock)' : 'Mobile Data Saver OFF');
                 }}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <Wifi className="w-5 h-5 text-emerald-500 shrink-0" />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold">📶 Mobile Data Saver</span>
-                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      Limits quality to 360p to cut mobile data usage
-                    </span>
-                  </span>
+                  <span className="text-sm font-semibold">Mobile Data Saver</span>
                 </span>
                 <span
                   className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors shrink-0 ${
@@ -2454,34 +2850,14 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </span>
               </button>
 
-              {!video.youtubeId && playerMode !== 'audio' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlayerMode('audio');
-                    setSettingsSheetView(null);
-                    showToast('Switched to 🎧 Audio-Only Mode (Data Saver)');
-                  }}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-sky-500/10 border border-sky-500/30 hover:bg-sky-500/20 flex items-center justify-between gap-2 text-left"
-                >
-                  <span className="flex items-center gap-2 text-xs font-extrabold text-sky-600 dark:text-sky-300">
-                    <Headphones className="w-4 h-4 shrink-0" />
-                    <span>Switch to 🎧 Audio-Only Mode (Save 90% Data)</span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#0EA5E9] text-white text-[10px] font-extrabold shrink-0">
-                    1-Tap
-                  </span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={() => setSettingsSheetView('sleep')}
-                className="w-full min-h-[48px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
+                className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-3 text-left"
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <Timer className="w-5 h-5 text-amber-500 shrink-0" />
-                  <span className="text-sm font-semibold">⏱️ Sleep timer</span>
+                  <span className="text-sm font-semibold">Sleep timer</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
                   <span>{sleepStatusLabel}</span>
@@ -2868,16 +3244,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   const cardH = isShortMini ? 175 : 100;
                   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
                   const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
-                  const leftX = Math.min(0, -(vw - cardW - 24));
-                  const rightX = 0;
-                  const topY = Math.min(0, -(vh - cardH - (bottomNavHidden ? 12 : 68) - 64));
+                  const leftX = 0;
+                  const rightX = Math.max(0, vw - cardW - 24);
+                  const topY = Math.min(0, -(vh - cardH - (bottomNavHidden ? 14 : 74) - 64));
                   const bottomY = 0;
 
                   const elapsed = Math.max(16, Date.now() - drag.startTime);
                   const vx = dx / elapsed;
                   const swipedOff =
-                    finalX > 72 ||
-                    finalX < leftX - 72 ||
+                    finalX < -72 ||
+                    finalX > rightX + 72 ||
                     finalY > 80 ||
                     (Math.abs(dx) > 68 && Math.abs(vx) > 0.48 && Math.abs(dx) > Math.abs(dy) * 1.35);
 
@@ -2921,20 +3297,30 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         style={
           isMiniMode
-            ? {
-                transform:
-                  miniOffset.x !== 0 || miniOffset.y !== 0
-                    ? `translate3d(${miniOffset.x}px, ${miniOffset.y}px, 0)`
-                    : undefined,
-                opacity:
-                  miniOffset.x > 40 || miniOffset.y > 40
-                    ? Math.max(0.25, 1 - Math.max(miniOffset.x, miniOffset.y) / 140)
-                    : 1,
-                transition: isMiniDragging
-                  ? 'none'
-                  : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, bottom 280ms cubic-bezier(0.22, 1, 0.36, 1)',
-                touchAction: 'none',
-              }
+            ? (() => {
+                const cardW = isShortMini ? 105 : 175;
+                const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+                const maxRight = Math.max(0, vw - cardW - 24);
+                const overEdge =
+                  miniOffset.x < -30
+                    ? Math.abs(miniOffset.x)
+                    : miniOffset.x > maxRight + 30
+                    ? miniOffset.x - maxRight
+                    : miniOffset.y > 40
+                    ? miniOffset.y
+                    : 0;
+                return {
+                  transform:
+                    miniOffset.x !== 0 || miniOffset.y !== 0
+                      ? `translate3d(${miniOffset.x}px, ${miniOffset.y}px, 0)`
+                      : undefined,
+                  opacity: overEdge > 0 ? Math.max(0.25, 1 - overEdge / 140) : 1,
+                  transition: isMiniDragging
+                    ? 'none'
+                    : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, bottom 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  touchAction: 'none',
+                };
+              })()
             : isAnyFullscreen
             ? {
                 position: 'fixed',
@@ -2960,7 +3346,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         className={
           isMiniMode
-            ? `fixed ${bottomNavHidden ? 'bottom-[12px]' : 'bottom-[68px]'} right-3 z-[80] ${
+            ? `fixed ${bottomNavHidden ? 'bottom-[14px]' : 'bottom-[74px]'} left-3 z-[80] ${
                 isShortMini ? 'w-[105px] h-[175px]' : 'w-[175px] h-[100px]'
               } rounded-[12px] shadow-[0_12px_32px_rgba(0,0,0,0.48)] border border-white/25 bg-black group overflow-hidden select-none cursor-pointer`
             : undefined
@@ -3079,7 +3465,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 preload="auto"
                 playsInline
                 webkit-playsinline="true"
-                loop={isHealedWebmRef.current || isShortMini}
+                loop={loopVideo || isHealedWebmRef.current || isShortMini}
                 autoPlay={!initialPaused}
                 style={{ transform: 'scale(1)' }}
                 onTimeUpdate={(e) => {
@@ -3170,7 +3556,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   } else if (!userMutedRef.current) {
                     el.removeAttribute('muted');
                     el.muted = false;
-                    el.volume = 1.0;
+                    applyAudioGainPercent(el, soundPercent, eqPreset);
                     setIsMuted(false);
                   }
                   setDuration(el.duration || video.durationSec || 18);
@@ -3182,13 +3568,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   onCanPlay={(e) => {
                     if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
                     const el = e.currentTarget;
-                    applyAudioBoost(el, boostLevel, eqPreset);
+                    applyAudioGainPercent(el, soundPercent, eqPreset);
                     if (activeDubTrackUrlRef.current) {
                       el.muted = true;
                     } else if (!userMutedRef.current) {
                       el.removeAttribute('muted');
                       el.muted = false;
-                      el.volume = 1.0;
                     }
                   }}
                   onError={() => {
@@ -3203,10 +3588,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       dubAudioRef.current.playbackRate = rate;
                       dubAudioRef.current.currentTime = e.currentTarget.currentTime;
                       dubAudioRef.current.muted = userMutedRef.current;
-                      applyAudioBoost(dubAudioRef.current, boostLevel, eqPreset);
+                      applyAudioGainPercent(dubAudioRef.current, soundPercent, eqPreset);
                       dubAudioRef.current.play().catch(() => {});
                     } else {
-                      applyAudioBoost(e.currentTarget, boostLevel, eqPreset);
+                      applyAudioGainPercent(e.currentTarget, soundPercent, eqPreset);
                     }
                     setIsPlaying(true);
                   }}
@@ -3223,7 +3608,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   }}
                   onPause={(e) => {
                     const el = e.currentTarget;
-                    if (!userPausedRef.current && !el.ended) {
+                    if (
+                      !userPausedRef.current &&
+                      !el.ended &&
+                      document.pictureInPictureElement !== el &&
+                      (playerMode === 'audio' || bgAudioMode || document.visibilityState === 'visible')
+                    ) {
                       el.play().catch(() => {});
                       return;
                     }
@@ -3246,7 +3636,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       showToast('Sleep Timer: Paused at end of video 😴');
                       return;
                     }
-                    if (queueLoop && el && (!queuedItems.length || longVideosQueue.length <= 1)) {
+                    if ((loopVideo || (queueLoop && (!queuedItems.length || longVideosQueue.length <= 1))) && el) {
                       el.currentTime = 0;
                       el.play().catch(() => {});
                       if (dubAudioRef.current && activeDubTrackUrlRef.current) {
@@ -3326,46 +3716,30 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         <div className="flex items-center justify-between gap-1.5 flex-wrap">
                           <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0EA5E9]/20 border border-[#0EA5E9]/45 text-[10px] font-extrabold text-[#38BDF8]">
                             <Headphones className="w-3 h-3" />
-                            <span>Audio-Only · {boostLevel} Boost</span>
+                            <span>Audio-Only · Background Play</span>
                           </div>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setKaraokeOpen((k) => !k);
-                              }}
-                              className={`h-6 px-2 rounded-full text-[10px] font-extrabold border flex items-center gap-1 transition-colors ${
-                                karaokeOpen
-                                  ? 'bg-[#00D2FF] border-[#00D2FF] text-[#090D16]'
-                                  : 'bg-black/45 border-white/25 text-white hover:border-[#00D2FF]'
-                              }`}
-                            >
-                              <Mic className="w-3 h-3" />
-                              <span>🎤 Lyrics</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPlayerMode('video');
-                              }}
-                              className="h-6 px-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-bold text-white"
-                            >
-                              🎬 Video
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPlayerMode('video');
+                              showToast('🎬 Switched to Video');
+                            }}
+                            className="h-6 px-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-bold text-white"
+                          >
+                            🎬 Video
+                          </button>
                         </div>
                         <p className="text-xs sm:text-sm font-extrabold truncate text-white">
                           {video.title}
                         </p>
                         <p className="text-[10px] text-slate-300 truncate">
-                          {video.channelName} · ♪ {karaokeLines[activeKaraokeIndex]?.line || activeCaption}
+                          {video.channelName} · {soundPercent}%{soundPercent > 100 ? ' ⚡' : ''}
                         </p>
                       </div>
                     </div>
 
-                    {/* Interactive 5-Band Sound Equalizer & 200% Booster */}
+                    {/* Interactive 5-Band Sound Equalizer & Visualizer Bars */}
                     <div
                       onClick={(e) => e.stopPropagation()}
                       onPointerUp={(e) => e.stopPropagation()}
@@ -3374,24 +3748,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-[10px] font-extrabold uppercase tracking-wider text-cyan-300 flex items-center gap-1">
                           <Sliders className="w-3 h-3" />
-                          <span>5-Band Sound Equalizer</span>
+                          <span>Audio Visualizer &amp; 5-Band EQ</span>
                         </span>
-                        <div className="flex items-center gap-1">
-                          {(['1x', '1.4x', '2.0x'] as BoostLevel[]).map((lvl) => (
-                            <button
-                              key={lvl}
-                              type="button"
-                              onClick={() => handleSelectBoostLevel(lvl)}
-                              className={`h-5 px-2 rounded-full text-[9.5px] font-extrabold border transition-colors ${
-                                boostLevel === lvl
-                                  ? 'bg-[#F59E0B] border-[#F59E0B] text-[#090D16]'
-                                  : 'bg-white/10 border-white/15 text-slate-200 hover:border-amber-400'
-                              }`}
-                            >
-                              {lvl === '2.0x' ? '200% ⚡' : lvl}
-                            </button>
-                          ))}
-                        </div>
+                        <span className="text-[10px] font-mono-tabular font-bold text-emerald-300">
+                          {isPlaying ? '● Playing in Background' : 'Paused'}
+                        </span>
                       </div>
 
                       {/* 5-Band Frequency Visualizer Bars */}
@@ -3405,7 +3766,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                                 <div
                                   style={{ height: `${heightPct}%` }}
                                   className={`w-full rounded-sm bg-gradient-to-t from-[#06B6D4] via-[#38BDF8] to-[#8B5CF6] transition-all duration-300 ${
-                                    isPlaying ? 'opacity-100' : 'opacity-65'
+                                    isPlaying ? 'opacity-100 animate-pulse' : 'opacity-55'
                                   }`}
                                 />
                               </div>
@@ -3442,29 +3803,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     </div>
                   </div>
                 </div>
-              )}
-
-              {/* Subtle Always-Accessible Top-Left Chevron (⌄) Button for One-Tap Minimizing */}
-              {!isMiniMode && !controlsVisible && !touchLocked && (
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onTouchStart={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (isAnyFullscreen) {
-                      void exitFullscreenModes();
-                    } else {
-                      onCloseToMini(videoRef.current?.currentTime ?? currentTime);
-                    }
-                  }}
-                  className="absolute top-2.5 left-2.5 z-30 w-8 h-8 rounded-full bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center shadow backdrop-blur-sm transition-colors"
-                  aria-label={isAnyFullscreen ? 'Exit Fullscreen' : 'Minimize to Mini-Player'}
-                  title={isAnyFullscreen ? 'Exit Fullscreen' : 'Minimize'}
-                >
-                  <ChevronDown className="w-5 h-5" />
-                </button>
               )}
 
               {/* Sleek YouTube-Style "Up Next in 5s..." Overlay Card on End */}
@@ -3554,14 +3892,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 <div className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-full bg-rose-600/90 border border-white/25 text-[10px] font-extrabold text-white flex items-center gap-1.5 shadow-lg pointer-events-none">
                   <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
                   <span>LIVE · {formatCompactCount(liveViewerCount)}</span>
-                </div>
-              )}
-
-              {/* Subtle Background Audio indicator badge */}
-              {!isMiniMode && bgAudioMode && (
-                <div className="absolute top-12 right-3 z-20 px-2.5 py-1 rounded-full bg-black/70 border border-[#00D2FF]/50 text-[10px] font-bold text-[#00D2FF] flex items-center gap-1 pointer-events-none">
-                  <Headphones className="w-3 h-3" />
-                  <span>Background Audio 🎧</span>
                 </div>
               )}
 
@@ -3845,168 +4175,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {/* Compact 🎤 Karaoke Lyrics Toggle directly on player overlay */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setKaraokeOpen((k) => !k);
-                              resetHideTimer();
-                            }}
-                            className={`h-7 px-2 rounded-full border text-[10px] font-extrabold flex items-center gap-1 transition-colors shrink-0 ${
-                              karaokeOpen
-                                ? 'bg-[#00D2FF] border-[#00D2FF] text-[#090D16]'
-                                : 'bg-black/55 border-white/20 text-white hover:bg-black/80'
-                            }`}
-                            aria-label="Live Karaoke Lyrics"
-                            title="🎤 Lyrics"
-                          >
-                            <Mic className="w-3 h-3" />
-                            <span>🎤 Lyrics</span>
-                          </button>
-
-                          {/* Compact [ Video | 🎧 Audio ] Mode Switch */}
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="h-7 rounded-full bg-black/55 border border-white/20 p-0.5 flex items-center text-[10px] font-extrabold shrink-0"
-                          >
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPlayerMode('video');
-                                resetHideTimer();
-                              }}
-                              className={`h-full px-2 rounded-full transition-colors ${
-                                playerMode === 'video' ? 'bg-white text-[#090D16]' : 'text-white/80 hover:text-white'
-                              }`}
-                            >
-                              Video
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPlayerMode('audio');
-                                resetHideTimer();
-                              }}
-                              className={`h-full px-2 rounded-full transition-colors inline-flex items-center gap-1 ${
-                                playerMode === 'audio' ? 'bg-[#0EA5E9] text-white' : 'text-white/80 hover:text-white'
-                              }`}
-                            >
-                              <span>🎧</span>
-                              <span className="hidden sm:inline">Audio</span>
-                            </button>
-                          </div>
-
-                          {/* Compact 🔊 Boost Selector (1x / 1.4x / 2.0x) */}
-                          <div className="relative">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setBoostMenuOpen((o) => !o);
-                                resetHideTimer();
-                              }}
-                              className={`h-7 px-2 rounded-full border text-[10px] font-extrabold flex items-center gap-1 transition-colors ${
-                                boostLevel !== '1x'
-                                  ? 'bg-[#F59E0B] border-[#F59E0B] text-white'
-                                  : 'bg-black/50 border-white/20 text-white hover:bg-black/75'
-                              }`}
-                              title="Smart Sound Booster"
-                            >
-                              <Volume2 className="w-3 h-3" />
-                              <span>{boostLevel === '1x' ? 'Boost' : boostLevel}</span>
-                            </button>
-                            {boostMenuOpen && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-9 z-50 w-36 rounded-xl bg-[#0D1021]/95 border border-white/15 shadow-2xl p-1 text-white space-y-0.5"
-                              >
-                                {(
-                                  [
-                                    { id: '1x' as BoostLevel, label: '1x Standard' },
-                                    { id: '1.4x' as BoostLevel, label: '1.4x Smart (+35%)' },
-                                    { id: '2.0x' as BoostLevel, label: '2.0x Max ⚡' },
-                                  ]
-                                ).map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => handleSelectBoostLevel(opt.id)}
-                                    className={`w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-bold flex items-center justify-between ${
-                                      boostLevel === opt.id
-                                        ? 'bg-[#0EA5E9] text-white'
-                                        : 'hover:bg-white/10 text-slate-200'
-                                    }`}
-                                  >
-                                    <span>{opt.label}</span>
-                                    {boostLevel === opt.id && <Check className="w-3 h-3" />}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Prominent YouTube-style Autoplay Pill Toggle Switch */}
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={autoplayNext}
-                            aria-label={autoplayNext ? 'Autoplay is ON' : 'Autoplay is OFF'}
-                            title={autoplayNext ? 'Autoplay is ON' : 'Autoplay is OFF'}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = !autoplayNext;
-                              setAutoplayNext(next);
-                              if (!next) setUpNextState(null);
-                              onToggleAutoplay?.(next);
-                              showToast(next ? 'Autoplay ON ⏯' : 'Autoplay OFF');
-                              resetHideTimer();
-                            }}
-                            className={`h-6 w-11 rounded-full p-0.5 flex items-center transition-colors border ${
-                              autoplayNext
-                                ? 'bg-white/35 border-white/45 justify-end'
-                                : 'bg-black/60 border-white/25 justify-start'
-                            }`}
-                          >
-                            <span
-                              className={`w-5 h-5 rounded-full shadow-md flex items-center justify-center transition-transform ${
-                                autoplayNext ? 'bg-white text-[#090D16]' : 'bg-slate-200 text-[#090D16]'
-                              }`}
-                            >
-                              {autoplayNext ? (
-                                <Play className="w-2.5 h-2.5 fill-current ml-0.5" />
-                              ) : (
-                                <Pause className="w-2.5 h-2.5 fill-current" />
-                              )}
-                            </span>
-                          </button>
-
-                          {/* Captions (CC) Dual-Language Trigger */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-                              setControlsVisible(false);
-                              setSettingsSheetView('captions');
-                            }}
-                            className={`h-8 px-2 rounded-full flex items-center justify-center gap-1 transition-colors border ${
-                              captionsOn
-                                ? 'bg-white text-[#090D16] border-white font-extrabold'
-                                : 'bg-black/45 border-white/20 text-white hover:bg-black/75'
-                            }`}
-                            aria-label="Dual-Language Captions"
-                            title="Captions (CC) · Dual Language"
-                          >
-                            <Captions className="w-4 h-4" />
-                            <span className="text-[10px] font-extrabold leading-none">
-                              {captionsOn && localCaptionLang !== 'Off' ? localCaptionLang : 'CC'}
-                            </span>
-                          </button>
-
-                          {/* Settings Gear with Quality Pill Badge (4K / 2K / Full HD / HD) */}
+                          {/* Single Minimal Options Menu Button (⋮) */}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -4015,25 +4184,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
                               setControlsVisible(false);
                               setSettingsSheetView('main');
                             }}
-                            className="relative h-8 w-8 rounded-full bg-black/45 border border-white/20 text-white hover:bg-black/75 flex items-center justify-center transition-colors"
-                            aria-label="Player Settings"
-                            title="Settings"
+                            className="h-8 w-8 rounded-full bg-black/45 border border-white/20 text-white hover:bg-black/75 flex items-center justify-center transition-colors"
+                            aria-label="Player Options"
+                            title="Options"
                           >
-                            <Settings className="w-4 h-4" />
-                            {(quality === '2160p' ||
-                              quality === '1440p' ||
-                              quality === '1080p' ||
-                              quality === '720p') && (
-                              <span className="absolute -top-1.5 -right-2 px-1 py-[1px] rounded bg-[#FF0033] text-[7.5px] font-black leading-none text-white tracking-tight whitespace-nowrap shadow">
-                                {quality === '2160p'
-                                  ? '4K'
-                                  : quality === '1440p'
-                                  ? '2K'
-                                  : quality === '1080p'
-                                  ? 'Full HD'
-                                  : 'HD'}
-                              </span>
-                            )}
+                            <MoreVertical className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
@@ -4117,56 +4272,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={toggleSound}
-                            className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
-                              isMuted
-                                ? 'bg-rose-500/80 text-white'
-                                : 'bg-black/45 text-white hover:bg-black/75'
-                            }`}
-                            aria-label={isMuted ? 'Unmute Sound' : 'Mute Sound'}
-                            title={isMuted ? 'Unmute' : 'Mute'}
-                          >
-                            {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                          </button>
-
-                          {!video.youtubeId && (
-                            <button
-                              type="button"
-                              onClick={handleCycleResizeMode}
-                              title={`Screen Resize: ${
-                                videoResizeMode === 'fit'
-                                  ? 'Fit'
-                                  : videoResizeMode === 'fill'
-                                  ? 'Zoom 100%'
-                                  : 'Stretch'
-                              }`}
-                              aria-label="Screen Resize Mode"
-                              className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
-                                videoResizeMode !== 'fit'
-                                  ? 'bg-[#00D2FF] text-[#090D16]'
-                                  : 'bg-black/45 text-white hover:bg-black/75'
-                              }`}
-                            >
-                              <Scan className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={handleManualRotate}
-                            title="Rotate Screen (Portrait / Landscape)"
-                            aria-label="Rotate Screen"
-                            className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
-                              fullscreenMode === 'landscape'
-                                ? 'bg-[#00D2FF] text-[#090D16]'
-                                : 'bg-black/45 text-white hover:bg-black/75'
-                            }`}
-                          >
-                            <RotateCw className="w-3.5 h-3.5" />
-                          </button>
-
                           <button
                             type="button"
                             onClick={handleToggleFullscreen}

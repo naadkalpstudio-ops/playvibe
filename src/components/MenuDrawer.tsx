@@ -23,6 +23,8 @@ import {
   History,
   Info,
   ListVideo,
+  Loader2,
+  LogOut,
   Mail,
   MessageSquare,
   Monitor,
@@ -39,6 +41,7 @@ import {
   Trash2,
   Wifi,
   X,
+  BadgeCheck,
 } from 'lucide-react';
 import {
   getLanguageLabel,
@@ -64,7 +67,29 @@ import {
 } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
+import { SmartImage } from './SmartImage';
 import { YouSection } from './YouTab';
+
+const DrawerGoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      fill="#EA4335"
+      d="M12 10.2v3.9h5.4c-.2 1.2-1.5 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.2 14.6 2.3 12 2.3 6.7 2.3 2.4 6.6 2.4 11.9S6.7 21.5 12 21.5c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"
+    />
+    <path
+      fill="#4285F4"
+      d="M21.5 12.9c0-.5-.1-.9-.1-1.3H12v3.9h5.4c-.3 1.4-1.2 2.5-2.4 3.2l3.7 2.9c2.2-2 2.8-5 2.8-8.7z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M6.1 14.3c-.2-.7-.4-1.5-.4-2.4s.2-1.7.4-2.4L2.3 6.6C1.5 8.2 1.1 10 1.1 11.9s.4 3.7 1.2 5.3l3.8-2.9z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.7-2.9c-.9.6-2 1-2.7 1-2.5 0-4.6-1.7-5.4-4L2.8 16c1.6 3.2 4.9 5.5 9.2 5.5z"
+    />
+  </svg>
+);
 
 interface MenuDrawerProps {
   open: boolean;
@@ -91,6 +116,7 @@ interface MenuDrawerProps {
   onOpenMyChannel: () => void;
   onClose: () => void;
   onSignIn: () => void;
+  onGoogleSignIn?: () => Promise<void> | void;
   onOpenAccountSwitcher: () => void;
   onSignOut: () => void;
   onOpenChannelEdit: () => void;
@@ -331,7 +357,7 @@ const ABOUT_POLICY_DOCS: Record<
 
 export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   open,
-  user: _user,
+  user,
   canAccessOwnerPanel = false,
   theme,
   settings,
@@ -351,11 +377,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   onSelectSleepTimer: _onSelectSleepTimer,
   onToggleFloatingPip: _onToggleFloatingPip,
   onSelectLanguage,
-  onOpenMyChannel: _onOpenMyChannel,
+  onOpenMyChannel,
   onClose,
-  onSignIn: _onSignIn,
-  onOpenAccountSwitcher: _onOpenAccountSwitcher,
-  onSignOut: _onSignOut,
+  onSignIn,
+  onGoogleSignIn,
+  onOpenAccountSwitcher,
+  onSignOut,
   onOpenChannelEdit: _onOpenChannelEdit,
   onOpenChannelQR: _onOpenChannelQR,
   onOpenWatchLater,
@@ -387,6 +414,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [feedbackEmail, setFeedbackEmail] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
 
   const effectiveStudioUrl =
     /^https?:\/\/\S+/i.test((liveStudioUrl || '').trim())
@@ -1747,8 +1775,84 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           </button>
         </header>
 
+        {/* Top Account Section: Continue with Google (signed out) OR Google Profile Card (signed in) */}
+        <div className="shrink-0 px-3.5 py-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#0E1424]">
+          {user ? (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenMyChannel();
+                }}
+                className="flex items-center gap-3 min-w-0 flex-1 text-left group"
+              >
+                <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-[#06B6D4]/70 shrink-0 bg-slate-200 dark:bg-slate-800">
+                  <SmartImage
+                    src={user.avatar}
+                    alt={user.name}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-extrabold text-[#0F0F0F] dark:text-white truncate flex items-center gap-1 group-hover:text-[#0284C7] dark:group-hover:text-[#00D2FF]">
+                    <span className="truncate">{user.name}</span>
+                    {user.verified && (
+                      <BadgeCheck className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                    )}
+                  </p>
+                  {user.email ? (
+                    <p className="text-[11.5px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                      {user.email}
+                    </p>
+                  ) : null}
+                  <p className="text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF] truncate">
+                    @{user.handle}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAccountSwitcher();
+                }}
+                className="h-8 px-2.5 rounded-full bg-white dark:bg-white/10 border border-[#E5E7EB] dark:border-white/15 text-[11px] font-bold text-[#0F0F0F] dark:text-white hover:border-[#00D2FF] shrink-0"
+              >
+                Switch
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={googleSigningIn}
+              onClick={async () => {
+                if (onGoogleSignIn) {
+                  setGoogleSigningIn(true);
+                  try {
+                    await onGoogleSignIn();
+                  } finally {
+                    setGoogleSigningIn(false);
+                  }
+                } else {
+                  onClose();
+                  onSignIn();
+                }
+              }}
+              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#151B2E] border border-[#E5E7EB] dark:border-white/15 hover:border-[#00D2FF] shadow-sm flex items-center justify-center gap-2.5 text-sm font-extrabold text-[#0F0F0F] dark:text-white transition-colors disabled:opacity-65"
+            >
+              {googleSigningIn ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#00D2FF]" />
+              ) : (
+                <DrawerGoogleMark className="w-5 h-5 shrink-0" />
+              )}
+              <span>{googleSigningIn ? 'Opening Google...' : 'Continue with Google'}</span>
+            </button>
+          )}
+        </div>
+
         {/* Scrollable 12-Row Utility & Studio Drawer */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-24">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-6">
           {/* Group 1: Creator Studio */}
           <div className="py-1.5">
             {/* [Row 1] PlayVibe Studio */}
@@ -1998,6 +2102,24 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             </button>
           </footer>
         </div>
+
+        {/* Sticky Bottom Log Out Action (Only when signed in) */}
+        {user && (
+          <div className="shrink-0 px-3.5 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#090D16]">
+            <button
+              type="button"
+              onClick={() => {
+                onSignOut();
+                onClose();
+                onToast?.('Logged out cleanly');
+              }}
+              className="w-full h-11 px-4 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 font-extrabold text-sm flex items-center justify-center gap-2 transition-colors"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Log Out</span>
+            </button>
+          </div>
+        )}
       </aside>
     </div>
   );

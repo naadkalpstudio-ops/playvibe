@@ -60,6 +60,7 @@ interface BoostPipeline {
 
 const pipelineMap = new WeakMap<HTMLMediaElement, BoostPipeline>();
 const BOOST_STORAGE_KEY = 'playvibe_sound_boost_level';
+const BOOST_PERCENT_STORAGE_KEY = 'playvibe_sound_boost_percent';
 const EQ_STORAGE_KEY = 'playvibe_eq_preset';
 
 export const BOOST_GAIN_VALUES: Record<BoostLevel, number> = {
@@ -81,6 +82,31 @@ export function loadBoostLevel(): BoostLevel {
 export function saveBoostLevel(level: BoostLevel): void {
   try {
     localStorage.setItem(BOOST_STORAGE_KEY, level);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadBoostPercent(): number {
+  try {
+    const raw = localStorage.getItem(BOOST_PERCENT_STORAGE_KEY);
+    if (raw !== null) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 0 && n <= 200) {
+        return Math.round(n);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const lvl = loadBoostLevel();
+  return Math.round((BOOST_GAIN_VALUES[lvl] ?? 1.0) * 100);
+}
+
+export function saveBoostPercent(percent: number): void {
+  try {
+    const clamped = Math.max(0, Math.min(200, Math.round(percent)));
+    localStorage.setItem(BOOST_PERCENT_STORAGE_KEY, String(clamped));
   } catch {
     // ignore
   }
@@ -126,13 +152,31 @@ export function applyAudioBoost(
   level: BoostLevel,
   eqPreset?: EqPresetId
 ): boolean {
+  const pct = Math.round((BOOST_GAIN_VALUES[level] ?? 1.35) * 100);
+  return applyAudioGainPercent(mediaEl, pct, eqPreset);
+}
+
+export function applyAudioGainPercent(
+  mediaEl: HTMLMediaElement | null,
+  percent: number,
+  eqPreset?: EqPresetId
+): boolean {
   if (!mediaEl || typeof window === 'undefined') return false;
+  const clampedPct = Math.max(0, Math.min(200, percent));
+  // Native volume handles 0..100% smoothly on all media elements (including cross-origin)
+  try {
+    mediaEl.volume = clampedPct <= 100 ? clampedPct / 100 : 1.0;
+  } catch {
+    // ignore read-only volume errors on some iOS browsers
+  }
+
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return false;
 
-  const targetGain = BOOST_GAIN_VALUES[level] ?? 1.35;
+  // When <= 100%, mediaEl.volume already attenuates; keep Web Audio gain at 1.0 so there is no double attenuation
+  const targetGain = clampedPct > 100 ? clampedPct / 100 : 1.0;
   const resolvedPreset = eqPreset || loadEqPreset();
   const targetGains = EQ_PRESETS[resolvedPreset]?.gains || EQ_PRESETS.normal.gains;
 
