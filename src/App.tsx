@@ -111,6 +111,7 @@ import {
 } from './utils/db';
 import {
   CharacterItem,
+  CloudPublicUser,
   consumeGoogleRedirectResult,
   deleteCloudVideoSDK,
   fetchPublicVideosOnceSDK,
@@ -120,6 +121,7 @@ import {
   subscribeCloudCharacters,
   subscribeCloudComments,
   subscribeCloudPublicVideos,
+  subscribeCloudUsers,
   subscribeFirebaseAuthState,
   syncUserProfileToCloud,
   updateCloudCommentFieldsSDK,
@@ -221,6 +223,8 @@ export default function App() {
   );
   const [cloudVideos, setCloudVideos] = useState<VideoItem[]>([]);
   const [cloudCharacters, setCloudCharacters] = useState<CharacterItem[]>([]);
+  const [cloudUsers, setCloudUsers] = useState<CloudPublicUser[]>([]);
+  const [authRedirectLoading, setAuthRedirectLoading] = useState(true);
   const [barsHidden, setBarsHidden] = useState(false);
 
   const isOwnerVerified = useMemo(
@@ -252,6 +256,7 @@ export default function App() {
     let unsubVideos: (() => void) | null = null;
     let unsubComments: (() => void) | null = null;
     let unsubChars: (() => void) | null = null;
+    let unsubUsers: (() => void) | null = null;
     const cfg = ownerAds.firebaseConfigJson;
 
     try {
@@ -293,10 +298,19 @@ export default function App() {
       // ignore if listener unavailable
     }
 
+    try {
+      unsubUsers = subscribeCloudUsers((users) => {
+        setCloudUsers(safeArray<CloudPublicUser>(users));
+      }, cfg);
+    } catch {
+      // ignore if listener unavailable
+    }
+
     return () => {
       unsubVideos?.();
       unsubComments?.();
       unsubChars?.();
+      unsubUsers?.();
     };
   }, [ownerAds.firebaseConfigJson, syncCloudVideos]);
 
@@ -662,8 +676,8 @@ export default function App() {
         setUserVideos(updated);
         saveUserVideos(updated, activeUserIdRef.current);
         newlyPublished.forEach((pub) => {
-          void pushCloudVideoSDK(pub, ownerAds.firebaseConfigJson).catch(() =>
-            pushCloudPublicVideo(ownerAds.firebaseConfigJson, pub)
+          void pushCloudVideoSDK(pub, ownerAds.firebaseConfigJson).then((ok) =>
+            ok ? true : pushCloudPublicVideo(ownerAds.firebaseConfigJson, pub)
           );
         });
       }
@@ -958,7 +972,7 @@ export default function App() {
     }
     safeArray<CharacterItem>(cloudCharacters).forEach((char) => {
       const charHandle = (char.handle || char.name.toLowerCase().replace(/[^a-z0-9_]/g, '') || char.id).replace(/^@+/, '');
-      if (base.some((c) => c.id === char.id || c.handle.toLowerCase() === charHandle.toLowerCase())) return;
+      if (base.some((c) => c.id === char.id || (c.handle || '').toLowerCase() === charHandle.toLowerCase())) return;
       base.push({
         id: char.id,
         name: char.name,
@@ -975,8 +989,27 @@ export default function App() {
         followers: 1200 + (liveMetrics.viberDeltas[char.id] || 0),
       });
     });
+    safeArray<CloudPublicUser>(cloudUsers).forEach((cu) => {
+      const cuHandle = (cu.handle || cu.name.toLowerCase().replace(/[^a-z0-9_]/g, '') || cu.id).replace(/^@+/, '');
+      if (base.some((c) => c.id === cu.id || (c.handle || '').toLowerCase() === cuHandle.toLowerCase())) return;
+      base.push({
+        id: cu.id,
+        name: cu.name,
+        handle: cuHandle,
+        avatar: cu.avatar || makeChannelAvatar(cu.name, '#00D2FF', '#8B5CF6'),
+        bannerUrl: cu.bannerUrl || '/src/assets/images/thumb_vlog_travel_1795574919273.jpg',
+        bio: cu.channelBio || `Official PlayVibe channel for ${cu.name}.`,
+        links: [],
+        country: cu.country || 'India',
+        joinedAt: new Date().toISOString().slice(0, 10),
+        vibeCircleOpen: true,
+        phoneVerified: Boolean(cu.verified),
+        verified: verifiedIds.includes(cu.id) || Boolean(cu.verified),
+        followers: (cu.vibeCount || 0) + (liveMetrics.viberDeltas[cu.id] || 0),
+      });
+    });
     return base;
-  }, [user, ownerModeration.verifiedChannelIds, liveMetrics.viberDeltas, cloudCharacters]);
+  }, [user, ownerModeration.verifiedChannelIds, liveMetrics.viberDeltas, cloudCharacters, cloudUsers]);
 
   const resolvedChannelProfile = useMemo<CreatorChannel | null>(() => {
     if (!channelViewTarget) return null;
@@ -1558,7 +1591,7 @@ export default function App() {
 
     if (isPubliclyVisible(newItem)) {
       void pushCloudVideoSDK(newItem, ownerAds.firebaseConfigJson)
-        .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem))
+        .then((ok) => (ok ? true : pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem)))
         .then((ok) => {
           if (ok) void syncCloudVideos();
         });
@@ -1641,16 +1674,17 @@ export default function App() {
     setEditingVideoTarget(null);
     if (!isDraft && isPubliclyVisible(finalItem)) {
       void pushCloudVideoSDK(finalItem, ownerAds.firebaseConfigJson)
-        .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem))
+        .then((ok) => (ok ? true : pushCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem)))
         .then((ok) => {
           if (ok) void syncCloudVideos();
         });
     } else {
-      void deleteCloudVideoSDK(finalItem.id, ownerAds.firebaseConfigJson)
-        .catch(() => deleteCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem.id))
-        .then(() => {
-          void syncCloudVideos();
-        });
+      void Promise.allSettled([
+        deleteCloudVideoSDK(finalItem.id, ownerAds.firebaseConfigJson),
+        deleteCloudPublicVideo(ownerAds.firebaseConfigJson, finalItem.id),
+      ]).then(() => {
+        void syncCloudVideos();
+      });
     }
     showAppToast(isDraft ? 'Draft saved 📝' : 'Changes saved & published ✓');
   };
@@ -1688,16 +1722,17 @@ export default function App() {
     if (updatedTarget) {
       if (isPubliclyVisible(updatedTarget)) {
         void pushCloudVideoSDK(updatedTarget, ownerAds.firebaseConfigJson)
-          .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, updatedTarget!))
+          .then((ok) => (ok ? true : pushCloudPublicVideo(ownerAds.firebaseConfigJson, updatedTarget!)))
           .then((ok) => {
             if (ok) void syncCloudVideos();
           });
       } else {
-        void deleteCloudVideoSDK(videoId, ownerAds.firebaseConfigJson)
-          .catch(() => deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId))
-          .then(() => {
-            void syncCloudVideos();
-          });
+        void Promise.allSettled([
+          deleteCloudVideoSDK(videoId, ownerAds.firebaseConfigJson),
+          deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId),
+        ]).then(() => {
+          void syncCloudVideos();
+        });
       }
     }
     setWatchTarget((prev) =>
@@ -1732,7 +1767,7 @@ export default function App() {
     });
     if (isPubliclyVisible(newItem)) {
       void pushCloudVideoSDK(newItem, ownerAds.firebaseConfigJson)
-        .catch(() => pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem))
+        .then((ok) => (ok ? true : pushCloudPublicVideo(ownerAds.firebaseConfigJson, newItem)))
         .then((ok) => {
           if (ok) void syncCloudVideos();
         });
@@ -1842,11 +1877,12 @@ export default function App() {
       saveUserVideos(next, activeUserIdRef.current);
       return next;
     });
-    void deleteCloudVideoSDK(videoId, ownerAds.firebaseConfigJson)
-      .catch(() => deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId))
-      .then(() => {
-        void syncCloudVideos();
-      });
+    void Promise.allSettled([
+      deleteCloudVideoSDK(videoId, ownerAds.firebaseConfigJson),
+      deleteCloudPublicVideo(ownerAds.firebaseConfigJson, videoId),
+    ]).then(() => {
+      void syncCloudVideos();
+    });
   };
 
   const handlePublishVibePost = (newPost: VibePostItem, stayOnChannel = false) => {
@@ -2201,11 +2237,21 @@ export default function App() {
   userRef.current = user;
 
   useEffect(() => {
-    const syncFbUser = (fbUser: { uid: string; email: string | null; displayName: string | null; photoURL: string | null } | null, showWelcomeToast: boolean) => {
-      if (!fbUser || wasExplicitlySignedOut()) return;
+    let active = true;
+    const syncFbUser = (
+      fbUser: { uid: string; email: string | null; displayName: string | null; photoURL: string | null } | null,
+      showWelcomeToast: boolean,
+      forceRedirectLogin = false
+    ) => {
+      if (!fbUser) return;
+      if (!forceRedirectLogin && wasExplicitlySignedOut()) return;
       const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
       const cur = userRef.current;
-      if (cur && (cur.id === fbUser.uid || (cleanEmail && cur.email?.toLowerCase() === cleanEmail))) {
+      if (
+        !forceRedirectLogin &&
+        cur &&
+        (cur.id === fbUser.uid || (cleanEmail && cur.email?.toLowerCase() === cleanEmail))
+      ) {
         const nextSession: UserSession = {
           ...cur,
           id: fbUser.uid,
@@ -2249,7 +2295,7 @@ export default function App() {
             signedInAt: new Date().toISOString(),
           };
       void syncUserProfileToCloud(session).catch(() => {});
-      if (showWelcomeToast) {
+      if (showWelcomeToast || forceRedirectLogin) {
         handleAddAccountRef.current(session);
       } else {
         saveUser(session);
@@ -2258,13 +2304,25 @@ export default function App() {
       }
     };
 
-    void consumeGoogleRedirectResult().then((fbUser) => {
-      if (fbUser) syncFbUser(fbUser, true);
-    });
-    const unsub = subscribeFirebaseAuthState((fbUser) => {
-      if (fbUser) syncFbUser(fbUser, false);
-    });
-    return unsub;
+    let unsub: (() => void) | null = null;
+    void consumeGoogleRedirectResult()
+      .then((fbUser) => {
+        if (!active) return;
+        if (fbUser) {
+          syncFbUser(fbUser, true, true);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthRedirectLoading(false);
+        unsub = subscribeFirebaseAuthState((fbUser) => {
+          if (fbUser) syncFbUser(fbUser, false, false);
+        });
+      });
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
   }, [reloadScopedUserState]);
 
   // YouTube-style Scroll Auto-Hide for TopHeader, Category Strip, and BottomNav
@@ -3158,15 +3216,26 @@ export default function App() {
         )}
       </main>
 
+      {authRedirectLoading && !showSplash && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[9992] flex items-center gap-2 rounded-full bg-[#151932]/95 border border-[#00D2FF]/45 px-3.5 py-1.5 text-[11px] font-bold text-white shadow-xl backdrop-blur-md">
+          <span className="w-2 h-2 rounded-full bg-[#00D2FF] animate-ping" />
+          <span>Completing Google Sign-In...</span>
+        </div>
+      )}
+
       {!isOnline && (
-        <div className="fixed bottom-[62px] left-3 z-[9990] flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-[11px] font-bold text-[#0D1021] shadow-lg">
+        <div
+          className={`fixed ${
+            showFullWatch ? 'bottom-3' : 'bottom-[62px]'
+          } left-3 z-[9990] flex items-center gap-2 rounded-full bg-amber-500/95 px-3 py-1.5 text-[11px] font-bold text-[#0D1021] shadow-lg`}
+        >
           <span className="h-2 w-2 rounded-full bg-[#0D1021] animate-pulse" />
           <span>Offline Mode · Saved Downloads ready</span>
         </div>
       )}
 
-      {/* Fixed 58px 5-Button Bottom Navigation (hidden in Watch fullscreen) */}
-      {!(showFullWatch && isWatchFullscreen) && (
+      {/* Fixed 58px 5-Button Bottom Navigation (completely hidden whenever Video Watch view is open) */}
+      {!showFullWatch && (
         <BottomNav
           hidden={barsHidden}
           activeTab={activeTab}
@@ -3236,6 +3305,7 @@ export default function App() {
         savedAccounts={savedAccounts}
         existingHandles={existingHandles}
         googleOAuthClientId={ownerAds.googleOAuthClientId || DEFAULT_GOOGLE_OAUTH_CLIENT_ID}
+        authLoading={authRedirectLoading}
         onClose={() => setSignInModal({ open: false })}
         onSelectAccount={handleSelectAccount}
         onAddAccount={handleAddAccount}

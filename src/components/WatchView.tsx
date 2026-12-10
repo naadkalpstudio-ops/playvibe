@@ -640,7 +640,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; amount: number; key: number } | null>(null);
   const [activeVideoSrc, setActiveVideoSrc] = useState<string>(video.videoUrl);
   const [isDraggingProgress, setIsDraggingProgress] = useState(false);
+  const [scrubNeonActive, setScrubNeonActive] = useState(false);
+  const [clipScrubActive, setClipScrubActive] = useState(false);
   const progressTrackRef = useRef<HTMLDivElement>(null);
+  const scrubNeonTimerRef = useRef<number | null>(null);
+  const clipScrubTimerRef = useRef<number | null>(null);
   const healAttemptRef = useRef<number>(0);
   const isHealedWebmRef = useRef<boolean>(false);
   const stallGuardRef = useRef<number | null>(null);
@@ -997,13 +1001,49 @@ export const WatchView: React.FC<WatchViewProps> = ({
     };
   }, [ambientMode, isMiniMode, video.id, video.youtubeId]);
 
-  // Auto-hide player controls after 3.2 full seconds (paused while Settings bottom sheet is open)
+  // Auto-hide player controls & bottom seek bar after ~2.8s of inactivity (paused while Settings bottom sheet or scrubbing is active)
   const resetHideTimer = () => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     if (settingsSheetView !== null) return;
     hideTimerRef.current = window.setTimeout(() => {
       setControlsVisible(false);
-    }, 3200);
+    }, 2800);
+  };
+
+  const triggerScrubNeonStart = () => {
+    if (scrubNeonTimerRef.current) {
+      window.clearTimeout(scrubNeonTimerRef.current);
+      scrubNeonTimerRef.current = null;
+    }
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    setScrubNeonActive(true);
+    setControlsVisible(true);
+  };
+
+  const scheduleScrubNeonFade = () => {
+    if (scrubNeonTimerRef.current) window.clearTimeout(scrubNeonTimerRef.current);
+    scrubNeonTimerRef.current = window.setTimeout(() => {
+      setScrubNeonActive(false);
+    }, 2500);
+    resetHideTimer();
+  };
+
+  const triggerClipScrubStart = () => {
+    if (clipScrubTimerRef.current) {
+      window.clearTimeout(clipScrubTimerRef.current);
+      clipScrubTimerRef.current = null;
+    }
+    setClipScrubActive(true);
+  };
+
+  const scheduleClipScrubFade = () => {
+    if (clipScrubTimerRef.current) window.clearTimeout(clipScrubTimerRef.current);
+    clipScrubTimerRef.current = window.setTimeout(() => {
+      setClipScrubActive(false);
+    }, 2500);
   };
 
   const toggleControlsCleanly = () => {
@@ -1014,7 +1054,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (next) {
         hideTimerRef.current = window.setTimeout(() => {
           setControlsVisible(false);
-        }, 3200);
+        }, 2800);
       }
       return next;
     });
@@ -1126,6 +1166,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (seekTimerRef.current) window.clearTimeout(seekTimerRef.current);
       if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
       if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+      if (scrubNeonTimerRef.current) window.clearTimeout(scrubNeonTimerRef.current);
+      if (clipScrubTimerRef.current) window.clearTimeout(clipScrubTimerRef.current);
     };
   }, [video.id, video.videoUrl]);
 
@@ -2723,7 +2765,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         isMiniMode || isAnyFullscreen
           ? undefined
           : {
-              height: 'calc(100dvh - 54px)',
+              height: '100dvh',
               overflow: 'hidden',
               display: 'flex',
               flexDirection: 'column',
@@ -4050,7 +4092,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
                       {/* Clean Bottom Overlay Row: Time, Chapter & Fullscreen */}
                       <div
-                        className="relative h-[44px] px-3 pb-2 flex items-end justify-between gap-2 pointer-events-auto bg-gradient-to-t from-black/85 via-black/40 to-transparent"
+                        className="relative h-[50px] px-3 pb-4 flex items-end justify-between gap-2 pointer-events-auto bg-gradient-to-t from-black/85 via-black/40 to-transparent"
                         onClick={(e) => e.stopPropagation()}
                         onPointerUp={(e) => e.stopPropagation()}
                       >
@@ -4148,6 +4190,123 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   )}
                 </div>
               )}
+              {/* Auto-Hiding Bottom Seek Bar + Dynamic Rainbow Neon Scrub Light Effect */}
+              {!isMiniMode && !video.youtubeId && (() => {
+                const seekBarVisible =
+                  controlsVisible || !isPlaying || isDraggingProgress || scrubNeonActive;
+                const neonHot = isDraggingProgress || scrubNeonActive;
+                return (
+                  <div
+                    ref={progressTrackRef}
+                    role="slider"
+                    aria-label="Seek video progress"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(duration || 18)}
+                    aria-valuenow={Math.round(currentTime)}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      unmuteIfNeeded();
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore synthetic or unsupported pointer capture
+                      }
+                      setIsDraggingProgress(true);
+                      triggerScrubNeonStart();
+                      seekProgressFromPointer(e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!isDraggingProgress) return;
+                      seekProgressFromPointer(e.clientX, e.clientY);
+                    }}
+                    onPointerUp={(e) => {
+                      if (!isDraggingProgress) return;
+                      seekProgressFromPointer(e.clientX, e.clientY);
+                      setIsDraggingProgress(false);
+                      scheduleScrubNeonFade();
+                      try {
+                        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        }
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      setIsDraggingProgress(false);
+                      scheduleScrubNeonFade();
+                    }}
+                    style={{ touchAction: 'none' }}
+                    className={`absolute inset-x-0 bottom-0 z-40 h-[26px] flex items-end pb-[2px] px-0 cursor-pointer touch-none select-none transition-opacity duration-300 ${
+                      seekBarVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                    }`}
+                  >
+                    {/* Soft Rainbow Neon Bottom Glow Strip during scrub */}
+                    {neonHot && (
+                      <div
+                        aria-hidden="true"
+                        style={{ width: `${progressRatio}%` }}
+                        className="absolute bottom-0 left-0 h-[10px] pv-rainbow-neon-aura pointer-events-none transition-opacity duration-300"
+                      />
+                    )}
+
+                    {/* Track Line (3px -> 6px while scrubbing) with Segmented Chapter Dividers */}
+                    <div
+                      style={{ height: isDraggingProgress ? '6px' : neonHot ? '4px' : '3px' }}
+                      className="relative w-full bg-white/25 transition-[height] duration-150"
+                    >
+                      <div
+                        className={`h-full transition-[box-shadow,filter] duration-200 ${
+                          neonHot
+                            ? 'pv-rainbow-neon-beam'
+                            : 'bg-gradient-to-r from-[#FF0033] via-[#FF2A55] to-[#EC4899]'
+                        }`}
+                        style={{ width: `${progressRatio}%` }}
+                      />
+
+                      {/* Visual Chapter Segment Dividers */}
+                      {duration > 0 &&
+                        extractedChapters
+                          .filter((ch) => ch.time > 1 && ch.time < duration - 1)
+                          .map((ch) => (
+                            <span
+                              key={`chap-div-${ch.time}`}
+                              aria-hidden="true"
+                              style={{ left: `${Math.min(99, Math.max(1, (ch.time / duration) * 100))}%` }}
+                              className="absolute top-0 bottom-0 w-[2.5px] -translate-x-1/2 bg-[#090D16] z-10 pointer-events-none"
+                            />
+                          ))}
+
+                      {/* Floating Live Timestamp + Active Chapter Tooltip While Scrubbing */}
+                      {isDraggingProgress && (
+                        <div
+                          style={{ left: `${Math.min(90, Math.max(10, progressRatio))}%` }}
+                          className="absolute -top-9 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-black/90 border border-[#00F0FF]/80 text-[10px] font-mono-tabular font-extrabold text-white pointer-events-none whitespace-nowrap shadow-[0_0_16px_rgba(0,240,255,0.55)] z-50"
+                        >
+                          {formatTimeSec(currentTime)} / {formatTimeSec(duration)}
+                          {activeChapter ? ` · ${activeChapter.title}` : ''}
+                        </div>
+                      )}
+
+                      {/* Scrubber Orb (Glowing Rainbow Neon while scrubbing, clean red otherwise) */}
+                      <div
+                        style={{
+                          left: `${progressRatio}%`,
+                          width: isDraggingProgress ? '18px' : neonHot ? '15px' : '13px',
+                          height: isDraggingProgress ? '18px' : neonHot ? '15px' : '13px',
+                        }}
+                        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full pointer-events-none transition-all duration-150 flex items-center justify-center z-20 ${
+                          neonHot
+                            ? 'pv-rainbow-neon-orb ring-2 ring-white'
+                            : 'bg-[#FF0033] shadow-[0_0_10px_rgba(255,0,51,0.85)] ring-2 ring-white'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
           {/* Modern YouTube Floating PiP Mini-Player Overlay Controls */}
@@ -4214,92 +4373,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
           )}
         </div>
 
-        {/* Red/Accent Seekable Timeline & Preview Dot BELOW Video Screen */}
-        {!isMiniMode && !video.youtubeId && (
-          <div
-            ref={progressTrackRef}
-            role="slider"
-            aria-label="Seek video progress"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(duration || 18)}
-            aria-valuenow={Math.round(currentTime)}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              unmuteIfNeeded();
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                // ignore synthetic or unsupported pointer capture
-              }
-              setIsDraggingProgress(true);
-              seekProgressFromPointer(e.clientX, e.clientY);
-            }}
-            onPointerMove={(e) => {
-              if (!isDraggingProgress) return;
-              seekProgressFromPointer(e.clientX, e.clientY);
-            }}
-            onPointerUp={(e) => {
-              if (!isDraggingProgress) return;
-              seekProgressFromPointer(e.clientX, e.clientY);
-              setIsDraggingProgress(false);
-              try {
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-              } catch {
-                // ignore
-              }
-            }}
-            onPointerCancel={() => setIsDraggingProgress(false)}
-            style={{ touchAction: 'none' }}
-            className="relative z-10 w-full h-[22px] flex items-center bg-[#0D1021] cursor-pointer touch-none select-none px-0"
-          >
-            {/* Track Line (3px -> 6px while dragging) with Segmented Chapter Dividers */}
-            <div
-              style={{ height: isDraggingProgress ? '6px' : '3px' }}
-              className="relative w-full bg-white/25 transition-[height] duration-150"
-            >
-              <div
-                className="h-full bg-gradient-to-r from-[#FF0033] via-[#FF2A55] to-[#EC4899]"
-                style={{ width: `${progressRatio}%` }}
-              />
-
-              {/* Visual Chapter Segment Dividers */}
-              {duration > 0 &&
-                extractedChapters
-                  .filter((ch) => ch.time > 1 && ch.time < duration - 1)
-                  .map((ch) => (
-                    <span
-                      key={`chap-div-${ch.time}`}
-                      aria-hidden="true"
-                      style={{ left: `${Math.min(99, Math.max(1, (ch.time / duration) * 100))}%` }}
-                      className="absolute top-0 bottom-0 w-[2.5px] -translate-x-1/2 bg-[#090D16] z-10 pointer-events-none"
-                    />
-                  ))}
-
-              {/* Floating Live Timestamp + Active Chapter Tooltip While Scrubbing */}
-              {isDraggingProgress && (
-                <div
-                  style={{ left: `${Math.min(90, Math.max(10, progressRatio))}%` }}
-                  className="absolute -top-8 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-black/90 border border-[#FF0033]/80 text-[10px] font-mono-tabular font-extrabold text-white pointer-events-none whitespace-nowrap shadow-xl z-50"
-                >
-                  {formatTimeSec(currentTime)} / {formatTimeSec(duration)}
-                  {activeChapter ? ` · ${activeChapter.title}` : ''}
-                </div>
-              )}
-
-              {/* Red/Accent Preview Dot (14px -> 18px when scrubbing) */}
-              <div
-                style={{
-                  left: `${progressRatio}%`,
-                  width: isDraggingProgress ? '18px' : '13px',
-                  height: isDraggingProgress ? '18px' : '13px',
-                }}
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-[#FF0033] pointer-events-none transition-all duration-150 flex items-center justify-center shadow-[0_0_10px_rgba(255,0,51,0.85)] ring-2 ring-white z-20"
-              />
-            </div>
-          </div>
-        )}
         {isAnyFullscreen && settingsBottomSheet}
         </div>
       </div>
@@ -5729,7 +5802,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
               <span>30-Sec WhatsApp Status Cut 📱</span>
             </button>
 
-            <div className="rounded-2xl bg-[#0D1021] border border-white/10 p-3.5 space-y-3">
+            <div
+              className={`rounded-2xl bg-[#0D1021] border p-3.5 space-y-3 transition-all duration-300 ${
+                clipScrubActive
+                  ? 'border-[#00F0FF]/70 shadow-[0_0_24px_rgba(0,240,255,0.35),0_0_36px_rgba(236,72,153,0.22)]'
+                  : 'border-white/10'
+              }`}
+            >
               <div className="flex justify-between text-xs font-mono-tabular">
                 <span className="text-[#00D2FF] font-bold">Start: {formatTimeSec(clipStart)}</span>
                 <span className="text-emerald-300 font-semibold">
@@ -5737,6 +5816,23 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </span>
                 <span className="text-pink-400 font-bold">End: {formatTimeSec(clipEnd)}</span>
               </div>
+              {(() => {
+                const safeDur = Math.max(10, Math.floor(duration || 30));
+                const leftPct = Math.min(100, Math.max(0, (clipStart / safeDur) * 100));
+                const rightPct = Math.min(100, Math.max(leftPct, (Math.min(clipEnd, clipStart + 30) / safeDur) * 100));
+                return (
+                  <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden relative">
+                    <div
+                      style={{ left: `${leftPct}%`, width: `${Math.max(4, rightPct - leftPct)}%` }}
+                      className={`absolute inset-y-0 rounded-full transition-all duration-200 ${
+                        clipScrubActive
+                          ? 'pv-rainbow-neon-beam'
+                          : 'bg-gradient-to-r from-[#00D2FF] to-[#EC4899]'
+                      }`}
+                    />
+                  </div>
+                );
+              })()}
               <div className="space-y-1">
                 <label className="text-[11px] text-slate-400 block">Start Timestamp</label>
                 <input
@@ -5744,7 +5840,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   min={0}
                   max={Math.max(0, Math.floor(duration) - 5)}
                   value={clipStart}
+                  onPointerDown={triggerClipScrubStart}
+                  onTouchStart={triggerClipScrubStart}
+                  onPointerUp={scheduleClipScrubFade}
+                  onTouchEnd={scheduleClipScrubFade}
                   onChange={(e) => {
+                    triggerClipScrubStart();
                     const nextStart = Number(e.target.value);
                     const maxDur = Math.max(10, Math.floor(duration));
                     setClipStart(nextStart);
@@ -5753,6 +5854,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       const maxEnd = Math.min(maxDur, nextStart + 30);
                       return Math.min(maxEnd, Math.max(minEnd, prevEnd));
                     });
+                    scheduleClipScrubFade();
                   }}
                   className="w-full accent-[#00D2FF]"
                 />
@@ -5764,7 +5866,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   min={Math.min(Math.max(10, Math.floor(duration)), clipStart + 5)}
                   max={Math.min(Math.max(10, Math.floor(duration)), clipStart + 30)}
                   value={Math.min(clipEnd, clipStart + 30)}
-                  onChange={(e) => setClipEnd(Math.min(clipStart + 30, Number(e.target.value)))}
+                  onPointerDown={triggerClipScrubStart}
+                  onTouchStart={triggerClipScrubStart}
+                  onPointerUp={scheduleClipScrubFade}
+                  onTouchEnd={scheduleClipScrubFade}
+                  onChange={(e) => {
+                    triggerClipScrubStart();
+                    setClipEnd(Math.min(clipStart + 30, Number(e.target.value)));
+                    scheduleClipScrubFade();
+                  }}
                   className="w-full accent-pink-500"
                 />
               </div>

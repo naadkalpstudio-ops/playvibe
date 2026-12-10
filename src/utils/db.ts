@@ -1446,10 +1446,11 @@ export async function fetchCloudPublicVideos(
 ): Promise<VideoItem[]> {
   const cfg = parseFirebaseConfigJson(firebaseConfigJson);
   if (!cfg) return [];
+  const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       cfg.projectId
-    )}/databases/(default)/documents/playvibe_public_videos?pageSize=60&key=${encodeURIComponent(
+    )}/databases/${dbId}/documents/playvibe_public_videos?pageSize=60&key=${encodeURIComponent(
       cfg.apiKey
     )}`;
     const res = await fetch(url);
@@ -1483,6 +1484,7 @@ export async function pushCloudPublicVideo(
   const cfg = parseFirebaseConfigJson(firebaseConfigJson);
   if (!cfg || !isCloudVideoPublic(video)) return false;
   if (!video.videoUrl || video.videoUrl.startsWith('blob:')) return false;
+  const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
   try {
     const safePayload: VideoItem = {
       ...video,
@@ -1493,7 +1495,7 @@ export async function pushCloudPublicVideo(
     };
     const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       cfg.projectId
-    )}/databases/(default)/documents/playvibe_public_videos/${encodeURIComponent(
+    )}/databases/${dbId}/documents/playvibe_public_videos/${encodeURIComponent(
       video.id
     )}?key=${encodeURIComponent(cfg.apiKey)}`;
     const res = await fetch(docUrl, {
@@ -1520,10 +1522,11 @@ export async function deleteCloudPublicVideo(
 ): Promise<void> {
   const cfg = parseFirebaseConfigJson(firebaseConfigJson);
   if (!cfg || !videoId) return;
+  const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
   try {
     const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       cfg.projectId
-    )}/databases/(default)/documents/playvibe_public_videos/${encodeURIComponent(
+    )}/databases/${dbId}/documents/playvibe_public_videos/${encodeURIComponent(
       videoId
     )}?key=${encodeURIComponent(cfg.apiKey)}`;
     await fetch(docUrl, { method: 'DELETE' });

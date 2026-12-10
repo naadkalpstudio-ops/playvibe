@@ -15,6 +15,7 @@ import {
   deleteDoc,
   doc,
   Firestore,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
@@ -64,6 +65,18 @@ export interface CharacterItem {
   description?: string;
   voiceStyle?: string;
   ownerId: string;
+}
+
+export interface CloudPublicUser {
+  id: string;
+  name: string;
+  handle: string;
+  avatar?: string;
+  bannerUrl?: string;
+  channelBio?: string;
+  country?: string;
+  verified?: boolean;
+  vibeCount?: number;
 }
 
 interface ResolvedFirebaseConfig {
@@ -163,12 +176,24 @@ export function getDefaultFirebaseProjectId(): string {
   return primaryConfig.projectId;
 }
 
-export function handleFirestoreError(
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code || '') : '';
+  const msg = 'message' in error ? String((error as { message?: unknown }).message || '') : '';
+  return (
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    msg.toLowerCase().includes('missing or insufficient permissions') ||
+    msg.toLowerCase().includes('permission-denied')
+  );
+}
+
+export function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
@@ -185,6 +210,19 @@ export function handleFirestoreError(
     operationType,
     path,
   };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  silentFallback = false
+): void {
+  const errInfo = buildFirestoreErrorInfo(error, operationType, path);
+  if (isPermissionDeniedError(error) || silentFallback) {
+    console.warn('Firestore gracefully handled error: ', JSON.stringify(errInfo));
+    return;
+  }
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
@@ -214,15 +252,30 @@ export function toValidFirestoreId(raw: string, prefix = 'id'): string {
 
 function clampString(val: unknown, maxLen: number, fallback = ''): string {
   if (typeof val !== 'string') return fallback;
-  return val.trim().slice(0, maxLen);
+  const trimmed = val.trim().slice(0, maxLen);
+  return trimmed || fallback;
 }
 
-// ---- Google Auth (Real Account Picker Popup + Mobile Redirect Fallback) ----
+export function isMobileOrStandaloneAuthEnv(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const isStandalonePwa =
+    Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches) ||
+    (navigator as { standalone?: boolean }).standalone === true;
+  const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  return isStandalonePwa || isMobileDevice;
+}
+
+// ---- Google Auth (Mobile/PWA Redirect + Desktop Popup with Redirect Fallback) ----
 export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | null> {
   const provider = new GoogleAuthProvider();
   provider.addScope('email');
   provider.addScope('profile');
   provider.setCustomParameters({ prompt: 'select_account' });
+
+  if (isMobileOrStandaloneAuthEnv()) {
+    await signInWithRedirect(auth, provider);
+    return null;
+  }
 
   try {
     const result = await signInWithPopup(auth, provider);
@@ -279,25 +332,38 @@ export async function syncUserProfileToCloud(session: UserSession): Promise<void
       session.avatar && session.avatar.length <= 2048 ? session.avatar : '';
     const safeBanner =
       session.bannerUrl && session.bannerUrl.length <= 2048 ? session.bannerUrl : '';
+    const rawHandle = clampString((session.handle || '').replace(/^@+/, ''), 32, 'creator');
+    const safeHandle = rawHandle.length >= 3 ? rawHandle : `${rawHandle}creator`.slice(0, 32);
+
+    const userDocRef = doc(db, 'users', safeId);
+    let existingVerified = false;
+    let docExists = false;
+    try {
+      const existingSnap = await getDoc(userDocRef);
+      docExists = existingSnap.exists();
+      existingVerified = Boolean(existingSnap.data()?.verified);
+    } catch {
+      docExists = false;
+    }
 
     await setDoc(
-      doc(db, 'users', safeId),
+      userDocRef,
       {
         id: safeId,
         name: clampString(session.name, 120, 'PlayVibe Creator'),
-        handle: clampString(session.handle.replace(/^@+/, ''), 32, 'creator') || 'creator',
+        handle: safeHandle,
         avatar: safeAvatar,
         bannerUrl: safeBanner,
         channelBio: clampString(session.channelBio, 1000, ''),
         country: clampString(session.country, 64, 'India'),
-        verified: Boolean(session.verified),
+        verified: docExists ? existingVerified : false,
         vibeCount: Math.max(0, Math.floor(Number(session.vibeCount) || 0)),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, publicPath);
+    handleFirestoreError(error, OperationType.WRITE, publicPath, true);
   }
 
   try {
@@ -313,7 +379,7 @@ export async function syncUserProfileToCloud(session: UserSession): Promise<void
       { merge: true }
     );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, privatePath);
+    handleFirestoreError(error, OperationType.WRITE, privatePath, true);
   }
 }
 
@@ -412,7 +478,7 @@ export async function pushCloudVideoSDK(
       videoUrl: clampString(video.videoUrl, 2048),
       ...(video.youtubeId ? { youtubeId: clampString(video.youtubeId, 64) } : {}),
       thumbnailUrl: safeThumb,
-      durationSec: Math.max(0, Number(video.durationSec) || 18),
+      durationSec: Math.min(86400, Math.max(0, Number(video.durationSec) || 18)),
       durationLabel: clampString(video.durationLabel, 32, '0:18'),
       type: video.type === 'short' || video.isShort ? 'short' : 'long',
       isShort: Boolean(video.type === 'short' || video.isShort),
@@ -442,7 +508,8 @@ export async function pushCloudVideoSDK(
     });
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.WRITE, path, true);
+    return false;
   }
 }
 
@@ -456,7 +523,7 @@ export async function deleteCloudVideoSDK(
   try {
     await deleteDoc(doc(firestore, 'videos', safeId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `videos/${safeId}`);
+    handleFirestoreError(error, OperationType.DELETE, `videos/${safeId}`, true);
   }
 }
 
@@ -507,7 +574,7 @@ export function subscribeCloudPublicVideos(
       onVideos(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'videos');
+      handleFirestoreError(error, OperationType.LIST, 'videos', true);
     }
   );
 }
@@ -560,7 +627,7 @@ export function subscribeCloudComments(
       onComments(map);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'comments');
+      handleFirestoreError(error, OperationType.LIST, 'comments', true);
     }
   );
 }
@@ -599,7 +666,7 @@ export async function pushCloudCommentSDK(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `comments/${safeId}`);
+    handleFirestoreError(error, OperationType.WRITE, `comments/${safeId}`, true);
   }
 }
 
@@ -647,7 +714,45 @@ export function subscribeCloudCharacters(
       onCharacters(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'characters');
+      handleFirestoreError(error, OperationType.LIST, 'characters', true);
+    }
+  );
+}
+
+export function subscribeCloudUsers(
+  onUsers: (users: CloudPublicUser[]) => void,
+  overrideConfigJson?: string
+): () => void {
+  const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  const q = query(collection(firestore, 'users'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: CloudPublicUser[] = [];
+      snap.forEach((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        if (typeof raw.name !== 'string' && typeof raw.handle !== 'string') return;
+        const name = typeof raw.name === 'string' && raw.name ? raw.name : 'PlayVibe Creator';
+        const handle =
+          typeof raw.handle === 'string' && raw.handle
+            ? raw.handle.replace(/^@+/, '')
+            : toValidFirestoreId(d.id, 'creator');
+        items.push({
+          id: typeof raw.id === 'string' && raw.id ? raw.id : d.id,
+          name,
+          handle,
+          avatar: typeof raw.avatar === 'string' ? raw.avatar : undefined,
+          bannerUrl: typeof raw.bannerUrl === 'string' ? raw.bannerUrl : undefined,
+          channelBio: typeof raw.channelBio === 'string' ? raw.channelBio : undefined,
+          country: typeof raw.country === 'string' ? raw.country : undefined,
+          verified: Boolean(raw.verified),
+          vibeCount: Number.isFinite(Number(raw.vibeCount)) ? Math.max(0, Number(raw.vibeCount)) : 0,
+        });
+      });
+      onUsers(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'users', true);
     }
   );
 }

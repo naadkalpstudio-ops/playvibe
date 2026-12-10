@@ -110,6 +110,10 @@ export default defineConfig(() => {
       {
         name: 'playvibe-build-version-and-assets',
         configureServer(server) {
+          server.middlewares.use((_req, res, next) => {
+            res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+            next();
+          });
           server.middlewares.use('/version.json', (_req, res) => {
             res.setHeader('Content-Type', 'application/json');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
