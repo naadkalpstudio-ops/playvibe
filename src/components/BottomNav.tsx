@@ -153,7 +153,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               ? 'text-[#8B5CF6]'
               : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
-          aria-label={isSignedIn ? labels.you : 'Login'}
+          aria-label={labels.you}
         >
           {isSignedIn && userAvatar ? (
             <img
@@ -182,7 +182,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               isYouActive ? 'text-[#8B5CF6] drop-shadow-[0_0_8px_rgba(139,92,246,0.55)]' : ''
             }`}
           >
-            {isSignedIn ? labels.you : 'Login'}
+            {labels.you}
           </span>
         </button>
       </div>

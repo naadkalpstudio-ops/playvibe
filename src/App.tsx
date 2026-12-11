@@ -225,7 +225,6 @@ export default function App() {
   const [cloudVideos, setCloudVideos] = useState<VideoItem[]>([]);
   const [cloudCharacters, setCloudCharacters] = useState<CharacterItem[]>([]);
   const [cloudUsers, setCloudUsers] = useState<CloudPublicUser[]>([]);
-  const [authRedirectLoading, setAuthRedirectLoading] = useState(true);
   const [barsHidden, setBarsHidden] = useState(false);
 
   const isOwnerVerified = useMemo(
@@ -2305,24 +2304,18 @@ export default function App() {
       }
     };
 
-    let unsub: (() => void) | null = null;
-    void consumeGoogleRedirectResult()
-      .then((fbUser) => {
-        if (!active) return;
-        if (fbUser) {
-          syncFbUser(fbUser, true, true);
-        }
-      })
-      .finally(() => {
-        if (active) setAuthRedirectLoading(false);
-        unsub = subscribeFirebaseAuthState((fbUser) => {
-          if (fbUser) syncFbUser(fbUser, false, false);
-        });
-      });
+    const unsub = subscribeFirebaseAuthState((fbUser) => {
+      if (active && fbUser) syncFbUser(fbUser, false, false);
+    });
+
+    void consumeGoogleRedirectResult().then((fbUser) => {
+      if (!active || !fbUser) return;
+      syncFbUser(fbUser, true, true);
+    });
 
     return () => {
       active = false;
-      unsub?.();
+      unsub();
     };
   }, [reloadScopedUserState]);
 
@@ -3217,13 +3210,6 @@ export default function App() {
         )}
       </main>
 
-      {authRedirectLoading && !showSplash && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[9992] flex items-center gap-2 rounded-full bg-[#151932]/95 border border-[#00D2FF]/45 px-3.5 py-1.5 text-[11px] font-bold text-white shadow-xl backdrop-blur-md">
-          <span className="w-2 h-2 rounded-full bg-[#00D2FF] animate-ping" />
-          <span>Completing Google Sign-In...</span>
-        </div>
-      )}
-
       {!isOnline && (
         <div
           className={`fixed ${
@@ -3306,7 +3292,6 @@ export default function App() {
         savedAccounts={savedAccounts}
         existingHandles={existingHandles}
         googleOAuthClientId={ownerAds.googleOAuthClientId || DEFAULT_GOOGLE_OAUTH_CLIENT_ID}
-        authLoading={authRedirectLoading}
         onClose={() => setSignInModal({ open: false })}
         onSelectAccount={handleSelectAccount}
         onAddAccount={handleAddAccount}

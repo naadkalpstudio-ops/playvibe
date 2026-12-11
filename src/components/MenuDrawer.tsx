@@ -2105,7 +2105,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
         {/* Sticky Bottom Log Out Action (Only when signed in) */}
         {user && (
-          <div className="shrink-0 px-3.5 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#090D16]">
+          <div className="mt-auto shrink-0 px-3.5 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#090D16]">
             <button
               type="button"
               onClick={() => {

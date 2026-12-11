@@ -277,17 +277,12 @@ export function isMobileOrStandaloneAuthEnv(): boolean {
   return isStandalonePwa || isMobileDevice;
 }
 
-// ---- Google Auth (Mobile/PWA Redirect + Desktop Popup with Redirect Fallback) ----
+// ---- Google Auth (Direct Popup Account Picker with Redirect Fallback & 3s Silent Redirect Check) ----
 export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | null> {
   const provider = new GoogleAuthProvider();
   provider.addScope('email');
   provider.addScope('profile');
   provider.setCustomParameters({ prompt: 'select_account' });
-
-  if (isMobileOrStandaloneAuthEnv()) {
-    await signInWithRedirect(auth, provider);
-    return null;
-  }
 
   try {
     const result = await signInWithPopup(auth, provider);
@@ -309,11 +304,19 @@ export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | nu
 }
 
 export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const res = await getRedirectResult(auth);
-    return res?.user || null;
+    const res = await Promise.race([
+      getRedirectResult(auth),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), 3000);
+      }),
+    ]);
+    return res && typeof res === 'object' && 'user' in res ? res.user || null : null;
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

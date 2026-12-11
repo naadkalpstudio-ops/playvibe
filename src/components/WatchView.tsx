@@ -4417,66 +4417,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
               })()}
             </>
           )}
-          {/* Modern YouTube Floating PiP Mini-Player Overlay Controls */}
+          {/* Clean Unobstructed YouTube Floating Mini-Player Progress Line (Tap anywhere to expand, swipe to dismiss) */}
           {isMiniMode && (
-            <div className="absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-b from-black/45 via-transparent to-black/30 opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-              <div className="flex items-center justify-between p-1.5">
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
-                  }}
-                  className="w-6 h-6 rounded-full bg-black/70 hover:bg-black border border-white/25 text-white flex items-center justify-center shadow"
-                  aria-label="Expand mini player"
-                  title="Expand"
-                >
-                  <Maximize2 className="w-3 h-3" />
-                </button>
-
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    userPausedRef.current = true;
-                    videoRef.current?.pause();
-                    if (dubAudioRef.current && !dubAudioRef.current.paused) {
-                      dubAudioRef.current.pause();
-                    }
-                    onCloseWatch();
-                  }}
-                  className="w-6 h-6 rounded-full bg-black/70 hover:bg-rose-600 border border-white/25 text-white flex items-center justify-center shadow"
-                  aria-label="Close mini player"
-                  title="Close"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-center">
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    togglePlay(e);
-                  }}
-                  className="w-8 h-8 rounded-full bg-black/75 hover:bg-black border border-white/30 text-white flex items-center justify-center shadow-lg transition-transform active:scale-90"
-                  aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
-                  title={isPlaying ? 'Pause' : 'Play'}
-                >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5 fill-white" />}
-                </button>
-              </div>
-
-              <div className="h-[2.5px] w-full bg-white/25 pointer-events-none">
-                <div
-                  className="h-full bg-[#FF0033] transition-[width] duration-150"
-                  style={{ width: `${progressRatio}%` }}
-                />
-              </div>
+            <div className="absolute inset-x-0 bottom-0 z-20 h-[2.5px] bg-white/25 pointer-events-none">
+              <div
+                className="h-full bg-[#FF0033] transition-[width] duration-150"
+                style={{ width: `${progressRatio}%` }}
+              />
             </div>
           )}
         </div>

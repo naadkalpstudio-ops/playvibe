@@ -460,20 +460,16 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               <button
                 type="button"
                 onClick={handleContinueWithGoogle}
-                disabled={googleLoading || authLoading}
+                disabled={googleLoading}
                 className="w-full h-12 px-4 rounded-full bg-[#FFFFFF] hover:bg-[#F8FAFC] border border-[#DADCE0] text-[#1F1F1F] font-semibold text-sm shadow-sm hover:shadow transition-all flex items-center justify-center gap-3 disabled:opacity-65"
               >
-                {googleLoading || authLoading ? (
+                {googleLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
                 ) : (
                   <GoogleMark className="w-5 h-5 shrink-0" />
                 )}
                 <span>
-                  {authLoading
-                    ? 'Completing Google Sign-In...'
-                    : googleLoading
-                    ? 'Opening Google Account Picker...'
-                    : 'Continue with Google'}
+                  {googleLoading ? 'Opening Google Account Picker...' : 'Continue with Google'}
                 </span>
               </button>
 
