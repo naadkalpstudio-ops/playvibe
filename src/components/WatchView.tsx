@@ -535,10 +535,31 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const suppressMiniTapRef = useRef(false);
   const isMiniModeRef = useRef(isMiniMode);
   isMiniModeRef.current = isMiniMode;
+  const onExpandFromMiniRef = useRef(onExpandFromMini);
+  onExpandFromMiniRef.current = onExpandFromMini;
+  const [miniControlsVisible, setMiniControlsVisible] = useState(false);
+  const miniControlsTimerRef = useRef<number | null>(null);
+  const miniLastTapRef = useRef<number>(0);
+
+  const showMiniControlsBriefly = () => {
+    setMiniControlsVisible(true);
+    if (miniControlsTimerRef.current) {
+      window.clearTimeout(miniControlsTimerRef.current);
+    }
+    miniControlsTimerRef.current = window.setTimeout(() => {
+      setMiniControlsVisible(false);
+      miniControlsTimerRef.current = null;
+    }, 2500);
+  };
 
   useEffect(() => {
     setDragOffsetY(0);
     setMiniOffset({ x: 0, y: 0 });
+    setMiniControlsVisible(false);
+    if (miniControlsTimerRef.current) {
+      window.clearTimeout(miniControlsTimerRef.current);
+      miniControlsTimerRef.current = null;
+    }
     didVerticalDragRef.current = false;
     mouseDragCleanupRef.current?.();
     mouseDragCleanupRef.current = null;
@@ -548,6 +569,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
     return () => {
       mouseDragCleanupRef.current?.();
       mouseDragCleanupRef.current = null;
+      if (miniControlsTimerRef.current) {
+        window.clearTimeout(miniControlsTimerRef.current);
+      }
     };
   }, []);
   const lastSavedSecRef = useRef<number>(-1);
@@ -725,7 +749,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
     const el = videoRef.current;
     if (!el || video.youtubeId) return;
     const handleEnterPiP = () => setIsSystemPiP(true);
-    const handleLeavePiP = () => setIsSystemPiP(false);
+    const handleLeavePiP = () => {
+      setIsSystemPiP(false);
+      if (document.visibilityState === 'visible' && !el.paused && isMiniModeRef.current) {
+        onExpandFromMiniRef.current?.(el.currentTime || 0);
+      }
+    };
     el.addEventListener('enterpictureinpicture', handleEnterPiP);
     el.addEventListener('leavepictureinpicture', handleLeavePiP);
     return () => {
@@ -3291,7 +3320,19 @@ export const WatchView: React.FC<WatchViewProps> = ({
             ? (e) => {
                 if ((e.target as HTMLElement).closest('button')) return;
                 if (suppressMiniTapRef.current) return;
-                onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+                const now = Date.now();
+                const isDoubleTap = now - miniLastTapRef.current < 320;
+                miniLastTapRef.current = now;
+                if (miniControlsVisible || isDoubleTap) {
+                  setMiniControlsVisible(false);
+                  if (miniControlsTimerRef.current) {
+                    window.clearTimeout(miniControlsTimerRef.current);
+                    miniControlsTimerRef.current = null;
+                  }
+                  onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+                } else {
+                  showMiniControlsBriefly();
+                }
               }
             : undefined
         }
@@ -4417,14 +4458,58 @@ export const WatchView: React.FC<WatchViewProps> = ({
               })()}
             </>
           )}
-          {/* Clean Unobstructed YouTube Floating Mini-Player Progress Line (Tap anywhere to expand, swipe to dismiss) */}
+          {/* YouTube Floating Mini-Player: Clean by default, single tap reveals Play/Pause & Close (~2.5s auto-hide), tap again/double-tap expands */}
           {isMiniMode && (
-            <div className="absolute inset-x-0 bottom-0 z-20 h-[2.5px] bg-white/25 pointer-events-none">
+            <>
               <div
-                className="h-full bg-[#FF0033] transition-[width] duration-150"
-                style={{ width: `${progressRatio}%` }}
-              />
-            </div>
+                className={`absolute inset-0 z-20 bg-black/40 transition-opacity duration-200 flex items-center justify-center ${
+                  miniControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    userPausedRef.current = true;
+                    videoRef.current?.pause();
+                    if (dubAudioRef.current && !dubAudioRef.current.paused) {
+                      dubAudioRef.current.pause();
+                    }
+                    onCloseWatch();
+                  }}
+                  aria-label="Close mini player"
+                  className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center border border-white/20 shadow transition-transform active:scale-90 ${
+                    miniControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    showMiniControlsBriefly();
+                    togglePlay();
+                  }}
+                  aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
+                  className={`w-9 h-9 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center border border-white/25 shadow-lg transition-transform active:scale-90 ${
+                    miniControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-4 h-4 fill-white" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-white ml-0.5" />
+                  )}
+                </button>
+              </div>
+              <div className="absolute inset-x-0 bottom-0 z-20 h-[2.5px] bg-white/25 pointer-events-none">
+                <div
+                  className="h-full bg-[#FF0033] transition-[width] duration-150"
+                  style={{ width: `${progressRatio}%` }}
+                />
+              </div>
+            </>
           )}
         </div>
 

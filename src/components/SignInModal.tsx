@@ -15,7 +15,17 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { DEFAULT_GOOGLE_OAUTH_CLIENT_ID, maskEmail, safeArray, validateChannelHandle } from '../utils/db';
-import { getDefaultGoogleOAuthClientId, signInWithGoogleAccountPicker, syncUserProfileToCloud } from '../utils/firebase';
+import {
+  decodeGoogleIdTokenJwt,
+  disableGoogleAutoSelect,
+  ensureGoogleIdentityScript,
+  getDefaultGoogleOAuthClientId,
+  GOOGLE_WEB_CLIENT_ID,
+  GoogleGsiGlobal,
+  signInWithGoogleAccountPicker,
+  signInWithGoogleIdCredential,
+  syncUserProfileToCloud,
+} from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
@@ -33,31 +43,13 @@ interface SignInModalProps {
   onSignOut: () => void;
 }
 
-interface GoogleCredentialResponse {
-  credential?: string;
-}
-
 interface GoogleTokenResponse {
   access_token?: string;
   error?: string;
 }
 
-interface GoogleAccountsGlobal {
+interface GoogleOAuth2Global {
   accounts?: {
-    id?: {
-      initialize: (cfg: {
-        client_id: string;
-        callback: (res: GoogleCredentialResponse) => void;
-        auto_select?: boolean;
-      }) => void;
-      prompt: (
-        cb?: (notification: {
-          isNotDisplayed?: () => boolean;
-          isSkippedMoment?: () => boolean;
-          isDismissedMoment?: () => boolean;
-        }) => void
-      ) => void;
-    };
     oauth2?: {
       initTokenClient: (cfg: {
         client_id: string;
@@ -115,17 +107,18 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   savedAccounts,
   existingHandles,
   googleOAuthClientId,
-  authLoading = false,
   onClose,
   onSelectAccount,
   onAddAccount,
   onSignOut,
 }) => {
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const gisBtnRef = useRef<HTMLDivElement>(null);
   const safeSavedAccounts = Array.isArray(savedAccounts) ? savedAccounts : [];
   const safeHandles = safeArray<string>(existingHandles);
   const googleClientId = (
     googleOAuthClientId ||
+    GOOGLE_WEB_CLIENT_ID ||
     getDefaultGoogleOAuthClientId() ||
     DEFAULT_GOOGLE_OAUTH_CLIENT_ID
   ).trim();
@@ -137,52 +130,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   const [customAvatar, setCustomAvatar] = useState('');
   const [error, setError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setStep('main');
-      setError('');
-      setGoogleLoading(false);
-    }
-  }, [open]);
-
-  // Dynamically load Google Identity Services when a Web Client ID is configured
-  useEffect(() => {
-    if (!open || !googleClientId) return;
-    const win = window as unknown as { google?: GoogleAccountsGlobal };
-    if (win.google?.accounts) return;
-
-    const existingScript = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.google.com/gsi/client"]'
-    );
-    if (existingScript) return;
-
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    document.head.appendChild(script);
-  }, [open, googleClientId]);
-
-  if (!open) return null;
-
-  const matchedExistingByEmail = email.trim()
-    ? safeSavedAccounts.find(
-        (a) => a.email && a.email.toLowerCase() === email.trim().toLowerCase()
-      )
-    : undefined;
-
-  const suggestedHandle =
-    handle.trim() ||
-    (name.trim() || email.split('@')[0] || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9_.]/g, '');
-
-  const handleCheck = validateChannelHandle(
-    suggestedHandle,
-    safeHandles,
-    matchedExistingByEmail?.handle
-  );
+  const [gisReady, setGisReady] = useState(false);
 
   const finalizeGoogleSession = (profile: {
     uid?: string;
@@ -190,9 +138,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     email?: string;
     name: string;
     picture?: string;
-  }) => {
+  }): UserSession => {
     const cleanEmail = profile.email ? profile.email.trim().toLowerCase() : undefined;
-    const cleanName = profile.name.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+    const cleanName =
+      profile.name.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
     const stableId = profile.uid || (profile.sub ? `google-${profile.sub}` : undefined);
     const existing = safeSavedAccounts.find(
       (a) =>
@@ -226,11 +175,107 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     onAddAccount(session);
     setGoogleLoading(false);
     onClose();
+    return session;
   };
 
-  const handleContinueWithGoogle = async () => {
-    setError('');
-    setGoogleLoading(true);
+  const handleGisCredentialRef = useRef<(credential: string) => void>(() => {});
+  handleGisCredentialRef.current = (credential: string) => {
+    const decoded = decodeGoogleIdTokenJwt(credential);
+    if (!decoded) {
+      setGoogleLoading(false);
+      setError('Could not read Google profile token. Try again below.');
+      return;
+    }
+    const instantSession = finalizeGoogleSession({
+      sub: decoded.sub,
+      email: decoded.email,
+      name: decoded.name,
+      picture: decoded.picture,
+    });
+    void signInWithGoogleIdCredential(credential).then((fbUser) => {
+      if (fbUser) {
+        void syncUserProfileToCloud({
+          ...instantSession,
+          id: fbUser.uid,
+          email: (fbUser.email || instantSession.email || '').toLowerCase() || undefined,
+          name: fbUser.displayName || instantSession.name,
+          avatar: fbUser.photoURL || instantSession.avatar,
+        }).catch(() => {});
+      }
+    });
+  };
+
+  useEffect(() => {
+    if (open) {
+      setStep('main');
+      setError('');
+      setGoogleLoading(false);
+    }
+  }, [open]);
+
+  // Load Google Identity Services & render a native Google Sign-In fallback button
+  useEffect(() => {
+    if (!open || step !== 'main' || !googleClientId) {
+      setGisReady(false);
+      return;
+    }
+    let active = true;
+    void ensureGoogleIdentityScript(3500).then((google) => {
+      if (!active || !google?.accounts?.id) return;
+      try {
+        google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: (res) => {
+            if (res?.credential) {
+              handleGisCredentialRef.current(res.credential);
+            }
+          },
+          auto_select: false,
+          use_fedcm_for_prompt: true,
+        });
+        if (gisBtnRef.current && google.accounts.id.renderButton) {
+          gisBtnRef.current.innerHTML = '';
+          const targetWidth = Math.min(340, Math.max(240, gisBtnRef.current.clientWidth || 300));
+          google.accounts.id.renderButton(gisBtnRef.current, {
+            theme: 'outline',
+            size: 'large',
+            type: 'standard',
+            shape: 'pill',
+            text: 'continue_with',
+            width: targetWidth,
+          });
+          setGisReady(true);
+        }
+      } catch {
+        setGisReady(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, step, googleClientId]);
+
+  if (!open) return null;
+
+  const matchedExistingByEmail = email.trim()
+    ? safeSavedAccounts.find(
+        (a) => a.email && a.email.toLowerCase() === email.trim().toLowerCase()
+      )
+    : undefined;
+
+  const suggestedHandle =
+    handle.trim() ||
+    (name.trim() || email.split('@')[0] || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_.]/g, '');
+
+  const handleCheck = validateChannelHandle(
+    suggestedHandle,
+    safeHandles,
+    matchedExistingByEmail?.handle
+  );
+
+  const runPopupFallback = async () => {
     try {
       const fbUser = await signInWithGoogleAccountPicker();
       if (fbUser) {
@@ -243,7 +288,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           picture: fbUser.photoURL || undefined,
         });
       } else {
-        // Redirect flow started; browser will return with authenticated user
         setGoogleLoading(false);
       }
     } catch (err: unknown) {
@@ -260,8 +304,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         setError('Network unavailable. Connect to internet or use an existing account below.');
         return;
       }
-      // If browser blocks third-party GIS/popup or domain isn't yet authorized, try GIS or surface clear message
-      const win = window as unknown as { google?: GoogleAccountsGlobal };
+      const win = window as unknown as { google?: GoogleOAuth2Global };
       if (googleClientId && win.google?.accounts?.oauth2) {
         try {
           const tokenClient = win.google.accounts.oauth2.initTokenClient({
@@ -298,6 +341,46 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
       setError(msg);
     }
+  };
+
+  const triggerGisPromptWithFallback = (google: GoogleGsiGlobal) => {
+    try {
+      google.accounts?.id?.initialize({
+        client_id: googleClientId,
+        callback: (res) => {
+          if (res?.credential) {
+            handleGisCredentialRef.current(res.credential);
+          }
+        },
+        auto_select: false,
+        use_fedcm_for_prompt: true,
+      });
+      google.accounts?.id?.prompt((notification) => {
+        if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
+          void runPopupFallback();
+        } else if (notification.isDismissedMoment?.()) {
+          setGoogleLoading(false);
+        }
+      });
+    } catch {
+      void runPopupFallback();
+    }
+  };
+
+  const handleContinueWithGoogle = async () => {
+    setError('');
+    setGoogleLoading(true);
+    const win = window as unknown as { google?: GoogleGsiGlobal };
+    if (win.google?.accounts?.id) {
+      triggerGisPromptWithFallback(win.google);
+      return;
+    }
+    const loadedGoogle = await ensureGoogleIdentityScript(1800);
+    if (loadedGoogle?.accounts?.id) {
+      triggerGisPromptWithFallback(loadedGoogle);
+      return;
+    }
+    await runPopupFallback();
   };
 
   const handleEmailChange = (val: string) => {
@@ -472,6 +555,11 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   {googleLoading ? 'Opening Google Account Picker...' : 'Continue with Google'}
                 </span>
               </button>
+
+              <div
+                ref={gisBtnRef}
+                className={gisReady ? 'flex justify-center min-h-[44px]' : 'hidden'}
+              />
 
               {safeSavedAccounts.length > 0 && (
                 <button
@@ -758,6 +846,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                disableGoogleAutoSelect();
                 onSignOut();
                 onClose();
               }}

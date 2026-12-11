@@ -1122,7 +1122,10 @@ export const OWNER_EMAILS = [
   'playvibe.officialapp@gmail.com',
   'naadkalpstudio@gmail.com',
 ] as const;
-export const DEFAULT_GOOGLE_OAUTH_CLIENT_ID =
+export const GOOGLE_WEB_CLIENT_ID =
+  '5807367074-rbrc413b9965fdajmvv33v3or75dntcm.apps.googleusercontent.com';
+export const DEFAULT_GOOGLE_OAUTH_CLIENT_ID = GOOGLE_WEB_CLIENT_ID;
+const LEGACY_GOOGLE_OAUTH_CLIENT_ID =
   '445126120711-uklqi1q9dnm5bmqlkgs3ma7cg1mj27fk.apps.googleusercontent.com';
 const FIREBASE_CONFIG_STORAGE_KEY = 'playvibe_firebase_config';
 const MAIN_APP_URL_STORAGE_KEY = 'playvibe_main_app_url';
@@ -1164,10 +1167,15 @@ export const loadOwnerAds = (): OwnerAdSettings => {
     storedMainAppUrl = '';
   }
   const merged = isPlainObject(raw) ? { ...fallback, ...(raw as Partial<OwnerAdSettings>) } : fallback;
+  const rawClientId = (merged.googleOAuthClientId || '').trim();
+  const resolvedClientId =
+    !rawClientId || rawClientId === LEGACY_GOOGLE_OAUTH_CLIENT_ID
+      ? DEFAULT_GOOGLE_OAUTH_CLIENT_ID
+      : rawClientId;
   return {
     ...merged,
     ownerEmail: (merged.ownerEmail || DEFAULT_OWNER_EMAIL).trim(),
-    googleOAuthClientId: (merged.googleOAuthClientId || DEFAULT_GOOGLE_OAUTH_CLIENT_ID).trim(),
+    googleOAuthClientId: resolvedClientId,
     mainAppUrl: (merged.mainAppUrl || storedMainAppUrl || '').trim(),
     firebaseConfigJson: (merged.firebaseConfigJson || storedFirebase || '').trim(),
   };

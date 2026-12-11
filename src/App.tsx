@@ -113,11 +113,16 @@ import {
   CharacterItem,
   CloudPublicUser,
   consumeGoogleRedirectResult,
+  decodeGoogleIdTokenJwt,
   deleteCloudVideoSDK,
+  ensureGoogleIdentityScript,
   fetchPublicVideosOnceSDK,
+  GOOGLE_WEB_CLIENT_ID,
+  GoogleGsiGlobal,
   pushCloudCommentSDK,
   pushCloudVideoSDK,
   signInWithGoogleAccountPicker,
+  signInWithGoogleIdCredential,
   signOutFirebase,
   subscribeCloudCharacters,
   subscribeCloudComments,
@@ -2304,6 +2309,8 @@ export default function App() {
       }
     };
 
+    void ensureGoogleIdentityScript(4000);
+
     const unsub = subscribeFirebaseAuthState((fbUser) => {
       if (active && fbUser) syncFbUser(fbUser, false, false);
     });
@@ -3453,49 +3460,129 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         onSignIn={() => setSignInModal({ open: true })}
         onGoogleSignIn={async () => {
-          try {
-            const fbUser = await signInWithGoogleAccountPicker();
-            if (fbUser) {
-              const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
-              const cleanName =
-                fbUser.displayName?.trim() ||
-                (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-              const existing = safeArray(savedAccounts).find(
-                (a) =>
-                  a.id === fbUser.uid ||
-                  (cleanEmail && a.email && a.email.toLowerCase() === cleanEmail)
-              );
-              const baseHandle =
-                cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
-                `creator${Math.floor(100 + Math.random() * 899)}`;
-              const session: UserSession = existing
-                ? {
-                    ...existing,
-                    id: fbUser.uid,
-                    email: cleanEmail || existing.email,
-                    name: cleanName || existing.name,
-                    avatar: fbUser.photoURL || existing.avatar,
-                    signedInAt: new Date().toISOString(),
-                  }
-                : {
-                    id: fbUser.uid,
-                    name: cleanName,
-                    handle: baseHandle.length >= 3 ? baseHandle : `${baseHandle}pv`,
-                    email: cleanEmail,
-                    avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
-                    channelBio: `Official PlayVibe channel for ${cleanName}.`,
-                    verified: false,
-                    vibeCount: 0,
-                    signedInAt: new Date().toISOString(),
-                  };
-              void syncUserProfileToCloud(session).catch(() => {});
-              handleAddAccount(session);
-              setMenuOpen(false);
-            }
-          } catch {
+          const clientId = (
+            ownerAds.googleOAuthClientId ||
+            GOOGLE_WEB_CLIENT_ID ||
+            DEFAULT_GOOGLE_OAUTH_CLIENT_ID
+          ).trim();
+
+          const completeProfile = (profile: {
+            uid?: string;
+            sub?: string;
+            email?: string;
+            name?: string;
+            picture?: string;
+          }): UserSession => {
+            const cleanEmail = profile.email ? profile.email.trim().toLowerCase() : undefined;
+            const cleanName =
+              profile.name?.trim() ||
+              (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+            const stableId = profile.uid || (profile.sub ? `google-${profile.sub}` : `google-${Date.now()}`);
+            const existing = safeArray(savedAccounts).find(
+              (a) =>
+                a.id === stableId ||
+                (cleanEmail && a.email && a.email.toLowerCase() === cleanEmail)
+            );
+            const baseHandle =
+              cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+              `creator${Math.floor(100 + Math.random() * 899)}`;
+            const session: UserSession = existing
+              ? {
+                  ...existing,
+                  id: stableId || existing.id,
+                  email: cleanEmail || existing.email,
+                  name: cleanName || existing.name,
+                  avatar: profile.picture || existing.avatar,
+                  signedInAt: new Date().toISOString(),
+                }
+              : {
+                  id: stableId,
+                  name: cleanName,
+                  handle: baseHandle.length >= 3 ? baseHandle : `${baseHandle}pv`,
+                  email: cleanEmail,
+                  avatar: profile.picture || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+                  channelBio: `Official PlayVibe channel for ${cleanName}.`,
+                  verified: false,
+                  vibeCount: 0,
+                  signedInAt: new Date().toISOString(),
+                };
+            void syncUserProfileToCloud(session).catch(() => {});
+            handleAddAccount(session);
             setMenuOpen(false);
-            setSignInModal({ open: true });
+            return session;
+          };
+
+          const runPopupSignIn = async () => {
+            try {
+              const fbUser = await signInWithGoogleAccountPicker();
+              if (fbUser) {
+                completeProfile({
+                  uid: fbUser.uid,
+                  email: fbUser.email || undefined,
+                  name: fbUser.displayName || undefined,
+                  picture: fbUser.photoURL || undefined,
+                });
+              }
+            } catch {
+              setMenuOpen(false);
+              setSignInModal({ open: true });
+            }
+          };
+
+          const win = window as unknown as { google?: GoogleGsiGlobal };
+          const google = win.google?.accounts?.id ? win.google : await ensureGoogleIdentityScript(1800);
+          if (google?.accounts?.id && clientId) {
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                resolve();
+              };
+              try {
+                google.accounts?.id?.initialize({
+                  client_id: clientId,
+                  callback: (res) => {
+                    const decoded = res?.credential ? decodeGoogleIdTokenJwt(res.credential) : null;
+                    if (decoded && res.credential) {
+                      const instant = completeProfile({
+                        sub: decoded.sub,
+                        email: decoded.email,
+                        name: decoded.name,
+                        picture: decoded.picture,
+                      });
+                      void signInWithGoogleIdCredential(res.credential).then((fbUser) => {
+                        if (fbUser) {
+                          void syncUserProfileToCloud({
+                            ...instant,
+                            id: fbUser.uid,
+                            email: (fbUser.email || instant.email || '').toLowerCase() || undefined,
+                            name: fbUser.displayName || instant.name,
+                            avatar: fbUser.photoURL || instant.avatar,
+                          }).catch(() => {});
+                        }
+                      });
+                    }
+                    finish();
+                  },
+                  auto_select: false,
+                  use_fedcm_for_prompt: true,
+                });
+                google.accounts?.id?.prompt((notification) => {
+                  if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
+                    void runPopupSignIn().finally(finish);
+                  } else if (notification.isDismissedMoment?.()) {
+                    finish();
+                  }
+                });
+              } catch {
+                void runPopupSignIn().finally(finish);
+              }
+            });
+            return;
           }
+
+          await runPopupSignIn();
         }}
         onOpenAccountSwitcher={() => setSignInModal({ open: true })}
         onSignOut={() => {

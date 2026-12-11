@@ -5,6 +5,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -277,6 +278,163 @@ export function isMobileOrStandaloneAuthEnv(): boolean {
   return isStandalonePwa || isMobileDevice;
 }
 
+export const GOOGLE_WEB_CLIENT_ID =
+  '5807367074-rbrc413b9965fdajmvv33v3or75dntcm.apps.googleusercontent.com';
+
+export interface DecodedGoogleIdProfile {
+  sub: string;
+  email?: string;
+  name: string;
+  picture?: string;
+}
+
+export interface GoogleGsiPromptNotification {
+  isNotDisplayed?: () => boolean;
+  isSkippedMoment?: () => boolean;
+  isDismissedMoment?: () => boolean;
+  getNotDisplayedReason?: () => string;
+  getSkippedReason?: () => string;
+}
+
+export interface GoogleGsiGlobal {
+  accounts?: {
+    id?: {
+      initialize: (cfg: {
+        client_id: string;
+        callback: (res: { credential?: string }) => void;
+        auto_select?: boolean;
+        cancel_on_tap_outside?: boolean;
+        use_fedcm_for_prompt?: boolean;
+      }) => void;
+      prompt: (cb?: (notification: GoogleGsiPromptNotification) => void) => void;
+      renderButton: (
+        parent: HTMLElement,
+        options: {
+          theme?: 'outline' | 'filled_blue' | 'filled_black';
+          size?: 'large' | 'medium' | 'small';
+          type?: 'standard' | 'icon';
+          shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+          text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+          logo_alignment?: 'left' | 'center';
+          width?: number | string;
+        }
+      ) => void;
+      disableAutoSelect?: () => void;
+    };
+    oauth2?: {
+      initTokenClient: (cfg: {
+        client_id: string;
+        scope: string;
+        callback: (res: { access_token?: string; error?: string }) => void;
+        error_callback?: (err: { type?: string; message?: string }) => void;
+      }) => {
+        requestAccessToken: (override?: { prompt?: string }) => void;
+      };
+    };
+  };
+}
+
+export function decodeGoogleIdTokenJwt(idToken: string): DecodedGoogleIdProfile | null {
+  try {
+    const parts = idToken.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const jsonStr = new TextDecoder('utf-8').decode(bytes);
+    const payload = JSON.parse(jsonStr) as {
+      sub?: string;
+      email?: string;
+      name?: string;
+      given_name?: string;
+      picture?: string;
+    };
+    if (!payload.sub && !payload.email) return null;
+    const cleanEmail = payload.email ? payload.email.trim().toLowerCase() : undefined;
+    const cleanName =
+      payload.name?.trim() ||
+      payload.given_name?.trim() ||
+      (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+    return {
+      sub: payload.sub || cleanEmail || `g-${Date.now()}`,
+      email: cleanEmail,
+      name: cleanName,
+      picture: typeof payload.picture === 'string' && payload.picture ? payload.picture : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function ensureGoogleIdentityScript(timeoutMs = 3500): Promise<GoogleGsiGlobal | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+  const win = window as unknown as { google?: GoogleGsiGlobal };
+  if (win.google?.accounts?.id) {
+    return Promise.resolve(win.google);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (val: GoogleGsiGlobal | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => {
+      done(win.google?.accounts?.id ? win.google : null);
+    }, timeoutMs);
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]'
+    );
+    if (existing) {
+      const poll = window.setInterval(() => {
+        if (win.google?.accounts?.id) {
+          window.clearInterval(poll);
+          done(win.google);
+        }
+      }, 60);
+      window.setTimeout(() => window.clearInterval(poll), timeoutMs);
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => done(win.google?.accounts?.id ? win.google : null);
+    script.onerror = () => done(null);
+    document.head.appendChild(script);
+  });
+}
+
+export async function signInWithGoogleIdCredential(idToken: string): Promise<FirebaseUser | null> {
+  if (!idToken) return null;
+  try {
+    const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(auth, credential);
+    return result.user;
+  } catch {
+    return null;
+  }
+}
+
+export function disableGoogleAutoSelect(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const win = window as unknown as { google?: GoogleGsiGlobal };
+    win.google?.accounts?.id?.disableAutoSelect?.();
+  } catch {
+    // ignore
+  }
+}
+
 // ---- Google Auth (Direct Popup Account Picker with Redirect Fallback & 3s Silent Redirect Check) ----
 export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | null> {
   const provider = new GoogleAuthProvider();
@@ -321,6 +479,7 @@ export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null
 }
 
 export async function signOutFirebase(): Promise<void> {
+  disableGoogleAutoSelect();
   try {
     await signOut(auth);
   } catch {
