@@ -109,7 +109,7 @@ function createFirestoreInstance(appInstance: FirebaseApp, databaseId?: string):
     return initializeFirestore(
       appInstance,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       targetDbId
@@ -129,13 +129,28 @@ let customSyncSignature = '';
 let customSyncApp: FirebaseApp | null = null;
 let customSyncDb: Firestore | null = null;
 
+function isPlaceholderProjectId(projectId?: string): boolean {
+  const clean = (projectId || '').trim().toLowerCase();
+  return (
+    !clean ||
+    clean === 'remixed-project-id' ||
+    clean === 'your-project-id' ||
+    clean === 'your_project_id' ||
+    clean === 'placeholder'
+  );
+}
+
 export function getActiveSyncFirestore(overrideConfigJson?: string): {
   firestore: Firestore;
   projectId: string;
   isCustom: boolean;
 } {
   const parsed = parseFirebaseConfigJson(overrideConfigJson);
-  if (!parsed || (parsed.projectId === primaryConfig.projectId && parsed.apiKey === primaryConfig.apiKey)) {
+  if (
+    !parsed ||
+    isPlaceholderProjectId(parsed.projectId) ||
+    (parsed.projectId === primaryConfig.projectId && parsed.apiKey === primaryConfig.apiKey)
+  ) {
     return {
       firestore: db,
       projectId: primaryConfig.projectId,
@@ -234,10 +249,19 @@ export async function testConnection(): Promise<void> {
   connectionTested = true;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+  } catch {
+    // proceed with connection check even if auth readiness throws
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       try {
         await getDocFromServer(doc(db, 'test', 'connection'));
       } catch (retryError) {

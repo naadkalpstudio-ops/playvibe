@@ -231,6 +231,8 @@ export default function App() {
   const [cloudCharacters, setCloudCharacters] = useState<CharacterItem[]>([]);
   const [cloudUsers, setCloudUsers] = useState<CloudPublicUser[]>([]);
   const [barsHidden, setBarsHidden] = useState(false);
+  const isOnline = useOnlineStatus();
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
 
   const isOwnerVerified = useMemo(
     () => isVerifiedOwnerSession(user, ownerAds),
@@ -243,6 +245,7 @@ export default function App() {
 
   const syncCloudVideos = useCallback(
     async (overrideConfigJson?: string): Promise<number> => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0;
       const cfg =
         overrideConfigJson !== undefined ? overrideConfigJson : ownerAds.firebaseConfigJson;
       const sdkFetched = safeArray<VideoItem>(await fetchPublicVideosOnceSDK(cfg));
@@ -258,6 +261,7 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (!isOnline || !firebaseAuthReady) return;
     let unsubVideos: (() => void) | null = null;
     let unsubComments: (() => void) | null = null;
     let unsubChars: (() => void) | null = null;
@@ -317,7 +321,7 @@ export default function App() {
       unsubChars?.();
       unsubUsers?.();
     };
-  }, [ownerAds.firebaseConfigJson, syncCloudVideos]);
+  }, [isOnline, firebaseAuthReady, ownerAds.firebaseConfigJson, syncCloudVideos]);
 
   const reloadScopedUserState = useCallback((nextUserId?: string) => {
     activeUserIdRef.current = nextUserId;
@@ -393,7 +397,6 @@ export default function App() {
   const [playQueueIds, setPlayQueueIds] = useState<string[]>([]);
   const [queueShuffle, setQueueShuffle] = useState(false);
   const [queueLoop, setQueueLoop] = useState(false);
-  const isOnline = useOnlineStatus();
 
   const showAppToast = (msg: string, onUndo?: () => void) => {
     if (appToastTimerRef.current) {
@@ -2312,7 +2315,9 @@ export default function App() {
     void ensureGoogleIdentityScript(4000);
 
     const unsub = subscribeFirebaseAuthState((fbUser) => {
-      if (active && fbUser) syncFbUser(fbUser, false, false);
+      if (!active) return;
+      setFirebaseAuthReady(true);
+      if (fbUser) syncFbUser(fbUser, false, false);
     });
 
     void consumeGoogleRedirectResult().then((fbUser) => {
