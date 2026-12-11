@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { DEFAULT_GOOGLE_OAUTH_CLIENT_ID, maskEmail, safeArray, validateChannelHandle } from '../utils/db';
-import { signInWithGoogleAccountPicker, syncUserProfileToCloud } from '../utils/firebase';
+import { getDefaultGoogleOAuthClientId, signInWithGoogleAccountPicker, syncUserProfileToCloud } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
@@ -126,7 +126,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   const safeHandles = safeArray<string>(existingHandles);
   const googleClientId = (
     googleOAuthClientId ||
-    import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+    getDefaultGoogleOAuthClientId() ||
     DEFAULT_GOOGLE_OAUTH_CLIENT_ID
   ).trim();
 

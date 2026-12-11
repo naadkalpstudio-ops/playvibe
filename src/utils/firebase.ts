@@ -19,6 +19,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   query,
@@ -89,21 +90,6 @@ interface ResolvedFirebaseConfig {
   firestoreDatabaseId?: string;
 }
 
-function getEnvFirebaseConfig(): ResolvedFirebaseConfig | null {
-  const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
-  const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
-  if (!apiKey || !projectId) return null;
-  return {
-    apiKey,
-    projectId,
-    authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || `${projectId}.firebaseapp.com`).trim(),
-    storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || `${projectId}.firebasestorage.app`).trim(),
-    messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim() || undefined,
-    appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim() || undefined,
-    firestoreDatabaseId: (import.meta.env.VITE_FIREBASE_DATABASE_ID || '(default)').trim(),
-  };
-}
-
 function getBundledConfig(): ResolvedFirebaseConfig {
   return {
     apiKey: bundledConfig.apiKey,
@@ -116,13 +102,26 @@ function getBundledConfig(): ResolvedFirebaseConfig {
   };
 }
 
-const primaryConfig = getEnvFirebaseConfig() || getBundledConfig();
+function createFirestoreInstance(appInstance: FirebaseApp, databaseId?: string): Firestore {
+  const targetDbId = databaseId && databaseId !== '(default)' ? databaseId : undefined;
+  try {
+    return initializeFirestore(
+      appInstance,
+      {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      targetDbId
+    );
+  } catch {
+    return targetDbId ? getFirestore(appInstance, targetDbId) : getFirestore(appInstance);
+  }
+}
+
+const primaryConfig = getBundledConfig();
 const primaryApp: FirebaseApp = getApps()[0] || initializeApp(primaryConfig);
 export const auth: Auth = getAuth(primaryApp);
-export const db: Firestore =
-  primaryConfig.firestoreDatabaseId && primaryConfig.firestoreDatabaseId !== '(default)'
-    ? getFirestore(primaryApp, primaryConfig.firestoreDatabaseId)
-    : getFirestore(primaryApp);
+export const db: Firestore = createFirestoreInstance(primaryApp, primaryConfig.firestoreDatabaseId);
 
 // Optional shared secondary app when Owner overrides Firebase Config JSON in Box 3
 let customSyncSignature = '';
@@ -159,10 +158,7 @@ export function getActiveSyncFirestore(overrideConfigJson?: string): {
         },
         appName
       );
-    customSyncDb =
-      parsed.firestoreDatabaseId && parsed.firestoreDatabaseId !== '(default)'
-        ? getFirestore(customSyncApp, parsed.firestoreDatabaseId)
-        : getFirestore(customSyncApp);
+    customSyncDb = createFirestoreInstance(customSyncApp, parsed.firestoreDatabaseId);
     customSyncSignature = sig;
   }
   return {
@@ -174,6 +170,10 @@ export function getActiveSyncFirestore(overrideConfigJson?: string): {
 
 export function getDefaultFirebaseProjectId(): string {
   return primaryConfig.projectId;
+}
+
+export function getDefaultGoogleOAuthClientId(): string {
+  return typeof bundledConfig.oAuthClientId === 'string' ? bundledConfig.oAuthClientId.trim() : '';
 }
 
 function isPermissionDeniedError(error: unknown): boolean {
@@ -231,11 +231,23 @@ let connectionTested = false;
 export async function testConnection(): Promise<void> {
   if (connectionTested) return;
   connectionTested = true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline') &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
     }
   }
 }
