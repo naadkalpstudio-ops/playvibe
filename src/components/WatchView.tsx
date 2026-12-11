@@ -3240,20 +3240,20 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   const finalX = drag.baseX + dx;
                   const finalY = drag.baseY + dy;
 
-                  const cardW = isShortMini ? 105 : 175;
+                  const cardW = isShortMini ? 105 : 176;
                   const cardH = isShortMini ? 175 : 100;
                   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
                   const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
-                  const leftX = 0;
-                  const rightX = Math.max(0, vw - cardW - 24);
+                  const leftX = Math.min(0, -(vw - cardW - 24));
+                  const rightX = 0;
                   const topY = Math.min(0, -(vh - cardH - (bottomNavHidden ? 14 : 74) - 64));
                   const bottomY = 0;
 
                   const elapsed = Math.max(16, Date.now() - drag.startTime);
                   const vx = dx / elapsed;
                   const swipedOff =
-                    finalX < -72 ||
-                    finalX > rightX + 72 ||
+                    finalX > 72 ||
+                    finalX < leftX - 72 ||
                     finalY > 80 ||
                     (Math.abs(dx) > 68 && Math.abs(vx) > 0.48 && Math.abs(dx) > Math.abs(dy) * 1.35);
 
@@ -3298,14 +3298,14 @@ export const WatchView: React.FC<WatchViewProps> = ({
         style={
           isMiniMode
             ? (() => {
-                const cardW = isShortMini ? 105 : 175;
+                const cardW = isShortMini ? 105 : 176;
                 const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
-                const maxRight = Math.max(0, vw - cardW - 24);
+                const minLeft = Math.min(0, -(vw - cardW - 24));
                 const overEdge =
-                  miniOffset.x < -30
-                    ? Math.abs(miniOffset.x)
-                    : miniOffset.x > maxRight + 30
-                    ? miniOffset.x - maxRight
+                  miniOffset.x > 30
+                    ? miniOffset.x
+                    : miniOffset.x < minLeft - 30
+                    ? Math.abs(miniOffset.x - minLeft)
                     : miniOffset.y > 40
                     ? miniOffset.y
                     : 0;
@@ -3346,9 +3346,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         className={
           isMiniMode
-            ? `fixed ${bottomNavHidden ? 'bottom-[14px]' : 'bottom-[74px]'} left-3 z-[80] ${
-                isShortMini ? 'w-[105px] h-[175px]' : 'w-[175px] h-[100px]'
-              } rounded-[12px] shadow-[0_12px_32px_rgba(0,0,0,0.48)] border border-white/25 bg-black group overflow-hidden select-none cursor-pointer`
+            ? `fixed ${bottomNavHidden ? 'bottom-[14px]' : 'bottom-[74px]'} right-3 z-[80] ${
+                isShortMini ? 'w-[105px] h-[175px]' : 'w-[176px] h-[100px]'
+              } rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.48)] border border-white/25 bg-black group overflow-hidden select-none cursor-pointer`
             : undefined
         }
       >
@@ -3686,7 +3686,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
               {/* Dedicated 🎧 Audio Mode Listening Stage + 5-Band Web Audio Equalizer + 200% Booster */}
               {!isMiniMode && playerMode === 'audio' && (
-                <div className="absolute inset-0 z-25 bg-gradient-to-br from-[#090D16] via-[#131B36] to-[#1D1030] flex flex-col items-center justify-center p-3 sm:p-4 text-white overflow-y-auto pointer-events-auto">
+                <div
+                  onClick={() => toggleControlsCleanly()}
+                  className="absolute inset-0 z-25 bg-gradient-to-br from-[#090D16] via-[#131B36] to-[#1D1030] flex flex-col items-center justify-center p-3 sm:p-4 text-white overflow-y-auto pointer-events-auto"
+                >
                   <img
                     src={video.thumbnailUrl}
                     alt=""
