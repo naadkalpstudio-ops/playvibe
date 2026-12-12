@@ -23,14 +23,16 @@ import {
   initializeFirestore,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import bundledConfig from '../../firebase-applet-config.json';
-import { CommentItem, CreatorCategory, UserSession, VideoItem } from '../types';
+import { CommentItem, CreatorCategory, UserSession, VibePostItem, VideoItem } from '../types';
 import { normalizeCreatorCategory, parseFirebaseConfigJson, safeArray } from './db';
 
 export enum OperationType {
@@ -109,7 +111,7 @@ function createFirestoreInstance(appInstance: FirebaseApp, databaseId?: string):
     return initializeFirestore(
       appInstance,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       targetDbId
@@ -123,6 +125,39 @@ const primaryConfig = getBundledConfig();
 const primaryApp: FirebaseApp = getApps()[0] || initializeApp(primaryConfig);
 export const auth: Auth = getAuth(primaryApp);
 export const db: Firestore = createFirestoreInstance(primaryApp, primaryConfig.firestoreDatabaseId);
+const primaryStorage = primaryConfig.storageBucket ? getStorage(primaryApp) : null;
+
+export async function uploadMediaBlobToCloudStorage(
+  storagePath: string,
+  blob: Blob,
+  timeoutMs = 15000
+): Promise<string | null> {
+  if (!primaryStorage || !auth.currentUser?.uid || !blob || blob.size <= 0) return null;
+  // Cap direct browser upload size at 40 MB to avoid hanging mobile connections
+  if (blob.size > 40 * 1024 * 1024) return null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const cleanPath = storagePath.replace(/^\/+/, '');
+    const storageRef = ref(primaryStorage, cleanPath);
+    const task = (async () => {
+      await uploadBytes(storageRef, blob, {
+        contentType: blob.type || undefined,
+      });
+      return await getDownloadURL(storageRef);
+    })();
+    const url = await Promise.race([
+      task,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+    return typeof url === 'string' && url.length > 0 && url.length <= 2048 ? url : null;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 // Optional shared secondary app when Owner overrides Firebase Config JSON in Box 3
 let customSyncSignature = '';
@@ -581,6 +616,22 @@ export async function syncUserProfileToCloud(session: UserSession): Promise<void
   }
 }
 
+function isPublicVisibilityValue(vis: unknown): boolean {
+  return vis === 'public' || vis === 'Public 🌐';
+}
+
+function extractMillis(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis?: unknown }).toMillis === 'function') {
+    try {
+      return (val as { toMillis: () => number }).toMillis();
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 // ---- Cloud Video Normalization & Write/Delete ----
 function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem | null {
   const videoUrl = typeof raw.videoUrl === 'string' ? raw.videoUrl.trim() : '';
@@ -595,6 +646,35 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
       language: typeof raw.language === 'string' ? raw.language : undefined,
     }
   ) as Exclude<CreatorCategory, 'All'>;
+
+  const creatorUid =
+    typeof raw.creatorUid === 'string' && raw.creatorUid
+      ? raw.creatorUid
+      : typeof raw.ownerId === 'string'
+      ? raw.ownerId
+      : undefined;
+  const creatorName =
+    typeof raw.creatorName === 'string' && raw.creatorName
+      ? raw.creatorName
+      : typeof raw.channelName === 'string' && raw.channelName
+      ? raw.channelName
+      : 'Creator';
+  const creatorHandle =
+    typeof raw.creatorHandle === 'string' && raw.creatorHandle
+      ? raw.creatorHandle
+      : typeof raw.channelHandle === 'string' && raw.channelHandle
+      ? raw.channelHandle
+      : 'creator';
+  const creatorAvatar =
+    typeof raw.creatorAvatar === 'string' && raw.creatorAvatar
+      ? raw.creatorAvatar
+      : typeof raw.channelAvatar === 'string'
+      ? raw.channelAvatar
+      : '';
+  const uploadedAtMs =
+    (Number.isFinite(Number(raw.uploadedAtMs)) ? Number(raw.uploadedAtMs) : undefined) ??
+    extractMillis(raw.createdAt) ??
+    extractMillis(raw.updatedAt);
 
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : docId,
@@ -615,30 +695,47 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     shortSoundUrl: typeof raw.shortSoundUrl === 'string' ? raw.shortSoundUrl : undefined,
     category,
     language: typeof raw.language === 'string' && raw.language ? raw.language : 'English',
-    channelId: typeof raw.channelId === 'string' && raw.channelId ? raw.channelId : String(raw.ownerId || 'ch-creator'),
-    channelName: typeof raw.channelName === 'string' && raw.channelName ? raw.channelName : 'Creator',
-    channelHandle: typeof raw.channelHandle === 'string' && raw.channelHandle ? raw.channelHandle : 'creator',
-    channelAvatar: typeof raw.channelAvatar === 'string' ? raw.channelAvatar : '',
+    channelId:
+      typeof raw.channelId === 'string' && raw.channelId
+        ? raw.channelId
+        : String(creatorUid || 'ch-creator'),
+    channelName: typeof raw.channelName === 'string' && raw.channelName ? raw.channelName : creatorName,
+    channelHandle:
+      typeof raw.channelHandle === 'string' && raw.channelHandle ? raw.channelHandle : creatorHandle,
+    channelAvatar: typeof raw.channelAvatar === 'string' && raw.channelAvatar ? raw.channelAvatar : creatorAvatar,
     channelVerified: Boolean(raw.channelVerified),
-    ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : undefined,
+    ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : creatorUid,
+    creatorUid,
+    creatorName,
+    creatorHandle,
+    creatorAvatar,
     visibility:
       raw.visibility === 'Private 🔒' ||
       raw.visibility === 'Unlisted 🔗' ||
       raw.visibility === 'Schedule ⏰'
         ? raw.visibility
+        : raw.visibility === 'public'
+        ? 'public'
         : 'Public 🌐',
+    status:
+      raw.status === 'draft' || raw.status === 'scheduled' || raw.status === 'published'
+        ? raw.status
+        : raw.isDraft
+        ? 'draft'
+        : 'published',
     scheduledAt: typeof raw.scheduledAt === 'string' ? raw.scheduledAt : undefined,
     views: Number.isFinite(Number(raw.views)) ? Math.max(0, Math.floor(Number(raw.views))) : 0,
     likes: Number.isFinite(Number(raw.likes)) ? Math.max(0, Math.floor(Number(raw.likes))) : 0,
     dislikes: Number.isFinite(Number(raw.dislikes)) ? Math.max(0, Math.floor(Number(raw.dislikes))) : 0,
     fires: Number.isFinite(Number(raw.fires)) ? Math.max(0, Math.floor(Number(raw.fires))) : 0,
     publishedAt: typeof raw.publishedAt === 'string' && raw.publishedAt ? raw.publishedAt : 'Recently',
-    uploadedAtMs: Number.isFinite(Number(raw.uploadedAtMs)) ? Number(raw.uploadedAtMs) : undefined,
+    uploadedAtMs,
     hashtags: safeArray<string>(raw.hashtags),
     tags: safeArray<string>(raw.tags),
     isAIGenerated: Boolean(raw.isAIGenerated),
     isKidsSafe: typeof raw.isKidsSafe === 'boolean' ? raw.isKidsSafe : undefined,
     isAgeRestricted: typeof raw.isAgeRestricted === 'boolean' ? raw.isAgeRestricted : undefined,
+    isUserUpload: raw.isUserUpload !== false,
     isDraft: Boolean(raw.isDraft),
     hasLocalBlob: false,
     hasLocalThumbBlob: false,
@@ -658,18 +755,55 @@ export async function pushCloudVideoSDK(
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const videoId = toValidFirestoreId(video.id, 'vid');
   const path = `videos/${videoId}`;
+  const videoDocRef = doc(firestore, 'videos', videoId);
+  const safeUid = toValidFirestoreId(uid, 'user');
 
   const safeThumb =
-    video.thumbnailUrl && !video.thumbnailUrl.startsWith('blob:') && video.thumbnailUrl.length <= 2048
+    video.thumbnailUrl &&
+    !video.thumbnailUrl.startsWith('blob:') &&
+    !video.thumbnailUrl.startsWith('data:') &&
+    video.thumbnailUrl.length <= 2048
       ? video.thumbnailUrl
       : '';
   const safeAvatar =
-    video.channelAvatar && !video.channelAvatar.startsWith('blob:') && video.channelAvatar.length <= 2048
+    video.channelAvatar &&
+    !video.channelAvatar.startsWith('blob:') &&
+    video.channelAvatar.length <= 2048
       ? video.channelAvatar
       : '';
 
+  const normalizedVisibility =
+    !video.isDraft && (!video.visibility || isPublicVisibilityValue(video.visibility))
+      ? 'public'
+      : video.visibility || 'public';
+  const normalizedStatus = video.isDraft
+    ? 'draft'
+    : video.visibility === 'Schedule ⏰'
+    ? 'scheduled'
+    : 'published';
+
   try {
-    await setDoc(doc(firestore, 'videos', videoId), {
+    let existingCreatedAt: unknown = null;
+    let existingOwnerId: string | null = null;
+    try {
+      const existingSnap = await getDoc(videoDocRef);
+      if (existingSnap.exists()) {
+        const d = existingSnap.data();
+        existingCreatedAt = d?.createdAt || null;
+        existingOwnerId = typeof d?.ownerId === 'string' ? d.ownerId : null;
+      }
+    } catch {
+      // treat as create
+    }
+
+    const creatorName = clampString(video.creatorName || video.channelName, 120, 'Creator');
+    const creatorHandle = clampString(
+      (video.creatorHandle || video.channelHandle || 'creator').replace(/^@+/, ''),
+      64,
+      'creator'
+    );
+
+    await setDoc(videoDocRef, {
       id: videoId,
       title: clampString(video.title, 200, 'Untitled Video'),
       description: clampString(video.description, 5000, ''),
@@ -684,13 +818,18 @@ export async function pushCloudVideoSDK(
       isLive: Boolean(video.isLive),
       category: clampString(video.category, 64, 'Vlogs'),
       language: clampString(video.language, 64, 'English'),
-      channelId: toValidFirestoreId(video.channelId || uid, 'ch'),
-      channelName: clampString(video.channelName, 120, 'Creator'),
-      channelHandle: clampString(video.channelHandle, 64, 'creator'),
+      channelId: toValidFirestoreId(video.channelId || safeUid, 'ch'),
+      channelName: creatorName,
+      channelHandle: creatorHandle,
       channelAvatar: safeAvatar,
       channelVerified: Boolean(video.channelVerified),
-      ownerId: toValidFirestoreId(uid, 'user'),
-      visibility: video.visibility || 'Public 🌐',
+      ownerId: existingOwnerId || safeUid,
+      creatorUid: safeUid,
+      creatorName,
+      creatorHandle,
+      creatorAvatar: safeAvatar,
+      visibility: normalizedVisibility,
+      status: normalizedStatus,
       ...(video.scheduledAt ? { scheduledAt: clampString(video.scheduledAt, 64) } : {}),
       views: Math.max(0, Math.floor(Number(video.views) || 0)),
       likes: Math.max(0, Math.floor(Number(video.likes) || 0)),
@@ -701,7 +840,9 @@ export async function pushCloudVideoSDK(
       hashtags: safeArray<string>(video.hashtags).slice(0, 20),
       tags: safeArray<string>(video.tags).slice(0, 30),
       isAIGenerated: Boolean(video.isAIGenerated),
+      isUserUpload: true,
       isDraft: Boolean(video.isDraft),
+      createdAt: existingCreatedAt || serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     return true;
@@ -729,23 +870,55 @@ export async function fetchPublicVideosOnceSDK(
   overrideConfigJson?: string
 ): Promise<VideoItem[]> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  const byId = new Map<string, VideoItem>();
   try {
-    const q = query(
-      collection(firestore, 'videos'),
-      where('visibility', '==', 'Public 🌐'),
-      where('isDraft', '==', false),
-      limit(60)
-    );
-    const snap = await getDocs(q);
-    const items: VideoItem[] = [];
-    snap.forEach((d) => {
+    let publicSnap;
+    try {
+      publicSnap = await getDocs(
+        query(
+          collection(firestore, 'videos'),
+          where('visibility', '==', 'public'),
+          where('isDraft', '==', false),
+          orderBy('createdAt', 'desc'),
+          limit(60)
+        )
+      );
+    } catch {
+      publicSnap = await getDocs(
+        query(
+          collection(firestore, 'videos'),
+          where('visibility', '==', 'public'),
+          where('isDraft', '==', false),
+          limit(60)
+        )
+      );
+    }
+    publicSnap.forEach((d) => {
       const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-      if (item) items.push(item);
+      if (item && !item.isDraft) byId.set(item.id, item);
     });
-    return items.sort((a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0));
   } catch {
-    return [];
+    // ignore primary error and try legacy
   }
+
+  try {
+    const legacySnap = await getDocs(
+      query(
+        collection(firestore, 'videos'),
+        where('visibility', '==', 'Public 🌐'),
+        where('isDraft', '==', false),
+        limit(60)
+      )
+    );
+    legacySnap.forEach((d) => {
+      const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
+      if (item && !item.isDraft && !byId.has(item.id)) byId.set(item.id, item);
+    });
+  } catch {
+    // ignore legacy error
+  }
+
+  return Array.from(byId.values()).sort((a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0));
 }
 
 // ---- Real-Time onSnapshot Ecosystem Listeners ----
@@ -754,27 +927,297 @@ export function subscribeCloudPublicVideos(
   overrideConfigJson?: string
 ): () => void {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
-  const q = query(
+  let publicItems: VideoItem[] = [];
+  let legacyItems: VideoItem[] = [];
+  let unsubFallback: (() => void) | null = null;
+
+  const emitMerged = () => {
+    const byId = new Map<string, VideoItem>();
+    [...publicItems, ...legacyItems].forEach((item) => {
+      if (!item.isDraft) byId.set(item.id, item);
+    });
+    const merged = Array.from(byId.values()).sort(
+      (a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0)
+    );
+    onVideos(merged);
+  };
+
+  const subscribeFallbackPublic = () => {
+    const fallbackQ = query(
+      collection(firestore, 'videos'),
+      where('visibility', '==', 'public'),
+      where('isDraft', '==', false),
+      limit(60)
+    );
+    unsubFallback = onSnapshot(
+      fallbackQ,
+      (snap) => {
+        const items: VideoItem[] = [];
+        snap.forEach((d) => {
+          const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
+          if (item && !item.isDraft) items.push(item);
+        });
+        publicItems = items;
+        emitMerged();
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'videos', true);
+      }
+    );
+  };
+
+  const primaryQ = query(
+    collection(firestore, 'videos'),
+    where('visibility', '==', 'public'),
+    where('isDraft', '==', false),
+    orderBy('createdAt', 'desc'),
+    limit(60)
+  );
+  const unsubPrimary = onSnapshot(
+    primaryQ,
+    (snap) => {
+      const items: VideoItem[] = [];
+      snap.forEach((d) => {
+        const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
+        if (item && !item.isDraft) items.push(item);
+      });
+      publicItems = items;
+      emitMerged();
+    },
+    (error) => {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code || '')
+          : '';
+      if (code === 'failed-precondition' || code === 'permission-denied') {
+        subscribeFallbackPublic();
+      } else {
+        handleFirestoreError(error, OperationType.LIST, 'videos', true);
+      }
+    }
+  );
+
+  const legacyQ = query(
     collection(firestore, 'videos'),
     where('visibility', '==', 'Public 🌐'),
     where('isDraft', '==', false),
     limit(60)
   );
-  return onSnapshot(
-    q,
+  const unsubLegacy = onSnapshot(
+    legacyQ,
     (snap) => {
       const items: VideoItem[] = [];
       snap.forEach((d) => {
         const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-        if (item) items.push(item);
+        if (item && !item.isDraft) items.push(item);
       });
-      items.sort((a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0));
-      onVideos(items);
+      legacyItems = items;
+      emitMerged();
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, 'videos', true);
+    () => {
+      // ignore if legacy query fails silently
     }
   );
+
+  return () => {
+    unsubPrimary();
+    unsubLegacy();
+    unsubFallback?.();
+  };
+}
+
+// ---- Global Vibe Posts Collection (Public Community Posts & Polls) ----
+function docToVibePostItem(raw: Record<string, unknown>, docId: string): VibePostItem | null {
+  const channelName = typeof raw.channelName === 'string' && raw.channelName ? raw.channelName : 'Creator';
+  const channelHandle = typeof raw.channelHandle === 'string' && raw.channelHandle ? raw.channelHandle : 'creator';
+  const timestampMs =
+    (Number.isFinite(Number(raw.timestampMs)) ? Number(raw.timestampMs) : undefined) ??
+    extractMillis(raw.createdAt) ??
+    extractMillis(raw.updatedAt) ??
+    Date.now();
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : docId,
+    channelId: typeof raw.channelId === 'string' && raw.channelId ? raw.channelId : String(raw.creatorUid || 'ch-creator'),
+    channelName,
+    channelHandle,
+    channelAvatar: typeof raw.channelAvatar === 'string' ? raw.channelAvatar : '',
+    channelVerified: Boolean(raw.channelVerified),
+    authorId: typeof raw.creatorUid === 'string' ? raw.creatorUid : undefined,
+    creatorUid: typeof raw.creatorUid === 'string' ? raw.creatorUid : undefined,
+    creatorName: channelName,
+    creatorHandle: channelHandle,
+    creatorAvatar: typeof raw.channelAvatar === 'string' ? raw.channelAvatar : '',
+    visibility:
+      raw.visibility === 'Vibers Only 🔒'
+        ? 'Vibers Only 🔒'
+        : raw.visibility === 'public'
+        ? 'public'
+        : 'Public 🌐',
+    status: raw.status === 'draft' ? 'draft' : 'published',
+    text: typeof raw.text === 'string' ? raw.text : '',
+    imageUrl: typeof raw.imageUrl === 'string' && raw.imageUrl ? raw.imageUrl : undefined,
+    hasLocalImageBlob: false,
+    linkUrl: typeof raw.linkUrl === 'string' && raw.linkUrl ? raw.linkUrl : undefined,
+    linkTitle: typeof raw.linkTitle === 'string' && raw.linkTitle ? raw.linkTitle : undefined,
+    pollOptions: Array.isArray(raw.pollOptions)
+      ? (raw.pollOptions as VibePostItem['pollOptions'])
+      : undefined,
+    vibesCount: Number.isFinite(Number(raw.vibesCount)) ? Math.max(0, Math.floor(Number(raw.vibesCount))) : 0,
+    cheersCount: Number.isFinite(Number(raw.cheersCount)) ? Math.max(0, Math.floor(Number(raw.cheersCount))) : 0,
+    replies: safeArray<VibePostItem['replies'][number]>(raw.replies),
+    isFeatured: Boolean(raw.isFeatured),
+    createdAt: 'Recently',
+    timestampMs,
+  };
+}
+
+export async function pushCloudPostSDK(
+  post: VibePostItem,
+  overrideConfigJson?: string
+): Promise<boolean> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !post.id) return false;
+  const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  const postId = toValidFirestoreId(post.id, 'vpost');
+  const postRef = doc(firestore, 'posts', postId);
+  const safeUid = toValidFirestoreId(uid, 'user');
+  const safeAvatar =
+    post.channelAvatar && !post.channelAvatar.startsWith('blob:') && post.channelAvatar.length <= 2048
+      ? post.channelAvatar
+      : '';
+  const safeImage =
+    post.imageUrl &&
+    !post.imageUrl.startsWith('blob:') &&
+    !post.imageUrl.startsWith('data:') &&
+    post.imageUrl.length <= 2048
+      ? post.imageUrl
+      : '';
+
+  try {
+    let existingCreatedAt: unknown = null;
+    try {
+      const snap = await getDoc(postRef);
+      if (snap.exists()) existingCreatedAt = snap.data()?.createdAt || null;
+    } catch {
+      // ignore
+    }
+
+    await setDoc(postRef, {
+      id: postId,
+      channelId: toValidFirestoreId(post.channelId || safeUid, 'ch'),
+      channelName: clampString(post.creatorName || post.channelName, 120, 'Creator'),
+      channelHandle: clampString((post.creatorHandle || post.channelHandle || 'creator').replace(/^@+/, ''), 64, 'creator'),
+      channelAvatar: safeAvatar,
+      channelVerified: Boolean(post.channelVerified),
+      creatorUid: safeUid,
+      visibility: post.visibility === 'Vibers Only 🔒' ? 'Vibers Only 🔒' : 'public',
+      status: post.status || 'published',
+      text: clampString(post.text, 4000, ''),
+      ...(safeImage ? { imageUrl: safeImage } : {}),
+      ...(post.linkUrl && post.linkUrl.length <= 2048 ? { linkUrl: post.linkUrl } : {}),
+      ...(post.linkTitle ? { linkTitle: clampString(post.linkTitle, 200) } : {}),
+      ...(Array.isArray(post.pollOptions) && post.pollOptions.length > 0
+        ? { pollOptions: post.pollOptions.slice(0, 10) }
+        : {}),
+      vibesCount: Math.max(0, Math.floor(Number(post.vibesCount) || 0)),
+      cheersCount: Math.max(0, Math.floor(Number(post.cheersCount) || 0)),
+      replies: safeArray(post.replies).slice(0, 100),
+      isFeatured: Boolean(post.isFeatured),
+      timestampMs: Math.floor(Number(post.timestampMs) || Date.now()),
+      createdAt: existingCreatedAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `posts/${postId}`, true);
+    return false;
+  }
+}
+
+export async function updateCloudPostFieldsSDK(
+  postId: string,
+  patch: Partial<Pick<VibePostItem, 'vibesCount' | 'cheersCount' | 'replies' | 'pollOptions'>>,
+  overrideConfigJson?: string
+): Promise<void> {
+  if (!auth.currentUser?.uid || !postId) return;
+  const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  const safeId = toValidFirestoreId(postId, 'vpost');
+  try {
+    await updateDoc(doc(firestore, 'posts', safeId), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Post may be local-only seed post
+  }
+}
+
+export async function deleteCloudPostSDK(
+  postId: string,
+  overrideConfigJson?: string
+): Promise<void> {
+  if (!auth.currentUser?.uid || !postId) return;
+  const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  const safeId = toValidFirestoreId(postId, 'vpost');
+  try {
+    await deleteDoc(doc(firestore, 'posts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `posts/${safeId}`, true);
+  }
+}
+
+export function subscribeCloudPublicPosts(
+  onPosts: (posts: VibePostItem[]) => void,
+  overrideConfigJson?: string
+): () => void {
+  const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  let unsubFallback: (() => void) | null = null;
+
+  const parseSnap = (snap: { forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void }) => {
+    const items: VibePostItem[] = [];
+    snap.forEach((d) => {
+      const item = docToVibePostItem(d.data() as Record<string, unknown>, d.id);
+      if (item && item.status !== 'draft') items.push(item);
+    });
+    items.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
+    onPosts(items);
+  };
+
+  const subscribeFallback = () => {
+    const fq = query(
+      collection(firestore, 'posts'),
+      where('visibility', '==', 'public'),
+      where('status', '==', 'published'),
+      limit(50)
+    );
+    unsubFallback = onSnapshot(fq, parseSnap, (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'posts', true);
+    });
+  };
+
+  const primaryQ = query(
+    collection(firestore, 'posts'),
+    where('visibility', '==', 'public'),
+    where('status', '==', 'published'),
+    orderBy('createdAt', 'desc'),
+    limit(50)
+  );
+  const unsubPrimary = onSnapshot(primaryQ, parseSnap, (error) => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    if (code === 'failed-precondition' || code === 'permission-denied') {
+      subscribeFallback();
+    } else {
+      handleFirestoreError(error, OperationType.LIST, 'posts', true);
+    }
+  });
+
+  return () => {
+    unsubPrimary();
+    unsubFallback?.();
+  };
 }
 
 export function subscribeCloudComments(

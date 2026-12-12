@@ -687,6 +687,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
   // Continuous Background Audio Playback (when Audio Mode is active) OR Automatic System PiP on app leave (in Video Mode)
   useEffect(() => {
     if (video.youtubeId) return;
+    let blurTimer: number | null = null;
+    const clearBlurTimer = () => {
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+    };
     const handleVisibilityOrLeave = () => {
       const el = videoRef.current;
       if (!el || userPausedRef.current || el.ended) return;
@@ -702,7 +709,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         return;
       }
-      if (isHidden && playerMode === 'video' && !el.paused) {
+      if (isHidden && playerMode === 'video' && !el.paused && document.pictureInPictureElement !== el) {
         void requestSystemPiP(true);
       }
     };
@@ -714,15 +721,37 @@ export const WatchView: React.FC<WatchViewProps> = ({
         if (el.paused) el.play().catch(() => {});
         return;
       }
-      if (playerMode === 'video' && !el.paused) {
+      if (playerMode === 'video' && !el.paused && document.pictureInPictureElement !== el) {
         void requestSystemPiP(true);
       }
     };
+    const handleWindowBlur = () => {
+      clearBlurTimer();
+      blurTimer = window.setTimeout(() => {
+        if (document.hasFocus()) return;
+        const el = videoRef.current;
+        if (!el || userPausedRef.current || el.ended) return;
+        if (playerMode === 'audio' || bgAudioMode) {
+          resumeAudioBoostContext(el);
+          if (dubAudioRef.current) resumeAudioBoostContext(dubAudioRef.current);
+          if (el.paused) el.play().catch(() => {});
+          return;
+        }
+        if (playerMode === 'video' && !el.paused && document.pictureInPictureElement !== el) {
+          void requestSystemPiP(true);
+        }
+      }, 120);
+    };
     document.addEventListener('visibilitychange', handleVisibilityOrLeave);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', clearBlurTimer);
     return () => {
+      clearBlurTimer();
       document.removeEventListener('visibilitychange', handleVisibilityOrLeave);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', clearBlurTimer);
     };
   }, [playerMode, bgAudioMode, video.youtubeId]);
 
@@ -1446,19 +1475,39 @@ export const WatchView: React.FC<WatchViewProps> = ({
   useEffect(() => {
     if (video.youtubeId || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
+      const rawThumb = String(video.thumbnailUrl || '').trim();
+      const safeArtworkSrc =
+        rawThumb && (rawThumb.startsWith('https://') || rawThumb.startsWith('http://') || rawThumb.startsWith('data:'))
+          ? rawThumb
+          : typeof window !== 'undefined'
+          ? `${window.location.origin}/pwa-512x512.png`
+          : '';
       navigator.mediaSession.metadata = new MediaMetadata({
         title: video.title,
         artist: video.channelName,
-        album: 'PlayVibe',
-        artwork: video.thumbnailUrl
-          ? [{ src: video.thumbnailUrl, sizes: '512x512', type: 'image/jpeg' }]
+        album: playerMode === 'audio' ? 'PlayVibe Audio' : 'PlayVibe',
+        artwork: safeArtworkSrc
+          ? [{ src: safeArtworkSrc, sizes: '512x512', type: safeArtworkSrc.endsWith('.png') ? 'image/png' : 'image/jpeg' }]
           : [],
       });
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      if (typeof navigator.mediaSession.setPositionState === 'function') {
+        const el = videoRef.current;
+        const totalDur = el && isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+        const pos = el && isFinite(el.currentTime) ? el.currentTime : 0;
+        if (totalDur > 0 && isFinite(totalDur)) {
+          navigator.mediaSession.setPositionState({
+            duration: totalDur,
+            playbackRate: playbackRate || 1,
+            position: Math.max(0, Math.min(totalDur, pos)),
+          });
+        }
+      }
       navigator.mediaSession.setActionHandler('play', () => {
         userPausedRef.current = false;
         const el = videoRef.current;
         if (el) {
+          resumeAudioBoostContext(el);
           el.playbackRate = isHoldBoostRef.current ? 2.0 : playbackRate;
           el.play().catch(() => {});
         }
@@ -1468,6 +1517,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
         userPausedRef.current = true;
         videoRef.current?.pause();
         setIsPlaying(false);
+      });
+      navigator.mediaSession.setActionHandler('stop', () => {
+        userPausedRef.current = true;
+        videoRef.current?.pause();
+        if (dubAudioRef.current && !dubAudioRef.current.paused) {
+          dubAudioRef.current.pause();
+        }
+        setIsPlaying(false);
+        setBgAudioMode(false);
+        setPlayerMode('video');
       });
       navigator.mediaSession.setActionHandler('previoustrack', () => {
         const prev = navTrackRef.current.prev;
@@ -3762,17 +3821,40 @@ export const WatchView: React.FC<WatchViewProps> = ({
                             <Headphones className="w-3 h-3" />
                             <span>Audio-Only · Background Play</span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPlayerMode('video');
-                              showToast('🎬 Switched to Video');
-                            }}
-                            className="h-6 px-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-bold text-white"
-                          >
-                            🎬 Video
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                togglePlay(e);
+                              }}
+                              className="h-6 px-2.5 rounded-full bg-[#00D2FF] hover:bg-[#38BDF8] text-[#090D16] text-[10px] font-extrabold inline-flex items-center gap-1 shadow"
+                              aria-label={isPlaying ? 'Pause Audio' : 'Play Audio'}
+                            >
+                              {isPlaying ? (
+                                <>
+                                  <Pause className="w-3 h-3 fill-current" />
+                                  <span>Pause</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>Play</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPlayerMode('video');
+                                showToast('🎬 Switched to Video');
+                              }}
+                              className="h-6 px-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-bold text-white"
+                            >
+                              🎬 Video
+                            </button>
+                          </div>
                         </div>
                         <p className="text-xs sm:text-sm font-extrabold truncate text-white">
                           {video.title}
@@ -4315,7 +4397,55 @@ export const WatchView: React.FC<WatchViewProps> = ({
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {!video.youtubeId && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleAudioMode();
+                                }}
+                                title={
+                                  playerMode === 'audio'
+                                    ? 'Switch back to Video Mode'
+                                    : 'Convert to Audio-Only Background Play'
+                                }
+                                aria-label={
+                                  playerMode === 'audio'
+                                    ? 'Switch to Video Mode'
+                                    : 'Audio Mode'
+                                }
+                                className={`h-7 px-2 rounded-full flex items-center gap-1 text-[10.5px] font-extrabold transition-colors ${
+                                  playerMode === 'audio'
+                                    ? 'bg-[#00D2FF] text-[#090D16]'
+                                    : 'bg-black/45 text-white hover:bg-black/75 border border-white/15'
+                                }`}
+                              >
+                                <Headphones className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden sm:inline">
+                                  {playerMode === 'audio' ? 'Video' : 'Audio'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void requestSystemPiP(false);
+                                }}
+                                title="Floating Picture-in-Picture (PiP)"
+                                aria-label="Picture-in-Picture"
+                                className={`h-7 px-2 rounded-full flex items-center gap-1 text-[10.5px] font-extrabold transition-colors ${
+                                  isSystemPiP
+                                    ? 'bg-[#00D2FF] text-[#090D16]'
+                                    : 'bg-black/45 text-white hover:bg-black/75 border border-white/15'
+                                }`}
+                              >
+                                <PictureInPicture2 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden sm:inline">PiP</span>
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             onClick={handleToggleFullscreen}

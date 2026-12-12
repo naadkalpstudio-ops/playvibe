@@ -420,8 +420,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                 </h1>
                 <p className="text-xs font-mono-tabular text-[#475569] truncate">@{user.handle}</p>
                 {user.email && (
-                  <p className="text-[11px] text-[#64748B] truncate flex items-center gap-1 mt-0.5">
-                    <Lock className="w-3 h-3 text-[#0284C7] shrink-0" />
+                  <p className="text-[11px] text-[#64748B] truncate mt-0.5">
                     <span className="truncate">{maskEmail(user.email)}</span>
                   </p>
                 )}
@@ -656,7 +655,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                             >
                               {v.visibility === 'Private 🔒' && !v.isDraft && <Lock className="w-2.5 h-2.5" />}
                               {v.visibility === 'Schedule ⏰' && !v.isDraft && <Clock className="w-2.5 h-2.5" />}
-                              {(!v.visibility || v.visibility === 'Public 🌐') && !v.isDraft && (
+                              {(!v.visibility || v.visibility === 'Public 🌐' || v.visibility === 'public') && !v.isDraft && (
                                 <Globe className="w-2.5 h-2.5" />
                               )}
                               <span>{formatVisibilityStatusBadge(v)}</span>

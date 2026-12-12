@@ -25,7 +25,12 @@
         "channelAvatar": { "type": "string", "maxLength": 2048 },
         "channelVerified": { "type": "boolean" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "maxLength": 120 },
+        "creatorHandle": { "type": "string", "maxLength": 64 },
+        "creatorAvatar": { "type": "string", "maxLength": 2048 },
         "visibility": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["published", "draft", "scheduled"] },
         "scheduledAt": { "type": "string", "maxLength": 64 },
         "views": { "type": "integer" },
         "likes": { "type": "integer" },
@@ -39,6 +44,7 @@
         "isKidsSafe": { "type": "boolean" },
         "isAgeRestricted": { "type": "boolean" },
         "isDraft": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -145,6 +151,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Public creator community Vibe post or poll synced across PlayVibe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "channelHandle": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "channelAvatar": { "type": "string", "maxLength": 2048 },
+        "channelVerified": { "type": "boolean" },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "visibility": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "text": { "type": "string", "maxLength": 4000 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "linkUrl": { "type": "string", "maxLength": 2048 },
+        "linkTitle": { "type": "string", "maxLength": 200 },
+        "pollOptions": { "type": "array" },
+        "vibesCount": { "type": "integer" },
+        "cheersCount": { "type": "integer" },
+        "replies": { "type": "array" },
+        "isFeatured": { "type": "boolean" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "channelId",
+        "channelName",
+        "channelHandle",
+        "creatorUid",
+        "visibility",
+        "status",
+        "vibesCount",
+        "cheersCount",
+        "replies",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -155,6 +203,10 @@
     "comments/{commentId}": {
       "schema": { "$ref": "#/entities/Comment" },
       "description": "Real-time synced video comments, replies, and Vibe Boost messages."
+    },
+    "posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Publicly synced creator Vibe posts and polls."
     },
     "users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

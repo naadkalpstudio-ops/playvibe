@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   Loader2,
-  Lock,
   LogOut,
   ShieldCheck,
   UserPlus,
@@ -194,13 +193,15 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     });
     void signInWithGoogleIdCredential(credential).then((fbUser) => {
       if (fbUser) {
-        void syncUserProfileToCloud({
+        const reconciled: UserSession = {
           ...instantSession,
           id: fbUser.uid,
           email: (fbUser.email || instantSession.email || '').toLowerCase() || undefined,
           name: fbUser.displayName || instantSession.name,
           avatar: fbUser.photoURL || instantSession.avatar,
-        }).catch(() => {});
+        };
+        onAddAccount(reconciled);
+        void syncUserProfileToCloud(reconciled).catch(() => {});
       }
     });
   };
@@ -521,8 +522,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                         @{currentUser.handle}
                       </p>
                       {currentUser.email && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1 mt-0.5">
-                          <Lock className="w-3 h-3 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                           <span className="truncate">{maskEmail(currentUser.email)}</span>
                         </p>
                       )}
@@ -631,7 +631,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                             {acc.email && (
                               <>
                                 <span>·</span>
-                                <Lock className="w-3 h-3 shrink-0" />
                                 <span className="truncate">{maskEmail(acc.email)}</span>
                               </>
                             )}

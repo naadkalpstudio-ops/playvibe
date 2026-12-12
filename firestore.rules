@@ -50,6 +50,17 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    function isDocOwner(data) {
+      return isSignedIn() && (
+        data.ownerId == request.auth.uid ||
+        ('creatorUid' in data && data.creatorUid == request.auth.uid)
+      );
+    }
+
+    function isPublicVisibility(vis) {
+      return vis == 'public' || vis == 'Public 🌐';
+    }
+
     // ---- Validation Helpers ----
     function isValidVideo(data) {
       return data.keys().hasAll([
@@ -63,11 +74,12 @@ service cloud.firestore {
           'isFeatured', 'mood', 'audioTitle', 'shortSoundTitle', 'shortSoundUrl',
           'clipDurationSec', 'category', 'language', 'channelId', 'channelName',
           'channelHandle', 'channelAvatar', 'channelVerified', 'ownerId',
-          'visibility', 'scheduledAt', 'views', 'likes', 'dislikes', 'fires',
+          'creatorUid', 'creatorName', 'creatorHandle', 'creatorAvatar',
+          'visibility', 'status', 'scheduledAt', 'views', 'likes', 'dislikes', 'fires',
           'publishedAt', 'uploadedAtMs', 'hashtags', 'tags', 'isAIGenerated',
           'chapters', 'lyrics', 'audioTracks', 'videoPoll', 'location',
           'isKidsSafe', 'isAgeRestricted', 'mediaType', 'isUserUpload', 'isDraft',
-          'updatedAt'
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -87,7 +99,12 @@ service cloud.firestore {
         && (!('channelAvatar' in data) || (data.channelAvatar is string && data.channelAvatar.size() <= 2048))
         && (!('channelVerified' in data) || data.channelVerified is bool)
         && isValidId(data.ownerId)
+        && (!('creatorUid' in data) || isValidId(data.creatorUid))
+        && (!('creatorName' in data) || (data.creatorName is string && data.creatorName.size() <= 120))
+        && (!('creatorHandle' in data) || (data.creatorHandle is string && data.creatorHandle.size() <= 64))
+        && (!('creatorAvatar' in data) || (data.creatorAvatar is string && data.creatorAvatar.size() <= 2048))
         && data.visibility is string && data.visibility.size() >= 1 && data.visibility.size() <= 32
+        && (!('status' in data) || data.status in ['published', 'draft', 'scheduled'])
         && data.views is int && data.views >= 0
         && data.likes is int && data.likes >= 0
         && (!('dislikes' in data) || (data.dislikes is int && data.dislikes >= 0))
@@ -96,6 +113,7 @@ service cloud.firestore {
         && (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 20 && (data.hashtags.size() == 0 || data.hashtags[0] is string)))
         && (!('tags' in data) || (data.tags is list && data.tags.size() <= 30 && (data.tags.size() == 0 || data.tags[0] is string)))
         && data.isDraft is bool
+        && (!('createdAt' in data) || data.createdAt is timestamp)
         && data.updatedAt is timestamp;
     }
 
@@ -173,16 +191,49 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'id', 'channelId', 'channelName', 'channelHandle', 'creatorUid',
+          'visibility', 'status', 'vibesCount', 'cheersCount', 'replies',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'channelId', 'channelName', 'channelHandle', 'channelAvatar',
+          'channelVerified', 'creatorUid', 'visibility', 'status', 'text',
+          'imageUrl', 'linkUrl', 'linkTitle', 'pollOptions', 'vibesCount',
+          'cheersCount', 'replies', 'isFeatured', 'timestampMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.channelId)
+        && isValidId(data.creatorUid)
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 120
+        && data.channelHandle is string && data.channelHandle.size() >= 1 && data.channelHandle.size() <= 64
+        && (!('channelAvatar' in data) || (data.channelAvatar is string && data.channelAvatar.size() <= 2048))
+        && (!('channelVerified' in data) || data.channelVerified is bool)
+        && data.visibility is string && data.visibility.size() >= 1 && data.visibility.size() <= 32
+        && data.status in ['published', 'draft']
+        && (!('text' in data) || (data.text is string && data.text.size() <= 4000))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2048))
+        && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 2048))
+        && (!('linkTitle' in data) || (data.linkTitle is string && data.linkTitle.size() <= 200))
+        && (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() <= 10))
+        && data.vibesCount is int && data.vibesCount >= 0
+        && data.cheersCount is int && data.cheersCount >= 0
+        && data.replies is list && data.replies.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Videos Collection (Shared across PlayVibe Apps) ----
     match /videos/{videoId} {
       allow get: if isValidId(videoId) && (
-        (existing().isDraft == false && existing().visibility == 'Public 🌐') ||
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+        (existing().isDraft == false && isPublicVisibility(existing().visibility)) ||
+        isDocOwner(existing()) ||
         isAdmin()
       );
 
-      allow list: if (existing().isDraft == false && existing().visibility == 'Public 🌐') ||
-        (isSignedIn() && existing().ownerId == request.auth.uid) ||
+      allow list: if (existing().isDraft == false && isPublicVisibility(existing().visibility)) ||
+        isDocOwner(existing()) ||
         isAdmin();
 
       allow create: if isVerifiedUser()
@@ -190,6 +241,8 @@ service cloud.firestore {
         && isValidVideo(incoming())
         && incoming().id == videoId
         && incoming().ownerId == request.auth.uid
+        && (!('creatorUid' in incoming()) || incoming().creatorUid == request.auth.uid)
+        && (!('createdAt' in incoming()) || incoming().createdAt == request.time)
         && incoming().updatedAt == request.time;
 
       allow update: if isVerifiedUser()
@@ -197,16 +250,55 @@ service cloud.firestore {
         && isValidVideo(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          existing().ownerId == request.auth.uid ||
+          isDocOwner(existing()) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['views', 'likes', 'dislikes', 'fires', 'updatedAt'])
         );
 
       allow delete: if isVerifiedUser()
         && isValidId(videoId)
-        && (isAdmin() || existing().ownerId == request.auth.uid);
+        && (isAdmin() || isDocOwner(existing()));
+    }
+
+    // ---- Vibe Posts Collection (Global Public Creator Posts & Polls) ----
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (
+        (existing().status == 'published' && isPublicVisibility(existing().visibility)) ||
+        (isSignedIn() && existing().creatorUid == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow list: if (existing().status == 'published' && isPublicVisibility(existing().visibility)) ||
+        (isSignedIn() && existing().creatorUid == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().id == postId
+        && incoming().creatorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().id == existing().id
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          existing().creatorUid == request.auth.uid ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['vibesCount', 'cheersCount', 'replies', 'pollOptions', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && (isAdmin() || existing().creatorUid == request.auth.uid);
     }
 
     // ---- Comments Collection (Shared Real-Time Comments) ----

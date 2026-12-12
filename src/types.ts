@@ -33,7 +33,7 @@ export type QualityLevel =
   | '144p'
   | 'Data Saver';
 
-export type VisibilityMode = 'Public 🌐' | 'Private 🔒' | 'Unlisted 🔗' | 'Schedule ⏰';
+export type VisibilityMode = 'public' | 'Public 🌐' | 'Private 🔒' | 'Unlisted 🔗' | 'Schedule ⏰';
 
 export type SeekIntervalSec = 5 | 10 | 15 | 20 | 30 | 60;
 
@@ -93,6 +93,7 @@ export interface VideoPoll {
 
 export interface CreatorChannel {
   id: string;
+  ownerUid?: string;
   name: string;
   handle: string;
   email?: string;
@@ -147,7 +148,12 @@ export interface VideoItem {
   channelVerified: boolean;
   ownerEmail?: string;
   ownerId?: string;
+  creatorUid?: string;
+  creatorName?: string;
+  creatorHandle?: string;
+  creatorAvatar?: string;
   visibility?: VisibilityMode;
+  status?: 'published' | 'draft' | 'scheduled';
   scheduledAt?: string;
   views: number;
   plays?: number;
@@ -349,8 +355,13 @@ export interface VibePostItem {
   channelAvatar: string;
   channelVerified: boolean;
   authorId?: string;
+  creatorUid?: string;
+  creatorName?: string;
+  creatorHandle?: string;
+  creatorAvatar?: string;
   ownerEmail?: string;
-  visibility?: 'Public 🌐' | 'Vibers Only 🔒';
+  visibility?: 'public' | 'Public 🌐' | 'Vibers Only 🔒';
+  status?: 'published' | 'draft';
   text: string;
   imageUrl?: string;
   hasLocalImageBlob?: boolean;

@@ -1449,11 +1449,13 @@ function isCloudVideoPublic(v: VideoItem): boolean {
   return true;
 }
 
+const PRIMARY_SDK_PROJECT_ID = 'ai-studio-applet-webapp-c8175';
+
 export async function fetchCloudPublicVideos(
   firebaseConfigJson?: string
 ): Promise<VideoItem[]> {
   const cfg = parseFirebaseConfigJson(firebaseConfigJson);
-  if (!cfg) return [];
+  if (!cfg || cfg.projectId === PRIMARY_SDK_PROJECT_ID) return [];
   const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -1490,7 +1492,7 @@ export async function pushCloudPublicVideo(
   video: VideoItem
 ): Promise<boolean> {
   const cfg = parseFirebaseConfigJson(firebaseConfigJson);
-  if (!cfg || !isCloudVideoPublic(video)) return false;
+  if (!cfg || cfg.projectId === PRIMARY_SDK_PROJECT_ID || !isCloudVideoPublic(video)) return false;
   if (!video.videoUrl || video.videoUrl.startsWith('blob:')) return false;
   const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
   try {
@@ -1529,7 +1531,7 @@ export async function deleteCloudPublicVideo(
   videoId: string
 ): Promise<void> {
   const cfg = parseFirebaseConfigJson(firebaseConfigJson);
-  if (!cfg || !videoId) return;
+  if (!cfg || cfg.projectId === PRIMARY_SDK_PROJECT_ID || !videoId) return;
   const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
   try {
     const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(

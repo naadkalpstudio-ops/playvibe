@@ -128,6 +128,7 @@ type ChannelFolderTab =
   | 'Live'
   | 'Playlists'
   | 'Posts'
+  | 'About'
   | 'Membership'
   | 'Store'
   | 'Private 🔒';
@@ -280,11 +281,13 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
     setChannelShareOpen(true);
   };
 
+  const channelOwnerUid = channel.ownerUid || channel.id;
   const isOwner = Boolean(
     currentUser &&
-      (currentUser.id === channel.id ||
-        (currentUser.handle || '').toLowerCase() === (channel.handle || '').toLowerCase() ||
-        (channel.email && currentUser.email && currentUser.email.toLowerCase() === channel.email.toLowerCase()))
+      (currentUser.id === channelOwnerUid ||
+        (channel.email &&
+          currentUser.email &&
+          currentUser.email.toLowerCase() === channel.email.toLowerCase()))
   );
 
   const isVibing = safeArray<string>(reactions?.vibingChannels).includes(channel.id);
@@ -306,12 +309,14 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
       if (safeArray<string>(reactions?.hiddenVideoIds).includes(v.id)) return false;
       const sameCreator =
         v.channelId === channel.id ||
+        v.creatorUid === channelOwnerUid ||
+        v.ownerId === channelOwnerUid ||
         (v.channelHandle || '').toLowerCase() === (channel.handle || '').toLowerCase();
       if (!sameCreator) return false;
       if (!isOwner && !isItemPublic(v)) return false;
       return true;
     });
-  }, [allVideos, allVibes, channel.id, channel.handle, isOwner, reactions?.hiddenVideoIds]);
+  }, [allVideos, allVibes, channel.id, channelOwnerUid, channel.handle, isOwner, reactions?.hiddenVideoIds]);
 
   const channelQueryLower = channelSearchQuery.trim().toLowerCase();
 
@@ -376,8 +381,9 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
         return v.ownerEmail.toLowerCase() === currentUser.email.toLowerCase();
       }
       return (
-        v.channelId === currentUser.id ||
-        (v.channelHandle || '').toLowerCase() === (currentUser.handle || '').toLowerCase()
+        v.creatorUid === currentUser.id ||
+        v.ownerId === currentUser.id ||
+        v.channelId === currentUser.id
       );
     });
   }, [creatorItems, isOwner, currentUser]);
@@ -425,8 +431,8 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
   };
 
   const folderTabs: ChannelFolderTab[] = isOwner
-    ? ['Home', 'Videos', 'Vibes', 'Live', 'Playlists', 'Posts', 'Membership', 'Store', 'Private 🔒']
-    : ['Home', 'Videos', 'Vibes', 'Live', 'Playlists', 'Posts', 'Membership', 'Store'];
+    ? ['Home', 'Videos', 'Vibes', 'Live', 'Playlists', 'Posts', 'About', 'Membership', 'Store', 'Private 🔒']
+    : ['Home', 'Videos', 'Vibes', 'Live', 'Playlists', 'Posts', 'About', 'Membership', 'Store'];
 
   const updateCircleSettings = (next: CircleSettings) => {
     setCircleSettings(next);
@@ -479,7 +485,10 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
               <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] dark:bg-purple-500/20 border border-[#E5E7EB] dark:border-transparent text-[10px] font-bold text-[#0F0F0F] dark:text-purple-300">
                 {vid.visibility === 'Private 🔒' && !vid.isDraft && <Lock className="w-2.5 h-2.5" />}
                 {vid.visibility === 'Schedule ⏰' && !vid.isDraft && <Clock className="w-2.5 h-2.5" />}
-                {(!vid.visibility || vid.visibility === 'Public 🌐' || vid.visibility === 'Unlisted 🔗') &&
+                {(!vid.visibility ||
+                  vid.visibility === 'public' ||
+                  vid.visibility === 'Public 🌐' ||
+                  vid.visibility === 'Unlisted 🔗') &&
                   !vid.isDraft && <Globe className="w-2.5 h-2.5" />}
                 <span>{formatVisibilityStatusBadge(vid)}</span>
               </span>
@@ -1018,7 +1027,8 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
                 : tab === 'Private 🔒'
                 ? privateScheduledFolder.length
                 : null;
-            return (
+              const displayTabLabel = tab === 'Vibes' ? 'Shorts' : tab;
+              return (
               <button
                 key={tab}
                 type="button"
@@ -1029,7 +1039,7 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
                     : 'bg-[#F8FAFC] dark:bg-[#151932] border border-[#E5E7EB] dark:border-transparent text-[#0F0F0F] dark:text-slate-300'
                 }`}
               >
-                {count === null ? tab : `${tab} (${count})`}
+                {count === null ? displayTabLabel : `${displayTabLabel} (${count})`}
               </button>
             );
           })}
@@ -1821,6 +1831,12 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {activeTab === 'About' && (
+          <div className="space-y-4">
+            {renderAboutInsights()}
           </div>
         )}
 
