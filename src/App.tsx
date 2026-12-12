@@ -142,9 +142,17 @@ import {
 import { uploadFileToCloudinary } from './utils/cloudinary';
 
 function isPubliclyVisible(v: VideoItem): boolean {
-  if (v.isDraft) return false;
-  if (v.visibility === 'Private 🔒' || v.visibility === 'Unlisted 🔗') return false;
-  if (v.visibility === 'Schedule ⏰' && v.scheduledAt) {
+  if (v.isDraft || v.status === 'draft') return false;
+  const vis = String(v.visibility || '').trim().toLowerCase();
+  if (
+    vis === 'private' ||
+    vis.startsWith('private') ||
+    vis === 'unlisted' ||
+    vis.startsWith('unlisted')
+  ) {
+    return false;
+  }
+  if ((v.visibility === 'Schedule ⏰' || vis === 'scheduled') && v.scheduledAt) {
     const ms = Date.parse(v.scheduledAt);
     if (!Number.isNaN(ms) && ms > Date.now()) return false;
   }

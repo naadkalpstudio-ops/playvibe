@@ -2098,7 +2098,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               onClick={handleOwnerCreditTap}
               className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F0F0F] dark:hover:text-white select-none px-2 py-0.5 leading-snug"
             >
-              © 2026–2027 PlayVibe Media Technologies · v2.5.0
+              © 2026–2027 PlayVibe Media Technologies · v2.5
             </button>
           </footer>
         </div>

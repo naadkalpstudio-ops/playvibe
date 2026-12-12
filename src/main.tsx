@@ -106,6 +106,7 @@ if (typeof window !== 'undefined') {
             .filter(
               (k) =>
                 k !== 'playvibe-offline-buffer-v1' &&
+                !k.startsWith('playvibe-cache-v25') &&
                 (k.startsWith('workbox-') || k.includes('playvibe'))
             )
             .map((k) => caches.delete(k))

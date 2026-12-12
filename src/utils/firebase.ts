@@ -716,9 +716,14 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     creatorAvatar,
     visibility:
       raw.visibility === 'Private 🔒' ||
-      raw.visibility === 'Unlisted 🔗' ||
-      raw.visibility === 'Schedule ⏰'
-        ? raw.visibility
+      raw.visibility === 'private'
+        ? 'Private 🔒'
+        : raw.visibility === 'Unlisted 🔗' ||
+          raw.visibility === 'unlisted'
+        ? 'Unlisted 🔗'
+        : raw.visibility === 'Schedule ⏰' ||
+          raw.visibility === 'scheduled'
+        ? 'Schedule ⏰'
         : raw.visibility === 'public'
         ? 'public'
         : 'Public 🌐',
@@ -885,56 +890,53 @@ export async function deleteCloudVideoSDK(
   }
 }
 
+function isFeedVisibleVideoItem(raw: Record<string, unknown>, item: VideoItem): boolean {
+  if (raw.isDraft === true || item.isDraft) return false;
+  if (raw.status === 'draft' || item.status === 'draft') return false;
+  const rawVis = typeof raw.visibility === 'string' ? raw.visibility.trim().toLowerCase() : '';
+  if (
+    rawVis === 'private' ||
+    rawVis.startsWith('private') ||
+    rawVis === 'unlisted' ||
+    rawVis.startsWith('unlisted')
+  ) {
+    return false;
+  }
+  if (item.visibility === 'Private 🔒' || item.visibility === 'Unlisted 🔗') return false;
+  if (item.visibility === 'Schedule ⏰' && item.scheduledAt) {
+    const ms = Date.parse(item.scheduledAt);
+    if (!Number.isNaN(ms) && ms > Date.now()) return false;
+  }
+  return true;
+}
+
 export async function fetchPublicVideosOnceSDK(
   overrideConfigJson?: string
 ): Promise<VideoItem[]> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const byId = new Map<string, VideoItem>();
   try {
-    let publicSnap;
+    let snap;
     try {
-      publicSnap = await getDocs(
+      snap = await getDocs(
         query(
           collection(firestore, 'videos'),
-          where('visibility', '==', 'public'),
-          where('isDraft', '==', false),
           orderBy('createdAt', 'desc'),
-          limit(60)
+          limit(100)
         )
       );
     } catch {
-      publicSnap = await getDocs(
-        query(
-          collection(firestore, 'videos'),
-          where('visibility', '==', 'public'),
-          where('isDraft', '==', false),
-          limit(60)
-        )
-      );
+      snap = await getDocs(query(collection(firestore, 'videos'), limit(100)));
     }
-    publicSnap.forEach((d) => {
-      const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-      if (item && !item.isDraft) byId.set(item.id, item);
+    snap.forEach((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      const item = docToVideoItem(raw, d.id);
+      if (item && isFeedVisibleVideoItem(raw, item)) {
+        byId.set(item.id, item);
+      }
     });
-  } catch {
-    // ignore primary error and try legacy
-  }
-
-  try {
-    const legacySnap = await getDocs(
-      query(
-        collection(firestore, 'videos'),
-        where('visibility', '==', 'Public 🌐'),
-        where('isDraft', '==', false),
-        limit(60)
-      )
-    );
-    legacySnap.forEach((d) => {
-      const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-      if (item && !item.isDraft && !byId.has(item.id)) byId.set(item.id, item);
-    });
-  } catch {
-    // ignore legacy error
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'videos', true);
   }
 
   return Array.from(byId.values()).sort((a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0));
@@ -946,14 +948,16 @@ export function subscribeCloudPublicVideos(
   overrideConfigJson?: string
 ): () => void {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
-  let publicItems: VideoItem[] = [];
-  let legacyItems: VideoItem[] = [];
   let unsubFallback: (() => void) | null = null;
 
-  const emitMerged = () => {
+  const parseSnap = (snap: { forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void }) => {
     const byId = new Map<string, VideoItem>();
-    [...publicItems, ...legacyItems].forEach((item) => {
-      if (!item.isDraft) byId.set(item.id, item);
+    snap.forEach((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      const item = docToVideoItem(raw, d.id);
+      if (item && isFeedVisibleVideoItem(raw, item)) {
+        byId.set(item.id, item);
+      }
     });
     const merged = Array.from(byId.values()).sort(
       (a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0)
@@ -961,86 +965,33 @@ export function subscribeCloudPublicVideos(
     onVideos(merged);
   };
 
-  const subscribeFallbackPublic = () => {
-    const fallbackQ = query(
-      collection(firestore, 'videos'),
-      where('visibility', '==', 'public'),
-      where('isDraft', '==', false),
-      limit(60)
-    );
-    unsubFallback = onSnapshot(
-      fallbackQ,
-      (snap) => {
-        const items: VideoItem[] = [];
-        snap.forEach((d) => {
-          const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-          if (item && !item.isDraft) items.push(item);
-        });
-        publicItems = items;
-        emitMerged();
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'videos', true);
-      }
-    );
+  const subscribeFallback = () => {
+    if (unsubFallback) return;
+    const fallbackQ = query(collection(firestore, 'videos'), limit(100));
+    unsubFallback = onSnapshot(fallbackQ, parseSnap, (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'videos', true);
+    });
   };
 
   const primaryQ = query(
     collection(firestore, 'videos'),
-    where('visibility', '==', 'public'),
-    where('isDraft', '==', false),
     orderBy('createdAt', 'desc'),
-    limit(60)
+    limit(100)
   );
-  const unsubPrimary = onSnapshot(
-    primaryQ,
-    (snap) => {
-      const items: VideoItem[] = [];
-      snap.forEach((d) => {
-        const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-        if (item && !item.isDraft) items.push(item);
-      });
-      publicItems = items;
-      emitMerged();
-    },
-    (error) => {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code || '')
-          : '';
-      if (code === 'failed-precondition' || code === 'permission-denied') {
-        subscribeFallbackPublic();
-      } else {
-        handleFirestoreError(error, OperationType.LIST, 'videos', true);
-      }
+  const unsubPrimary = onSnapshot(primaryQ, parseSnap, (error) => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    if (code === 'failed-precondition' || code === 'permission-denied') {
+      subscribeFallback();
+    } else {
+      handleFirestoreError(error, OperationType.LIST, 'videos', true);
     }
-  );
-
-  const legacyQ = query(
-    collection(firestore, 'videos'),
-    where('visibility', '==', 'Public 🌐'),
-    where('isDraft', '==', false),
-    limit(60)
-  );
-  const unsubLegacy = onSnapshot(
-    legacyQ,
-    (snap) => {
-      const items: VideoItem[] = [];
-      snap.forEach((d) => {
-        const item = docToVideoItem(d.data() as Record<string, unknown>, d.id);
-        if (item && !item.isDraft) items.push(item);
-      });
-      legacyItems = items;
-      emitMerged();
-    },
-    () => {
-      // ignore if legacy query fails silently
-    }
-  );
+  });
 
   return () => {
     unsubPrimary();
-    unsubLegacy();
     unsubFallback?.();
   };
 }
@@ -1191,6 +1142,19 @@ export async function deleteCloudPostSDK(
   }
 }
 
+function isFeedVisiblePostItem(raw: Record<string, unknown>, item: VibePostItem): boolean {
+  if (raw.status === 'draft' || item.status === 'draft') return false;
+  const rawVis = typeof raw.visibility === 'string' ? raw.visibility.trim().toLowerCase() : '';
+  if (
+    rawVis === 'private' ||
+    rawVis.startsWith('private') ||
+    rawVis.includes('vibers only')
+  ) {
+    return false;
+  }
+  return item.visibility !== 'Vibers Only 🔒';
+}
+
 export function subscribeCloudPublicPosts(
   onPosts: (posts: VibePostItem[]) => void,
   overrideConfigJson?: string
@@ -1201,20 +1165,17 @@ export function subscribeCloudPublicPosts(
   const parseSnap = (snap: { forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void }) => {
     const items: VibePostItem[] = [];
     snap.forEach((d) => {
-      const item = docToVibePostItem(d.data() as Record<string, unknown>, d.id);
-      if (item && item.status !== 'draft') items.push(item);
+      const raw = d.data() as Record<string, unknown>;
+      const item = docToVibePostItem(raw, d.id);
+      if (item && isFeedVisiblePostItem(raw, item)) items.push(item);
     });
     items.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
     onPosts(items);
   };
 
   const subscribeFallback = () => {
-    const fq = query(
-      collection(firestore, 'posts'),
-      where('visibility', '==', 'public'),
-      where('status', '==', 'published'),
-      limit(50)
-    );
+    if (unsubFallback) return;
+    const fq = query(collection(firestore, 'posts'), limit(60));
     unsubFallback = onSnapshot(fq, parseSnap, (err) => {
       handleFirestoreError(err, OperationType.LIST, 'posts', true);
     });
@@ -1222,10 +1183,8 @@ export function subscribeCloudPublicPosts(
 
   const primaryQ = query(
     collection(firestore, 'posts'),
-    where('visibility', '==', 'public'),
-    where('status', '==', 'published'),
     orderBy('createdAt', 'desc'),
-    limit(50)
+    limit(60)
   );
   const unsubPrimary = onSnapshot(primaryQ, parseSnap, (error) => {
     const code =

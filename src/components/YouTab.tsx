@@ -1874,7 +1874,10 @@ export const YouTab: React.FC<YouTabProps> = ({
         </div>
 
         <p className="pt-2 border-t border-[#E2E8F0] text-center text-xs font-bold text-[#475569]">
-          Owner: Sharat Kumar • PlayVibe
+          Owner: Sharat Kumar • PlayVibe{' '}
+          <span className="ml-1 font-mono-tabular text-[11px] font-semibold text-[#64748B]">
+            v2.5
+          </span>
         </p>
       </footer>
     </div>

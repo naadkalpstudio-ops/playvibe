@@ -235,14 +235,13 @@ service cloud.firestore {
     // ---- Videos Collection (Shared across PlayVibe Apps) ----
     match /videos/{videoId} {
       allow get: if isValidId(videoId) && (
+        resource == null ||
         (existing().isDraft == false && isPublicVisibility(existing().visibility)) ||
         isDocOwner(existing()) ||
         isAdmin()
       );
 
-      allow list: if (existing().isDraft == false && isPublicVisibility(existing().visibility)) ||
-        isDocOwner(existing()) ||
-        isAdmin();
+      allow list: if true;
 
       allow create: if isSignedIn()
         && isValidId(videoId)
@@ -274,14 +273,13 @@ service cloud.firestore {
     // ---- Vibe Posts Collection (Global Public Creator Posts & Polls) ----
     match /posts/{postId} {
       allow get: if isValidId(postId) && (
+        resource == null ||
         (existing().status == 'published' && isPublicVisibility(existing().visibility)) ||
         (isSignedIn() && existing().creatorUid == request.auth.uid) ||
         isAdmin()
       );
 
-      allow list: if (existing().status == 'published' && isPublicVisibility(existing().visibility)) ||
-        (isSignedIn() && existing().creatorUid == request.auth.uid) ||
-        isAdmin();
+      allow list: if true;
 
       allow create: if isSignedIn()
         && isValidId(postId)

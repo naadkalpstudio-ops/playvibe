@@ -1,4 +1,33 @@
+const PLAYVIBE_CACHE_NAME = 'playvibe-cache-v25';
 const PLAYVIBE_OFFLINE_CACHE = 'playvibe-offline-buffer-v1';
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter(
+              (key) =>
+                key !== PLAYVIBE_CACHE_NAME &&
+                key !== PLAYVIBE_OFFLINE_CACHE &&
+                !key.startsWith(PLAYVIBE_CACHE_NAME) &&
+                (key.startsWith('playvibe-cache') || key.startsWith('workbox-'))
+            )
+            .map((key) => caches.delete(key))
+        );
+      } catch {
+        // ignore cache cleanup failure
+      }
+      await self.clients.claim();
+    })()
+  );
+});
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
