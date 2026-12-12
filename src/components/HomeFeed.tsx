@@ -40,6 +40,7 @@ const CATEGORY_NEON_GLOW_MAP: Record<CategoryType, string> = {
   'Odia Songs': 'bg-[#8B5CF6] text-white border-[#A78BFA] shadow-[0_0_16px_rgba(139,92,246,0.62)]',
   Comedy: 'bg-[#F59E0B] text-[#1A1002] border-[#FBBF24] shadow-[0_0_16px_rgba(245,158,11,0.62)]',
   'Full Movie': 'bg-[#EF4444] text-white border-[#F87171] shadow-[0_0_16px_rgba(239,68,68,0.62)]',
+  'Kids & Animation': 'bg-[#22C55E] text-[#031A0B] border-[#4ADE80] shadow-[0_0_16px_rgba(34,197,94,0.62)]',
   Music: 'bg-[#EC4899] text-white border-[#F472B6] shadow-[0_0_16px_rgba(236,72,153,0.62)]',
   Vlogs: 'bg-[#10B981] text-[#031A12] border-[#34D399] shadow-[0_0_16px_rgba(16,185,129,0.62)]',
   Shorts: 'bg-[#F97316] text-white border-[#FB923C] shadow-[0_0_16px_rgba(249,115,22,0.62)]',
@@ -87,6 +88,7 @@ interface HomeFeedProps {
   tr?: TranslationMap;
   feedFilterPreset?: { filter: SearchFilterChip; nonce: number } | null;
   headerHidden?: boolean;
+  hideFeedBadges?: boolean;
   labels: {
     continueWatching: string;
     vibesShelf: string;
@@ -167,6 +169,7 @@ interface VideoCardProps {
   dataSaver: boolean;
   isLiked: boolean;
   isSaved: boolean;
+  hideFeedBadges?: boolean;
   tr: TranslationMap;
   onEnterCenter: (id: string) => void;
   onClick: () => void;
@@ -178,12 +181,42 @@ interface VideoCardProps {
   progressSec?: number;
 }
 
+function resolveCompactFeedBadge(video: VideoItem): {
+  label: string;
+  tone: string;
+  isAi?: boolean;
+} | null {
+  if (video.contentType === 'ai' || video.isAIGenerated) {
+    return { label: 'AI', tone: 'bg-black/80 text-cyan-300 border border-cyan-400/40', isAi: true };
+  }
+  if (video.audience === 'kids' || video.isKidsSafe || video.category === 'Kids & Animation') {
+    return { label: 'KIDS', tone: 'bg-emerald-600/90 text-white border border-emerald-300/40' };
+  }
+  if (video.isFullMovie || video.category === 'Full Movie') {
+    return { label: 'FULL MOVIE', tone: 'pv-gradient-bg text-white border border-white/25' };
+  }
+  if (video.category === 'Vlogs') {
+    return { label: 'VLOGS', tone: 'bg-black/75 text-emerald-300 border border-emerald-400/35' };
+  }
+  if (video.category) {
+    return {
+      label: video.category.toUpperCase(),
+      tone: 'bg-black/75 text-white border border-white/20',
+    };
+  }
+  if (video.contentType === 'real') {
+    return { label: 'REAL', tone: 'bg-black/75 text-amber-300 border border-amber-400/35' };
+  }
+  return null;
+}
+
 const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
   video,
   isPreviewActive,
   dataSaver,
   isLiked,
   isSaved,
+  hideFeedBadges = false,
   tr,
   onEnterCenter,
   onClick,
@@ -287,28 +320,30 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
           </div>
         )}
 
-        {(video.isFullMovie || video.category === 'Full Movie') && (
-          <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md pv-gradient-bg text-[10px] font-extrabold text-white shadow">
-            FULL MOVIE 🎬
-          </div>
-        )}
-
-        {video.isAgeRestricted && (
-          <div
-            className={`absolute top-2 ${
-              video.isFullMovie || video.category === 'Full Movie' ? 'left-[104px]' : 'left-2'
-            } px-1.5 py-0.5 rounded-md bg-rose-600/90 text-[10px] font-extrabold text-white shadow`}
-          >
-            18+
-          </div>
-        )}
-
-        {video.isAIGenerated && (
-          <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-cyan-300 backdrop-blur-sm flex items-center gap-1">
-            <Sparkles className="w-3 h-3" />
-            <span>AI</span>
-          </div>
-        )}
+        {!hideFeedBadges && (() => {
+          const badge = resolveCompactFeedBadge(video);
+          return (
+            <>
+              {badge && (
+                <div
+                  className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold backdrop-blur-sm shadow inline-flex items-center gap-1 ${badge.tone}`}
+                >
+                  {badge.isAi && <Sparkles className="w-2.5 h-2.5" />}
+                  <span>{badge.label}</span>
+                </div>
+              )}
+              {video.isAgeRestricted && (
+                <div
+                  className={`absolute top-2 ${
+                    badge ? 'right-2' : 'left-2'
+                  } px-1.5 py-0.5 rounded-full bg-rose-600/90 text-[10px] font-extrabold text-white shadow`}
+                >
+                  18+
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {progressPct > 0 && (
           <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
@@ -418,6 +453,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onSelectLanguage,
   searchQuery,
   onClearSearch,
+  hideFeedBadges = false,
   reactions,
   playlists,
   settings,
@@ -854,6 +890,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       dataSaver={previewBlocked}
                       isLiked={safeArray<string>(reactions?.likedIds).includes(vid.id)}
                       isSaved={safeArray(playlists).some((pl) => safeArray<string>(pl?.videoIds).includes(vid.id))}
+                      hideFeedBadges={hideFeedBadges}
                       tr={tr}
                       onEnterCenter={setCenteredVideoId}
                       onClick={() => onOpenVideo(vid)}
@@ -926,7 +963,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                               </p>
                             </div>
                           </button>
-                          {vibe.isAgeRestricted && (
+                          {!hideFeedBadges && vibe.isAgeRestricted && (
                             <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-[9px] font-extrabold text-white pointer-events-none">
                               18+
                             </span>

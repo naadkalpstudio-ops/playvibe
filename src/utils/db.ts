@@ -295,6 +295,7 @@ export function normalizeCreatorCategory(
   if (low === 'odia songs' || low.includes('odia song') || low.includes('odia music')) return 'Odia Songs';
   if (low.startsWith('comedy')) return 'Comedy';
   if (low.startsWith('full movie')) return 'Full Movie';
+  if (low.includes('kids') || low.includes('animation') || low.includes('cartoon')) return 'Kids & Animation';
   if (low.startsWith('music')) return 'Music';
   if (low.startsWith('vlogs')) return 'Vlogs';
   if (low.startsWith('shorts') || low.startsWith('short film')) return 'Shorts';

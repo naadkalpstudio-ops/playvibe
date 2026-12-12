@@ -117,6 +117,7 @@ import {
   decodeGoogleIdTokenJwt,
   deleteCloudPostSDK,
   deleteCloudVideoSDK,
+  ensureFirebaseAuthForPublish,
   ensureGoogleIdentityScript,
   fetchPublicVideosOnceSDK,
   GOOGLE_WEB_CLIENT_ID,
@@ -136,8 +137,8 @@ import {
   syncUserProfileToCloud,
   updateCloudCommentFieldsSDK,
   updateCloudPostFieldsSDK,
-  uploadMediaBlobToCloudStorage,
 } from './utils/firebase';
+import { uploadFileToCloudinary } from './utils/cloudinary';
 
 function isPubliclyVisible(v: VideoItem): boolean {
   if (v.isDraft) return false;
@@ -194,6 +195,7 @@ export default function App() {
   activeUserIdRef.current = user?.id;
   const didInitialIdbBootRef = useRef(false);
   const lastViewIncrementAtRef = useRef<Record<string, number>>({});
+  const [hideFeedBadges, setHideFeedBadges] = useState(false);
 
   const [userVideos, setUserVideos] = useState<VideoItem[]>(() =>
     safeArray<VideoItem>(loadUserVideos(loadUser()?.id))
@@ -272,7 +274,7 @@ export default function App() {
   const publishVideoToCloudWithMedia = useCallback(
     async (item: VideoItem) => {
       if (!isPubliclyVisible(item) || item.isDraft) return;
-      const fbUid = auth.currentUser?.uid;
+      const fbUid = auth.currentUser?.uid || (await ensureFirebaseAuthForPublish());
       if (!fbUid) {
         if (ownerAds.firebaseConfigJson?.trim()) {
           const ok = await pushCloudPublicVideo(ownerAds.firebaseConfigJson, item);
@@ -282,19 +284,21 @@ export default function App() {
       }
 
       let resolvedVideoUrl = item.videoUrl;
+      let resolvedPublicId = item.cloudinaryPublicId;
       if (resolvedVideoUrl.startsWith('blob:') || item.hasLocalBlob) {
         try {
           const vidBlob = await getMediaBlob(`video_${item.id}`);
           if (vidBlob) {
-            const uploadedUrl = await uploadMediaBlobToCloudStorage(
-              `uploads/${fbUid}/videos/${item.id}`,
-              vidBlob,
-              20000
-            );
-            if (uploadedUrl) resolvedVideoUrl = uploadedUrl;
+            const uploaded = await uploadFileToCloudinary(vidBlob, {
+              fileName: `${item.id}.mp4`,
+            });
+            if (uploaded.secureUrl) {
+              resolvedVideoUrl = uploaded.secureUrl;
+              resolvedPublicId = uploaded.publicId || resolvedPublicId;
+            }
           }
         } catch {
-          // continue cleanly if storage upload unavailable
+          // continue cleanly if Cloudinary fallback unavailable
         }
       }
 
@@ -310,12 +314,10 @@ export default function App() {
             thumbBlob = await fetch(resolvedThumbUrl).then((r) => r.blob());
           }
           if (thumbBlob) {
-            const uploadedThumb = await uploadMediaBlobToCloudStorage(
-              `uploads/${fbUid}/thumbs/${item.id}`,
-              thumbBlob,
-              8000
-            );
-            if (uploadedThumb) resolvedThumbUrl = uploadedThumb;
+            const uploadedThumb = await uploadFileToCloudinary(thumbBlob, {
+              fileName: `${item.id}_thumb.jpg`,
+            });
+            if (uploadedThumb.secureUrl) resolvedThumbUrl = uploadedThumb.secureUrl;
           }
         } catch {
           // keep fallback thumb handling inside pushCloudVideoSDK
@@ -326,6 +328,7 @@ export default function App() {
         ...item,
         videoUrl: resolvedVideoUrl,
         thumbnailUrl: resolvedThumbUrl,
+        cloudinaryPublicId: resolvedPublicId,
         visibility: 'public',
         status: 'published',
         ownerId: fbUid,
@@ -348,7 +351,7 @@ export default function App() {
   const publishPostToCloudWithMedia = useCallback(
     async (post: VibePostItem) => {
       if (post.visibility === 'Vibers Only 🔒' || post.status === 'draft') return;
-      const fbUid = auth.currentUser?.uid;
+      const fbUid = auth.currentUser?.uid || (await ensureFirebaseAuthForPublish());
       if (!fbUid) return;
 
       let resolvedImageUrl = post.imageUrl;
@@ -364,15 +367,13 @@ export default function App() {
             imgBlob = await fetch(resolvedImageUrl).then((r) => r.blob());
           }
           if (imgBlob) {
-            const uploadedImg = await uploadMediaBlobToCloudStorage(
-              `uploads/${fbUid}/posts/${post.id}`,
-              imgBlob,
-              8000
-            );
-            if (uploadedImg) resolvedImageUrl = uploadedImg;
+            const uploadedImg = await uploadFileToCloudinary(imgBlob, {
+              fileName: `${post.id}_post.jpg`,
+            });
+            if (uploadedImg.secureUrl) resolvedImageUrl = uploadedImg.secureUrl;
           }
         } catch {
-          // keep post publish flowing without image if storage unavailable
+          // keep post publish flowing without image if upload unavailable
         }
       }
 
@@ -2166,6 +2167,7 @@ export default function App() {
   };
 
   const openVideoWatch = (video: VideoItem, startAtSec?: number, openComments = false) => {
+    setHideFeedBadges(true);
     setChannelViewTarget(null);
     handleSaveProgress(video.id, startAtSec || 0, video.durationSec || 18);
     handleRecordView(video.id);
@@ -2187,6 +2189,7 @@ export default function App() {
         }
       });
     }
+    setAudioOnlyTriggerTick(0);
     setWatchTarget({ video, startAtSec, openComments });
     setIsMiniPlayer(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2207,6 +2210,7 @@ export default function App() {
 
   const minimizeActiveVibeToMini = (vibe: VideoItem, currentTimeSec: number, isPaused = false) => {
     ensureVideoHydrated(vibe.id);
+    setAudioOnlyTriggerTick(0);
     setWatchTarget({
       video: vibe,
       startAtSec: isFinite(currentTimeSec) && currentTimeSec > 0 ? currentTimeSec : 0,
@@ -2823,6 +2827,7 @@ export default function App() {
           incognitoMode={Boolean(settings.incognitoMode)}
           pauseSearchHistory={Boolean(settings.pauseSearchHistory)}
           tr={tr}
+          onToast={showAppToast}
         />
       )}
 
@@ -3150,6 +3155,7 @@ export default function App() {
         })() : activeTab === 'home' ? (
           <HomeFeed
             headerHidden={barsHidden}
+            hideFeedBadges={hideFeedBadges}
             videos={publicVideos}
             vibes={publicVibes}
             selectedCategory={selectedCategory}
@@ -3265,6 +3271,18 @@ export default function App() {
             onMinimizeVibe={(vibe, currentSec, isPaused) => {
               minimizeActiveVibeToMini(vibe, currentSec, isPaused);
               setActiveTab('home');
+            }}
+            onStartAudioMode={(vibe, currentSec) => {
+              ensureVideoHydrated(vibe.id);
+              setWatchTarget({
+                video: vibe,
+                startAtSec: isFinite(currentSec) && currentSec > 0 ? currentSec : 0,
+                initialPaused: false,
+                openComments: false,
+              });
+              setIsMiniPlayer(false);
+              setAudioOnlyTriggerTick((t) => (t <= 0 ? 1 : t + 1));
+              showAppToast('Audio Mode ON (Background Play) 🎧');
             }}
             onActiveVibeChange={(info) => {
               activeVibeInfoRef.current = info;

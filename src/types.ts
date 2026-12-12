@@ -2,6 +2,7 @@ export const CREATOR_CATEGORIES = [
   'Odia Songs',
   'Comedy',
   'Full Movie',
+  'Kids & Animation',
   'Music',
   'Vlogs',
   'Shorts',
@@ -175,6 +176,10 @@ export interface VideoItem {
   location?: string;
   isKidsSafe?: boolean;
   isAgeRestricted?: boolean;
+  audience?: 'kids' | 'general';
+  contentType?: 'ai' | 'real';
+  duration?: number;
+  cloudinaryPublicId?: string;
   mediaType?: 'video' | 'audio';
   isUserUpload?: boolean;
   isDraft?: boolean;
@@ -362,6 +367,9 @@ export interface VibePostItem {
   ownerEmail?: string;
   visibility?: 'public' | 'Public 🌐' | 'Vibers Only 🔒';
   status?: 'published' | 'draft';
+  category?: Exclude<CategoryType, 'All'>;
+  audience?: 'kids' | 'general';
+  contentType?: 'ai' | 'real';
   text: string;
   imageUrl?: string;
   hasLocalImageBlob?: boolean;

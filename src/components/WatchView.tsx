@@ -104,6 +104,11 @@ import {
   MONETIZATION_TARGETS,
   safeArray,
 } from '../utils/db';
+import {
+  getOfflineBufferedVideoBlobUrl,
+  hasOfflineVideoBuffer,
+  preloadLongVideoOfflineBuffer,
+} from '../utils/offlineBuffer';
 import { createInMemoryWebmVideo, getNextBackupMp4 } from '../utils/videoHealing';
 import { AdSlotContainer } from './AdSlotContainer';
 import { CommentsDrawer } from './CommentsDrawer';
@@ -801,6 +806,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const healAttemptRef = useRef<number>(0);
   const isHealedWebmRef = useRef<boolean>(false);
   const stallGuardRef = useRef<number | null>(null);
+  const [offlineBufferReady, setOfflineBufferReady] = useState(false);
+  const offlineBlobUrlRef = useRef<string | null>(null);
 
   const [descOpen, setDescOpen] = useState(false);
   const [descTab, setDescTab] = useState<'desc' | 'chapters' | 'lyrics'>('desc');
@@ -897,10 +904,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
     setLiveViewerCount(Math.max(24, video.views || 36));
     setLangPickerOpen(false);
     setIsAudioOnlyMedia(video.mediaType === 'audio');
+    if (!audioOnlyTriggerTick) {
+      setPlayerMode('video');
+    }
     setShareActivated(false);
     setRemixActivated(false);
     setClipActivated(false);
-  }, [video.id, video.isLive, video.mediaType]);
+  }, [video.id, video.isLive, video.mediaType, audioOnlyTriggerTick]);
 
   useEffect(() => {
     if (isMiniMode) {
@@ -1261,10 +1271,42 @@ export const WatchView: React.FC<WatchViewProps> = ({
     const attempt = healAttemptRef.current;
     healAttemptRef.current += 1;
 
+    if (
+      !video.isShort &&
+      video.type === 'long' &&
+      video.videoUrl &&
+      !(activeVideoSrc || '').startsWith('blob:') &&
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
+      const bufferedBlob = await getOfflineBufferedVideoBlobUrl(video.videoUrl);
+      if (bufferedBlob) {
+        if (offlineBlobUrlRef.current && offlineBlobUrlRef.current !== bufferedBlob) {
+          URL.revokeObjectURL(offlineBlobUrlRef.current);
+        }
+        offlineBlobUrlRef.current = bufferedBlob;
+        setOfflineBufferReady(true);
+        setActiveVideoSrc(bufferedBlob);
+        return;
+      }
+    }
+
     if (attempt < 2 && !(activeVideoSrc || '').startsWith('blob:')) {
       const nextMp4 = getNextBackupMp4(activeVideoSrc || '');
       if (nextMp4 && nextMp4 !== activeVideoSrc) {
         setActiveVideoSrc(nextMp4);
+        return;
+      }
+    }
+
+    if (!video.isShort && video.type === 'long' && video.videoUrl && !(activeVideoSrc || '').startsWith('blob:')) {
+      const bufferedBlob = await getOfflineBufferedVideoBlobUrl(video.videoUrl);
+      if (bufferedBlob) {
+        if (offlineBlobUrlRef.current && offlineBlobUrlRef.current !== bufferedBlob) {
+          URL.revokeObjectURL(offlineBlobUrlRef.current);
+        }
+        offlineBlobUrlRef.current = bufferedBlob;
+        setOfflineBufferReady(true);
+        setActiveVideoSrc(bufferedBlob);
         return;
       }
     }
@@ -1280,6 +1322,89 @@ export const WatchView: React.FC<WatchViewProps> = ({
       setActiveVideoSrc(webmUrl);
     }
   };
+
+  // Prefetch first ~2 minutes (~18 MB) of long videos for instant offline playback resilience
+  useEffect(() => {
+    setOfflineBufferReady(false);
+    if (offlineBlobUrlRef.current) {
+      URL.revokeObjectURL(offlineBlobUrlRef.current);
+      offlineBlobUrlRef.current = null;
+    }
+
+    const cleanUrl = (video.videoUrl || '').trim();
+    const isCacheableLong =
+      !video.isShort &&
+      video.type === 'long' &&
+      !video.youtubeId &&
+      !isAudioOnlyMedia &&
+      /^https?:\/\//i.test(cleanUrl);
+
+    if (!isCacheableLong) return;
+
+    let cancelled = false;
+    const handleBufferReady = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ url?: string }>).detail;
+      if (!cancelled && detail?.url === cleanUrl) {
+        setOfflineBufferReady(true);
+      }
+    };
+    window.addEventListener('pv-offline-buffer-ready', handleBufferReady);
+
+    const checkAndPrefetch = async () => {
+      const alreadyBuffered = await hasOfflineVideoBuffer(cleanUrl);
+      if (cancelled) return;
+      if (alreadyBuffered) {
+        setOfflineBufferReady(true);
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && alreadyBuffered) {
+        const blobUrl = await getOfflineBufferedVideoBlobUrl(cleanUrl);
+        if (!cancelled && blobUrl) {
+          if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
+          offlineBlobUrlRef.current = blobUrl;
+          setActiveVideoSrc(blobUrl);
+        } else if (blobUrl) {
+          URL.revokeObjectURL(blobUrl);
+        }
+        return;
+      }
+
+      if (!alreadyBuffered) {
+        const ok = await preloadLongVideoOfflineBuffer(cleanUrl);
+        if (!cancelled && ok) {
+          setOfflineBufferReady(true);
+        }
+      }
+    };
+
+    void checkAndPrefetch();
+
+    const handleOfflineSwitch = () => {
+      void (async () => {
+        const el = videoRef.current;
+        if (!el || (el.src && el.src.startsWith('blob:'))) return;
+        const blobUrl = await getOfflineBufferedVideoBlobUrl(cleanUrl);
+        if (!cancelled && blobUrl) {
+          offlineBlobUrlRef.current = blobUrl;
+          setOfflineBufferReady(true);
+          setActiveVideoSrc(blobUrl);
+        } else if (blobUrl) {
+          URL.revokeObjectURL(blobUrl);
+        }
+      })();
+    };
+    window.addEventListener('offline', handleOfflineSwitch);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pv-offline-buffer-ready', handleBufferReady);
+      window.removeEventListener('offline', handleOfflineSwitch);
+      if (offlineBlobUrlRef.current) {
+        URL.revokeObjectURL(offlineBlobUrlRef.current);
+        offlineBlobUrlRef.current = null;
+      }
+    };
+  }, [video.id, video.videoUrl, video.isShort, video.type, video.youtubeId, isAudioOnlyMedia]);
 
   // Start native HTML5 video playback immediately on video switch
   useEffect(() => {
@@ -4162,6 +4287,17 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   className="absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1 rounded-full bg-black/85 border border-[#00D2FF]/50 text-xs font-extrabold text-white shadow-xl pointer-events-none"
                 >
                   {overlayBadge.label}
+                </div>
+              )}
+
+              {/* Subtle Offline Buffer Active Status Pill for Cached Long Videos */}
+              {!isMiniMode && offlineBufferReady && !video.isShort && !controlsVisible && playerMode !== 'audio' && (
+                <div
+                  className="absolute top-3 left-3 z-25 pointer-events-none px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm border border-emerald-400/35 text-[10px] font-bold text-emerald-300 flex items-center gap-1 shadow"
+                  aria-label="Offline Buffer Active"
+                >
+                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                  <span>Offline Buffer Active</span>
                 </div>
               )}
 

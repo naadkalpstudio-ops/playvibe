@@ -14,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { OFFICIAL_HD_THUMBNAILS } from '../data/seed';
-import { UserSession, VibePollOption, VibePostItem } from '../types';
+import { CategoryType, UserSession, VibePollOption, VibePostItem } from '../types';
+import { uploadFileToCloudinary } from '../utils/cloudinary';
 import { saveMediaBlob } from '../utils/db';
 import { PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
 import { SmartImage } from './SmartImage';
@@ -65,6 +66,10 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
   const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
   const [error, setError] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [audience, setAudience] = useState<'kids' | 'general'>('general');
+  const [contentType, setContentType] = useState<'ai' | 'real'>('real');
+  const [category, setCategory] = useState<Exclude<CategoryType, 'All'>>('Vlogs');
 
   useEffect(() => {
     if (open) {
@@ -79,6 +84,10 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
       setPollOptions(['', '']);
       setError('');
       setPublishing(false);
+      setUploadPct(null);
+      setAudience('general');
+      setContentType('real');
+      setCategory('Vlogs');
     }
   }, [open]);
 
@@ -133,12 +142,23 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
     }
 
     setPublishing(true);
+    setUploadPct(null);
     const id = `vpost-${Date.now()}`;
     let hasLocalImageBlob = false;
+    let finalImageUrl = photoPreviewUrl || undefined;
 
     if (photoFile) {
-      await saveMediaBlob(`vibepost_${id}`, photoFile);
-      hasLocalImageBlob = true;
+      try {
+        const res = await uploadFileToCloudinary(photoFile, {
+          fileName: photoFile.name || `${id}.jpg`,
+          onProgress: (p) => setUploadPct(p.pct),
+        });
+        finalImageUrl = res.secureUrl;
+        hasLocalImageBlob = false;
+      } catch {
+        await saveMediaBlob(`vibepost_${id}`, photoFile);
+        hasLocalImageBlob = true;
+      }
     }
 
     const formattedPoll: VibePollOption[] | undefined =
@@ -159,10 +179,18 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
       channelHandle: user?.handle || 'sharatkumar',
       channelAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       channelVerified: Boolean(user?.verified),
+      creatorUid: user?.id,
+      creatorName: displayName,
+      creatorHandle: user?.handle || 'sharatkumar',
+      creatorAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       ownerEmail: user?.email,
-      visibility,
+      visibility: visibility === 'Vibers Only 🔒' ? 'Vibers Only 🔒' : 'public',
+      status: 'published',
+      category,
+      audience,
+      contentType,
       text: cleanText,
-      imageUrl: photoPreviewUrl || undefined,
+      imageUrl: finalImageUrl,
       hasLocalImageBlob,
       linkUrl: cleanLink || undefined,
       linkTitle: linkTitle.trim() || (cleanLink ? safeHostname(cleanLink) : undefined),
@@ -175,6 +203,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
     };
 
     setPublishing(false);
+    setUploadPct(null);
     onPublishPost(newPost);
     onClose();
   };
@@ -230,7 +259,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
               : 'bg-slate-100 border border-[#E2E8F0] text-[#64748B]'
           } disabled:opacity-60`}
         >
-          {publishing ? 'Publishing...' : 'Publish'}
+          {publishing ? (uploadPct !== null ? `Uploading ${uploadPct}%...` : 'Publishing...') : 'Publish'}
         </button>
       </header>
 
@@ -283,6 +312,90 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
             placeholder="What's on your mind?"
             className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-3.5 text-base text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#00E5FF] resize-none"
           />
+
+          {/* YouTube-Style Audience, Content Disclosure & Category Pills */}
+          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-extrabold text-[#475569] mr-1">Audience:</span>
+              <button
+                type="button"
+                onClick={() => setAudience('kids')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  audience === 'kids'
+                    ? 'bg-[#090D16] border-[#00E5FF] text-[#00E5FF]'
+                    : 'bg-white border-[#E2E8F0] text-[#0F172A]'
+                }`}
+              >
+                Made for Kids
+              </button>
+              <button
+                type="button"
+                onClick={() => setAudience('general')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  audience === 'general'
+                    ? 'bg-[#090D16] border-[#00E5FF] text-[#00E5FF]'
+                    : 'bg-white border-[#E2E8F0] text-[#0F172A]'
+                }`}
+              >
+                Not Made for Kids
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-extrabold text-[#475569] mr-1">Content:</span>
+              <button
+                type="button"
+                onClick={() => setContentType('ai')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  contentType === 'ai'
+                    ? 'bg-[#090D16] border-[#00E5FF] text-[#00E5FF]'
+                    : 'bg-white border-[#E2E8F0] text-[#0F172A]'
+                }`}
+              >
+                AI Generated
+              </button>
+              <button
+                type="button"
+                onClick={() => setContentType('real')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                  contentType === 'real'
+                    ? 'bg-[#090D16] border-[#00E5FF] text-[#00E5FF]'
+                    : 'bg-white border-[#E2E8F0] text-[#0F172A]'
+                }`}
+              >
+                Real / Original
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+              {(
+                [
+                  'Vlogs',
+                  'Odia Songs',
+                  'Comedy',
+                  'Full Movie',
+                  'Kids & Animation',
+                  'Music',
+                  'Gaming',
+                  'Tech',
+                  'Education',
+                ] as const
+              ).map((catOpt) => (
+                <button
+                  key={catOpt}
+                  type="button"
+                  onClick={() => setCategory(catOpt)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 ${
+                    category === catOpt
+                      ? 'bg-[#090D16] border-[#00E5FF] text-[#00E5FF]'
+                      : 'bg-white border-[#E2E8F0] text-[#0F172A]'
+                  }`}
+                >
+                  {catOpt}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {/* Selected Photo Preview */}
           {photoPreviewUrl && (

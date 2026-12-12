@@ -78,8 +78,8 @@ service cloud.firestore {
           'visibility', 'status', 'scheduledAt', 'views', 'likes', 'dislikes', 'fires',
           'publishedAt', 'uploadedAtMs', 'hashtags', 'tags', 'isAIGenerated',
           'chapters', 'lyrics', 'audioTracks', 'videoPoll', 'location',
-          'isKidsSafe', 'isAgeRestricted', 'mediaType', 'isUserUpload', 'isDraft',
-          'createdAt', 'updatedAt'
+          'isKidsSafe', 'isAgeRestricted', 'audience', 'contentType', 'duration', 'cloudinaryPublicId',
+          'mediaType', 'isUserUpload', 'isDraft', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -88,6 +88,10 @@ service cloud.firestore {
         && (!('youtubeId' in data) || (data.youtubeId is string && data.youtubeId.size() <= 64))
         && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 2048))
         && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+        && (!('duration' in data) || (data.duration is number && data.duration >= 0 && data.duration <= 86400))
+        && (!('cloudinaryPublicId' in data) || (data.cloudinaryPublicId is string && data.cloudinaryPublicId.size() <= 256))
+        && (!('audience' in data) || data.audience in ['kids', 'general'])
+        && (!('contentType' in data) || data.contentType in ['ai', 'real'])
         && (!('durationLabel' in data) || (data.durationLabel is string && data.durationLabel.size() <= 32))
         && (data.type == 'long' || data.type == 'short')
         && data.isShort is bool
@@ -199,7 +203,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'channelId', 'channelName', 'channelHandle', 'channelAvatar',
-          'channelVerified', 'creatorUid', 'visibility', 'status', 'text',
+          'channelVerified', 'creatorUid', 'visibility', 'status',
+          'category', 'audience', 'contentType', 'text',
           'imageUrl', 'linkUrl', 'linkTitle', 'pollOptions', 'vibesCount',
           'cheersCount', 'replies', 'isFeatured', 'timestampMs', 'createdAt', 'updatedAt'
         ])
@@ -212,6 +217,9 @@ service cloud.firestore {
         && (!('channelVerified' in data) || data.channelVerified is bool)
         && data.visibility is string && data.visibility.size() >= 1 && data.visibility.size() <= 32
         && data.status in ['published', 'draft']
+        && (!('category' in data) || (data.category is string && data.category.size() <= 64))
+        && (!('audience' in data) || data.audience in ['kids', 'general'])
+        && (!('contentType' in data) || data.contentType in ['ai', 'real'])
         && (!('text' in data) || (data.text is string && data.text.size() <= 4000))
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2048))
         && (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 2048))
@@ -236,7 +244,7 @@ service cloud.firestore {
         isDocOwner(existing()) ||
         isAdmin();
 
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(videoId)
         && isValidVideo(incoming())
         && incoming().id == videoId
@@ -245,7 +253,7 @@ service cloud.firestore {
         && (!('createdAt' in incoming()) || incoming().createdAt == request.time)
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(videoId)
         && isValidVideo(incoming())
         && incoming().id == existing().id
@@ -258,7 +266,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['views', 'likes', 'dislikes', 'fires', 'updatedAt'])
         );
 
-      allow delete: if isVerifiedUser()
+      allow delete: if isSignedIn()
         && isValidId(videoId)
         && (isAdmin() || isDocOwner(existing()));
     }
@@ -275,7 +283,7 @@ service cloud.firestore {
         (isSignedIn() && existing().creatorUid == request.auth.uid) ||
         isAdmin();
 
-      allow create: if isVerifiedUser()
+      allow create: if isSignedIn()
         && isValidId(postId)
         && isValidPost(incoming())
         && incoming().id == postId
@@ -283,7 +291,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isSignedIn()
         && isValidId(postId)
         && isValidPost(incoming())
         && incoming().id == existing().id
@@ -296,7 +304,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['vibesCount', 'cheersCount', 'replies', 'pollOptions', 'updatedAt'])
         );
 
-      allow delete: if isVerifiedUser()
+      allow delete: if isSignedIn()
         && isValidId(postId)
         && (isAdmin() || existing().creatorUid == request.auth.uid);
     }

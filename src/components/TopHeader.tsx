@@ -32,17 +32,17 @@ interface TopHeaderProps {
   pauseSearchHistory?: boolean;
   tr?: TranslationMap;
   hidden?: boolean;
+  onToast?: (msg: string) => void;
 }
 
 const VOICE_SUGGESTIONS = ['PlayVibe Studio', 'Horizon Trails', 'Full Movies', 'Music', 'Tech Hub'];
 
-type VoiceLangCode = 'en-US' | 'hi-IN' | 'or-IN' | 'kn-IN';
+type VoiceLangCode = 'en-US' | 'hi-IN' | 'or-IN';
 
 const VOICE_LANG_OPTIONS: { code: VoiceLangCode; label: string }[] = [
   { code: 'en-US', label: 'English' },
   { code: 'hi-IN', label: 'हिन्दी' },
   { code: 'or-IN', label: 'ଓଡ଼ିଆ' },
-  { code: 'kn-IN', label: 'ಕನ್ನಡ' },
 ];
 
 function resolveVoiceLangCode(appLang?: string): VoiceLangCode {
@@ -50,7 +50,6 @@ function resolveVoiceLangCode(appLang?: string): VoiceLangCode {
   const low = appLang.toLowerCase();
   if (low.includes('ଓଡ଼ିଆ') || low.includes('odia')) return 'or-IN';
   if (low.includes('हिन्दी') || low.includes('hindi')) return 'hi-IN';
-  if (low.includes('ಕನ್ನಡ') || low.includes('kannada')) return 'kn-IN';
   return 'en-US';
 }
 
@@ -69,6 +68,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   pauseSearchHistory = false,
   tr = DEFAULT_TR,
   hidden = false,
+  onToast,
 }) => {
   const userKey = user?.id || 'guest';
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
@@ -77,6 +77,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [listening, setListening] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voiceBlocked, setVoiceBlocked] = useState(false);
+  const [voiceErrorMsg, setVoiceErrorMsg] = useState('');
   const [transcriptPreview, setTranscriptPreview] = useState('');
   const [voiceLang, setVoiceLang] = useState<VoiceLangCode>(() =>
     resolveVoiceLangCode(voiceLanguage)
@@ -190,6 +191,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     stopVoiceRecognition();
     setVoiceModalOpen(true);
     setVoiceBlocked(false);
+    setVoiceErrorMsg('');
     setTranscriptPreview('');
 
     const win = window as unknown as {
@@ -201,6 +203,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     if (!SpeechRec) {
       setListening(false);
       setVoiceBlocked(true);
+      const unsupportedMsg = 'Voice search is not supported in this browser.';
+      setVoiceErrorMsg(unsupportedMsg);
+      onToast?.(unsupportedMsg);
       return;
     }
 
@@ -208,17 +213,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       const recognition = new SpeechRec();
       recognitionRef.current = recognition;
       recognition.lang = activeLang;
+      recognition.continuous = false;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
 
       setListening(true);
       recognition.onresult = (event) => {
-        const text = Array.from(event.results || [])
+        const resultsArr = Array.from(event.results || []);
+        const text = resultsArr
           .map((res) => res?.[0]?.transcript || '')
           .join(' ')
           .trim();
         setTranscriptPreview(text);
-        if (event.results[0]?.isFinal && text) {
+        if (text) {
+          onSearchChange(text);
+          setSearchOpen(true);
+        }
+        const hasFinal = resultsArr.some((res) => res?.isFinal);
+        if (hasFinal && text) {
           commitSearchTerm(text);
           onSearchChange(text);
           setSearchOpen(true);
@@ -228,9 +240,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           stopVoiceRecognition();
         }
       };
-      recognition.onerror = () => {
+      recognition.onerror = (ev) => {
         setListening(false);
         setVoiceBlocked(true);
+        const code = ev?.error || '';
+        const msg =
+          code === 'not-allowed' || code === 'service-not-allowed'
+            ? 'Microphone permission denied. Enable mic access in browser settings.'
+            : code === 'no-speech'
+            ? 'No speech detected. Tap the microphone and try again.'
+            : 'Voice search could not capture audio.';
+        setVoiceErrorMsg(msg);
+        onToast?.(msg);
       };
       recognition.onend = () => {
         setListening(false);
@@ -239,6 +260,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     } catch {
       setListening(false);
       setVoiceBlocked(true);
+      const msg = 'Could not start microphone voice search.';
+      setVoiceErrorMsg(msg);
+      onToast?.(msg);
     }
   };
 
@@ -372,14 +396,30 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
         ) : (
           <>
-            <button
-              type="button"
-              onClick={handleLogoPress}
-              className="flex items-center shrink-0 focus:outline-none"
-              aria-label="PlayVibe Home"
-            >
-              <BrandLogo size="header" />
-            </button>
+            <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+              <button
+                type="button"
+                onClick={() => startVoiceSearch()}
+                className={`w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer pointer-events-auto ${
+                  listening
+                    ? 'bg-rose-500/20 text-rose-500 ring-2 ring-rose-500/50 animate-pulse'
+                    : 'bg-cyan-500/12 text-[#0284C7] dark:text-[#00D2FF] hover:bg-cyan-500/25'
+                }`}
+                aria-label="Voice search microphone"
+                title="Voice search"
+              >
+                <Mic className="w-[18px] h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLogoPress}
+                className="flex items-center shrink-0 focus:outline-none"
+                aria-label="PlayVibe Home"
+              >
+                <BrandLogo size="header" />
+              </button>
+            </div>
 
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -493,7 +533,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
             <h3 className="text-base font-bold mb-1">
               {listening
-                ? 'Listening... Speak now 🎙️'
+                ? 'Listening... Speak to search'
                 : voiceBlocked
                 ? 'Microphone Unavailable'
                 : 'Voice Search Ready'}
@@ -501,11 +541,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
               {transcriptPreview ||
                 (voiceBlocked
-                  ? 'Browser mic permission is blocked or unsupported. Tap a quick search chip below:'
-                  : 'Speak in हिन्दी, ଓଡ଼ିଆ, ಕನ್ನಡ, or English — e.g. "Full Movies", "Horizon Trails", or "Music"')}
+                  ? voiceErrorMsg || 'Browser mic permission is blocked or unsupported. Tap a quick search chip below:'
+                  : 'Speak in English, हिन्दी, or ଓଡ଼ିଆ — e.g. "Full Movies", "Odia Songs", or "Vlogs"')}
             </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
               {VOICE_SUGGESTIONS.map((chip) => (
                 <button
                   key={chip}
@@ -525,6 +565,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                stopVoiceRecognition();
+                setVoiceModalOpen(false);
+                setListening(false);
+              }}
+              className="w-full h-9 rounded-full bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 text-xs font-bold text-slate-700 dark:text-slate-200"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}
@@ -544,10 +596,11 @@ interface SpeechRecognitionEvent {
 }
 interface SpeechRecognitionInstance {
   lang: string;
+  continuous?: boolean;
   interimResults: boolean;
   maxAlternatives: number;
   onresult: ((event: SpeechRecognitionEvent) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop?: () => void;

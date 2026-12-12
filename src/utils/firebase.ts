@@ -5,6 +5,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -520,6 +521,25 @@ export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | nu
   }
 }
 
+export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
+  try {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+  } catch {
+    // proceed
+  }
+  if (auth.currentUser?.uid) {
+    return auth.currentUser.uid;
+  }
+  try {
+    const cred = await signInAnonymously(auth);
+    return cred.user?.uid || null;
+  } catch {
+    return auth.currentUser?.uid || null;
+  }
+}
+
 export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -732,9 +752,13 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     uploadedAtMs,
     hashtags: safeArray<string>(raw.hashtags),
     tags: safeArray<string>(raw.tags),
-    isAIGenerated: Boolean(raw.isAIGenerated),
-    isKidsSafe: typeof raw.isKidsSafe === 'boolean' ? raw.isKidsSafe : undefined,
+    isAIGenerated: Boolean(raw.isAIGenerated) || raw.contentType === 'ai',
+    isKidsSafe: typeof raw.isKidsSafe === 'boolean' ? raw.isKidsSafe : raw.audience === 'kids' ? true : undefined,
     isAgeRestricted: typeof raw.isAgeRestricted === 'boolean' ? raw.isAgeRestricted : undefined,
+    audience: raw.audience === 'kids' || raw.audience === 'general' ? raw.audience : raw.isKidsSafe ? 'kids' : 'general',
+    contentType: raw.contentType === 'ai' || raw.contentType === 'real' ? raw.contentType : raw.isAIGenerated ? 'ai' : 'real',
+    duration: Number.isFinite(Number(raw.duration)) ? Number(raw.duration) : Number.isFinite(Number(raw.durationSec)) ? Number(raw.durationSec) : undefined,
+    cloudinaryPublicId: typeof raw.cloudinaryPublicId === 'string' ? raw.cloudinaryPublicId : undefined,
     isUserUpload: raw.isUserUpload !== false,
     isDraft: Boolean(raw.isDraft),
     hasLocalBlob: false,
@@ -747,7 +771,7 @@ export async function pushCloudVideoSDK(
   video: VideoItem,
   overrideConfigJson?: string
 ): Promise<boolean> {
-  const uid = auth.currentUser?.uid;
+  const uid = auth.currentUser?.uid || (await ensureFirebaseAuthForPublish());
   if (!uid) return false;
   if (!video.videoUrl || video.videoUrl.startsWith('blob:') || video.videoUrl.length > 2048) {
     return false;
@@ -811,6 +835,7 @@ export async function pushCloudVideoSDK(
       ...(video.youtubeId ? { youtubeId: clampString(video.youtubeId, 64) } : {}),
       thumbnailUrl: safeThumb,
       durationSec: Math.min(86400, Math.max(0, Number(video.durationSec) || 18)),
+      duration: Math.min(86400, Math.max(0, Number(video.duration ?? video.durationSec) || 18)),
       durationLabel: clampString(video.durationLabel, 32, '0:18'),
       type: video.type === 'short' || video.isShort ? 'short' : 'long',
       isShort: Boolean(video.type === 'short' || video.isShort),
@@ -818,6 +843,9 @@ export async function pushCloudVideoSDK(
       isLive: Boolean(video.isLive),
       category: clampString(video.category, 64, 'Vlogs'),
       language: clampString(video.language, 64, 'English'),
+      audience: video.audience === 'kids' ? 'kids' : 'general',
+      contentType: video.contentType === 'ai' || video.isAIGenerated ? 'ai' : 'real',
+      ...(video.cloudinaryPublicId ? { cloudinaryPublicId: clampString(video.cloudinaryPublicId, 256) } : {}),
       channelId: toValidFirestoreId(video.channelId || safeUid, 'ch'),
       channelName: creatorName,
       channelHandle: creatorHandle,
@@ -839,7 +867,9 @@ export async function pushCloudVideoSDK(
       uploadedAtMs: Math.floor(Number(video.uploadedAtMs) || Date.now()),
       hashtags: safeArray<string>(video.hashtags).slice(0, 20),
       tags: safeArray<string>(video.tags).slice(0, 30),
-      isAIGenerated: Boolean(video.isAIGenerated),
+      isAIGenerated: Boolean(video.isAIGenerated || video.contentType === 'ai'),
+      isKidsSafe: Boolean(video.isKidsSafe || video.audience === 'kids'),
+      isAgeRestricted: Boolean(video.isAgeRestricted),
       isUserUpload: true,
       isDraft: Boolean(video.isDraft),
       createdAt: existingCreatedAt || serverTimestamp(),
@@ -1054,6 +1084,9 @@ function docToVibePostItem(raw: Record<string, unknown>, docId: string): VibePos
         ? 'public'
         : 'Public 🌐',
     status: raw.status === 'draft' ? 'draft' : 'published',
+    category: typeof raw.category === 'string' && raw.category ? (raw.category as VibePostItem['category']) : undefined,
+    audience: raw.audience === 'kids' || raw.audience === 'general' ? raw.audience : undefined,
+    contentType: raw.contentType === 'ai' || raw.contentType === 'real' ? raw.contentType : undefined,
     text: typeof raw.text === 'string' ? raw.text : '',
     imageUrl: typeof raw.imageUrl === 'string' && raw.imageUrl ? raw.imageUrl : undefined,
     hasLocalImageBlob: false,
@@ -1075,7 +1108,7 @@ export async function pushCloudPostSDK(
   post: VibePostItem,
   overrideConfigJson?: string
 ): Promise<boolean> {
-  const uid = auth.currentUser?.uid;
+  const uid = auth.currentUser?.uid || (await ensureFirebaseAuthForPublish());
   if (!uid || !post.id) return false;
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const postId = toValidFirestoreId(post.id, 'vpost');
@@ -1112,6 +1145,9 @@ export async function pushCloudPostSDK(
       creatorUid: safeUid,
       visibility: post.visibility === 'Vibers Only 🔒' ? 'Vibers Only 🔒' : 'public',
       status: post.status || 'published',
+      ...(post.category ? { category: clampString(post.category, 64) } : {}),
+      ...(post.audience ? { audience: post.audience } : {}),
+      ...(post.contentType ? { contentType: post.contentType } : {}),
       text: clampString(post.text, 4000, ''),
       ...(safeImage ? { imageUrl: safeImage } : {}),
       ...(post.linkUrl && post.linkUrl.length <= 2048 ? { linkUrl: post.linkUrl } : {}),

@@ -9,9 +9,10 @@ import {
   Download,
   Eye,
   Flag,
-  Lightbulb,
+  Gauge,
+  Headphones,
+  Heart,
   MessageCircle,
-  Mic,
   MoreVertical,
   Music2,
   Pause,
@@ -20,10 +21,7 @@ import {
   Plus,
   Search,
   Share2,
-  SkipForward,
   Sparkles,
-  ThumbsDown,
-  ThumbsUp,
   Users,
   Volume2,
   VolumeX,
@@ -43,15 +41,15 @@ import {
 } from '../types';
 import { formatCompactCount, formatRelativeTime, formatTimeSec, safeArray } from '../utils/db';
 import {
-  applyAudioBoost,
-  BoostLevel,
-  loadBoostLevel,
+  applyAudioGainPercent,
+  loadBoostPercent,
   resumeAudioBoostContext,
   saveBoostLevel,
+  saveBoostPercent,
 } from '../utils/audioBooster';
 import { getNextBackupMp4 } from '../utils/videoHealing';
 import { CommentsDrawer } from './CommentsDrawer';
-import { ShareSheetModal, triggerNativeShare } from './ShareSheetModal';
+import { ShareSheetModal } from './ShareSheetModal';
 import { SmartImage } from './SmartImage';
 import { VibeButtonWithSheet } from './VibeButtonWithSheet';
 
@@ -151,8 +149,9 @@ const AnimatedVibeSheet: React.FC<AnimatedVibeSheetProps> = ({
 };
 
 const EFFECTS: VibeEffect[] = ['Normal', 'Neon Glow', 'Sparkles ✨', 'Retro', 'Slow-Mo 0.5x', 'Color Pop'];
-const QUALITIES: QualityLevel[] = ['Auto', '1080p', '720p', '360p'];
-const SHORT_SPEED_OPTIONS = [1, 1.25, 1.5, 2, 3];
+const REEL_QUALITIES: QualityLevel[] = ['Auto', '1080p', '720p', '480p'];
+const SHORT_SPEED_OPTIONS = [0.5, 1, 1.25, 1.5, 2];
+const SOUND_BOOST_OPTIONS = [100, 150, 200] as const;
 
 interface VibesFeedProps {
   vibes: VideoItem[];
@@ -166,7 +165,7 @@ interface VibesFeedProps {
   onToggleAutoScroll: () => void;
   onRequireSignIn: (reason: string) => boolean;
   onToggleLike: (videoId: string) => void;
-  onToggleDislike: (videoId: string) => void;
+  onToggleDislike?: (videoId: string) => void;
   onToggleVibe: (channelId: string) => void;
   onChangeAlert: (channelId: string, level: AlertLevel) => void;
   onAddComment: (videoId: string, text: string) => void;
@@ -186,6 +185,7 @@ interface VibesFeedProps {
   onRecordView?: (videoId: string) => void;
   onWatchSecond?: (videoId: string, deltaSec: number) => void;
   onMinimizeVibe?: (vibe: VideoItem, currentTimeSec: number, isPaused: boolean) => void;
+  onStartAudioMode?: (vibe: VideoItem, currentTimeSec: number) => void;
   onActiveVibeChange?: (info: { vibe: VideoItem; getTime: () => number; isPaused: boolean } | null) => void;
   tr?: TranslationMap;
 }
@@ -202,7 +202,6 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   onToggleAutoScroll,
   onRequireSignIn,
   onToggleLike,
-  onToggleDislike,
   onToggleVibe,
   onChangeAlert,
   onAddComment,
@@ -222,6 +221,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   onRecordView,
   onWatchSecond,
   onMinimizeVibe,
+  onStartAudioMode,
   onActiveVibeChange,
   tr = DEFAULT_TR,
 }) => {
@@ -277,17 +277,21 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   const [progressMap, setProgressMap] = useState<Record<string, { cur: number; dur: number }>>({});
   const [draggingVibeId, setDraggingVibeId] = useState<string | null>(null);
   const [shortSpeed, setShortSpeed] = useState<number>(1);
-  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
-  const [hold2xVibeId, setHold2xVibeId] = useState<string | null>(null);
+  const [holdPauseVibeId, setHoldPauseVibeId] = useState<string | null>(null);
+  const [heartBurst, setHeartBurst] = useState<{ id: string; x: number; y: number; key: number } | null>(null);
+  const [soundIndicator, setSoundIndicator] = useState<{ id: string; muted: boolean; key: number } | null>(null);
   const [downloadProgressMap, setDownloadProgressMap] = useState<Record<string, number>>({});
-  const [boostLevel, setBoostLevel] = useState<BoostLevel>(() => loadBoostLevel());
+  const [soundPercent, setSoundPercent] = useState<number>(() => {
+    const p = loadBoostPercent();
+    return p >= 175 ? 200 : p >= 125 ? 150 : 100;
+  });
   const healAttemptRef = useRef<Record<string, number>>({});
 
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const userMutedRef = useRef(false);
-  const boostLevelRef = useRef<BoostLevel>(boostLevel);
-  boostLevelRef.current = boostLevel;
+  const soundPercentRef = useRef<number>(soundPercent);
+  soundPercentRef.current = soundPercent;
   const activeEffectRef = useRef(activeEffect);
   activeEffectRef.current = activeEffect;
   const shortSpeedRef = useRef(shortSpeed);
@@ -299,9 +303,12 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   const userPausedIdRef = useRef<string | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const holdStartPosRef = useRef<{ x: number; y: number; at: number } | null>(null);
-  const isHold2xRef = useRef(false);
-  const savedSpeedBeforeHoldRef = useRef<number>(1);
+  const isHoldPauseRef = useRef(false);
   const suppressClickUntilRef = useRef<number>(0);
+  const lastTapRef = useRef<{ time: number; vibeId: string }>({ time: 0, vibeId: '' });
+  const singleTapTimerRef = useRef<number | null>(null);
+  const heartBurstTimerRef = useRef<number | null>(null);
+  const soundIndicatorTimerRef = useRef<number | null>(null);
   const lastProgressUiTickRef = useRef<number>(0);
   const autoScrollDoneForRef = useRef<string | null>(null);
   const vibePlayAccumRef = useRef<number>(0);
@@ -315,10 +322,9 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     vibePrevTimeRef.current = 0;
     vibeViewCountedIdRef.current = null;
     autoScrollDoneForRef.current = null;
-    setSpeedMenuOpen(false);
     const activeEl = activeVibeId ? videoRefs.current[activeVibeId] : null;
     if (activeEl) {
-      applyAudioBoost(activeEl, boostLevelRef.current);
+      applyAudioGainPercent(activeEl, soundPercentRef.current);
       resumeAudioBoostContext(activeEl);
     }
   }, [activeVibeId]);
@@ -326,9 +332,9 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   useEffect(() => {
     const activeEl = activeVibeId ? videoRefs.current[activeVibeId] : null;
     if (activeEl) {
-      applyAudioBoost(activeEl, boostLevel);
+      applyAudioGainPercent(activeEl, soundPercent);
     }
-  }, [activeVibeId, boostLevel]);
+  }, [activeVibeId, soundPercent]);
 
   useEffect(() => {
     if (resumeAt && resumeAt.sec > 0) {
@@ -360,7 +366,6 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
       soundModalVibe ||
       expandedDescId ||
       effectsOpen ||
-      speedMenuOpen ||
       searchSheetOpen
   );
 
@@ -373,7 +378,6 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     setSoundModalVibe(null);
     setExpandedDescId(null);
     setEffectsOpen(false);
-    setSpeedMenuOpen(false);
     setSearchSheetOpen(false);
   };
 
@@ -383,7 +387,6 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   };
 
   const getEffectiveShortRate = () => {
-    if (isHold2xRef.current) return 2.0;
     if (activeEffectRef.current === 'Slow-Mo 0.5x' && shortSpeedRef.current === 1) return 0.5;
     return shortSpeedRef.current;
   };
@@ -398,17 +401,28 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     }
   };
 
-  const selectShortSpeed = (e: React.MouseEvent | React.PointerEvent, vibeId: string, nextRate: number) => {
-    e.stopPropagation();
+  const selectShortSpeed = (vibeId: string, nextRate: number) => {
     shortSpeedRef.current = nextRate;
     setShortSpeed(nextRate);
-    setSpeedMenuOpen(false);
     const el = videoRefs.current[vibeId];
     applyShortRate(el, nextRate);
     if (el && el.paused && userPausedIdRef.current !== vibeId) {
       el.play().catch(() => {});
     }
-    showToast(`Speed: ${nextRate}x ⚡`);
+    showToast(`Playback Speed: ${nextRate}x`);
+  };
+
+  const selectShortBoostPercent = (vibeId: string, nextPct: 100 | 150 | 200) => {
+    soundPercentRef.current = nextPct;
+    setSoundPercent(nextPct);
+    saveBoostPercent(nextPct);
+    saveBoostLevel(nextPct >= 175 ? '2.0x' : nextPct >= 120 ? '1.4x' : '1x');
+    const el = videoRefs.current[vibeId];
+    if (el) {
+      applyAudioGainPercent(el, nextPct);
+      resumeAudioBoostContext(el);
+    }
+    showToast(`Sound Boost: ${nextPct}%`);
   };
 
   const cancelHoldTimer = () => {
@@ -418,36 +432,37 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     }
   };
 
-  const startHold2xTimer = (e: React.PointerEvent<HTMLVideoElement>, vibeId: string) => {
+  const startHoldPauseTimer = (e: React.PointerEvent<HTMLVideoElement>, vibeId: string) => {
     holdStartPosRef.current = { x: e.clientX, y: e.clientY, at: Date.now() };
     cancelHoldTimer();
-    savedSpeedBeforeHoldRef.current = shortSpeedRef.current;
     holdTimerRef.current = window.setTimeout(() => {
       const el = videoRefs.current[vibeId];
       if (!el) return;
-      isHold2xRef.current = true;
-      setHold2xVibeId(vibeId);
-      applyShortRate(el, 2.0);
-      if (el.paused) {
-        userPausedIdRef.current = null;
-        el.play().catch(() => {});
-      }
+      isHoldPauseRef.current = true;
+      setHoldPauseVibeId(vibeId);
+      userPausedIdRef.current = vibeId;
+      el.pause();
     }, 220);
   };
 
-  const releaseHold2x = (vibeId: string, suppressSwipeCancel = false) => {
+  const releaseHoldPause = (vibeId: string, suppressSwipeCancel = false) => {
     cancelHoldTimer();
     const downInfo = holdStartPosRef.current;
     holdStartPosRef.current = null;
     if (downInfo && Date.now() - downInfo.at > 180 && !suppressSwipeCancel) {
-      suppressClickUntilRef.current = Date.now() + 450;
+      suppressClickUntilRef.current = Date.now() + 420;
     }
-    if (!isHold2xRef.current) return;
-    isHold2xRef.current = false;
-    setHold2xVibeId(null);
-    suppressClickUntilRef.current = Date.now() + 450;
+    if (!isHoldPauseRef.current) return;
+    isHoldPauseRef.current = false;
+    setHoldPauseVibeId(null);
+    suppressClickUntilRef.current = Date.now() + 420;
     const el = videoRefs.current[vibeId];
-    applyShortRate(el, savedSpeedBeforeHoldRef.current || 1.0);
+    userPausedIdRef.current = null;
+    if (el) {
+      applyShortRate(el, getEffectiveShortRate());
+      el.play().catch(() => {});
+    }
+    setPausedId(null);
   };
 
   const healVibeSource = (vibe: VideoItem, currentSrc: string) => {
@@ -473,7 +488,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         videoEl.muted = true;
       }
       applyShortRate(videoEl, getEffectiveShortRate());
-      applyAudioBoost(videoEl, boostLevelRef.current);
+      applyAudioGainPercent(videoEl, soundPercentRef.current);
       resumeAudioBoostContext(videoEl);
       await videoEl.play();
       setPausedId(null);
@@ -491,8 +506,27 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     }
   };
 
-  const toggleShortSound = (e: React.MouseEvent | React.PointerEvent, vid: string) => {
-    e.stopPropagation();
+  const triggerHeartBurst = (vibeId: string, xPct: number, yPct: number) => {
+    if (heartBurstTimerRef.current) {
+      window.clearTimeout(heartBurstTimerRef.current);
+    }
+    setHeartBurst({ id: vibeId, x: xPct, y: yPct, key: Date.now() });
+    heartBurstTimerRef.current = window.setTimeout(() => {
+      setHeartBurst(null);
+    }, 780);
+  };
+
+  const flashSoundIndicator = (vibeId: string, nextMuted: boolean) => {
+    if (soundIndicatorTimerRef.current) {
+      window.clearTimeout(soundIndicatorTimerRef.current);
+    }
+    setSoundIndicator({ id: vibeId, muted: nextMuted, key: Date.now() });
+    soundIndicatorTimerRef.current = window.setTimeout(() => {
+      setSoundIndicator(null);
+    }, 900);
+  };
+
+  const toggleShortMuteWithIndicator = (vid: string) => {
     const nextMuted = !mutedRef.current;
     userMutedRef.current = nextMuted;
     mutedRef.current = nextMuted;
@@ -504,34 +538,65 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
       } else {
         el.removeAttribute('muted');
         el.muted = false;
-        el.volume = 1.0;
-        applyAudioBoost(el, boostLevelRef.current);
+        applyAudioGainPercent(el, soundPercentRef.current);
         resumeAudioBoostContext(el);
-        if (el.paused) el.play().catch(() => {});
+        if (el.paused && userPausedIdRef.current !== vid) {
+          el.play().catch(() => {});
+          setPausedId(null);
+        }
       }
     }
-    showToast(nextMuted ? 'Sound Muted 🔇' : 'Sound On 🔊');
+    flashSoundIndicator(vid, nextMuted);
   };
 
-  const cycleShortBoost = (e: React.MouseEvent | React.PointerEvent, vid: string) => {
-    e.stopPropagation();
-    const order: BoostLevel[] = ['1x', '1.4x', '2.0x'];
-    const next = order[(order.indexOf(boostLevelRef.current) + 1) % order.length];
-    boostLevelRef.current = next;
-    setBoostLevel(next);
-    saveBoostLevel(next);
-    const el = videoRefs.current[vid];
-    if (el) {
-      applyAudioBoost(el, next);
-      resumeAudioBoostContext(el);
+  const handleReelClick = (e: React.MouseEvent<HTMLVideoElement>, vibe: VideoItem, isLiked: boolean) => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    if (hasAnyOverlayOpen) {
+      collapseAllOverlays();
+      return;
     }
-    showToast(
-      next === '2.0x'
-        ? '🔊 Sound Boost: 2.0x Max'
-        : next === '1.4x'
-        ? '🔊 Smart Sound: 1.4x Auto-Boost'
-        : '🔊 Sound: 1x Normal'
-    );
+    if (pureView) {
+      setPureView(false);
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct = rect.width > 0 ? Math.min(88, Math.max(12, ((e.clientX - rect.left) / rect.width) * 100)) : 50;
+    const yPct = rect.height > 0 ? Math.min(82, Math.max(18, ((e.clientY - rect.top) / rect.height) * 100)) : 45;
+    const now = Date.now();
+
+    if (lastTapRef.current.vibeId === vibe.id && now - lastTapRef.current.time < 250) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapRef.current = { time: 0, vibeId: '' };
+      triggerHeartBurst(vibe.id, xPct, yPct);
+      const el = videoRefs.current[vibe.id];
+      if (el && mutedRef.current && !userMutedRef.current) {
+        el.removeAttribute('muted');
+        el.muted = false;
+        mutedRef.current = false;
+        setMuted(false);
+        applyAudioGainPercent(el, soundPercentRef.current);
+        resumeAudioBoostContext(el);
+      }
+      if (!isLiked) {
+        if (onRequireSignIn('like this Vibe')) {
+          onToggleLike(vibe.id);
+        }
+      }
+      return;
+    }
+
+    lastTapRef.current = { time: now, vibeId: vibe.id };
+    if (singleTapTimerRef.current) {
+      window.clearTimeout(singleTapTimerRef.current);
+    }
+    singleTapTimerRef.current = window.setTimeout(() => {
+      singleTapTimerRef.current = null;
+      toggleShortMuteWithIndicator(vibe.id);
+    }, 230);
   };
 
   useEffect(() => {
@@ -544,7 +609,8 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
       if (el) {
         el.removeAttribute('muted');
         el.muted = false;
-        el.volume = 1.0;
+        applyAudioGainPercent(el, soundPercentRef.current);
+        resumeAudioBoostContext(el);
         if (el.paused) el.play().catch(() => {});
       }
     };
@@ -660,6 +726,9 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     return () => {
       window.clearInterval(watchdog);
       cancelHoldTimer();
+      if (singleTapTimerRef.current) window.clearTimeout(singleTapTimerRef.current);
+      if (heartBurstTimerRef.current) window.clearTimeout(heartBurstTimerRef.current);
+      if (soundIndicatorTimerRef.current) window.clearTimeout(soundIndicatorTimerRef.current);
     };
   }, []);
 
@@ -806,10 +875,11 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         ) : (
           shortVibes.map((vibe, idx) => {
             const isLiked = safeArray<string>(reactions?.likedIds).includes(vibe.id);
-            const isDisliked = safeArray<string>(reactions?.dislikedIds).includes(vibe.id);
             const isVibing = safeArray<string>(reactions?.vibingChannels).includes(vibe.channelId);
             const vibeComments = commentsMap[vibe.id] || [];
             const isPaused = pausedId === vibe.id;
+            const isHoldPaused = holdPauseVibeId === vibe.id;
+            const overlaysHidden = pureView || isHoldPaused;
             const isDescExpanded = expandedDescId === vibe.id;
             const prog = progressMap[vibe.id] || { cur: 0, dur: vibe.durationSec || 15 };
             const pct =
@@ -828,7 +898,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                 data-vibe-id={vibe.id}
                 className="vibes-snap-item w-full h-[100dvh] flex items-center justify-center bg-black overflow-hidden"
               >
-                {/* Full-Screen 100dvh Edge-to-Edge 9:16 Portrait Stage (Zero Borders) */}
+                {/* Full-Screen 100dvh Edge-to-Edge 9:16 Portrait Stage */}
                 <div className="relative h-[100dvh] w-full sm:w-auto sm:aspect-[9/16] max-w-full mx-auto overflow-hidden bg-black">
                   {vibe.youtubeId ? (
                     <iframe
@@ -914,7 +984,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       }}
                       onLoadedData={(e) => {
                         const el = e.currentTarget;
-                        applyAudioBoost(el, boostLevelRef.current);
+                        applyAudioGainPercent(el, soundPercentRef.current);
                         if (activeVibeId === vibe.id && userPausedIdRef.current !== vibe.id) {
                           playVibeWithAutoMuteFallback(el, vibe.id);
                         }
@@ -923,11 +993,11 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                         healVibeSource(vibe, healedSrcMap[vibe.id] || vibe.videoUrl);
                       }}
                       onPlay={(e) => {
-                        if (userPausedIdRef.current === vibe.id) {
+                        if (userPausedIdRef.current === vibe.id && !isHoldPauseRef.current) {
                           userPausedIdRef.current = null;
                         }
                         applyShortRate(e.currentTarget, getEffectiveShortRate());
-                        applyAudioBoost(e.currentTarget, boostLevelRef.current);
+                        applyAudioGainPercent(e.currentTarget, soundPercentRef.current);
                         resumeAudioBoostContext(e.currentTarget);
                         setPausedId((prev) => (prev === vibe.id ? null : prev));
                       }}
@@ -937,7 +1007,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                           el.play().catch(() => {});
                           return;
                         }
-                        if (userPausedIdRef.current === vibe.id) {
+                        if (userPausedIdRef.current === vibe.id && !isHoldPauseRef.current) {
                           setPausedId(vibe.id);
                         }
                       }}
@@ -950,63 +1020,25 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                           handleVideoEnded(idx);
                         }
                       }}
-                      onPointerDown={(e) => startHold2xTimer(e, vibe.id)}
+                      onPointerDown={(e) => startHoldPauseTimer(e, vibe.id)}
                       onPointerMove={(e) => {
-                        if (!holdStartPosRef.current || isHold2xRef.current) return;
+                        if (!holdStartPosRef.current || isHoldPauseRef.current) return;
                         const dy = e.clientY - holdStartPosRef.current.y;
                         const dx = e.clientX - holdStartPosRef.current.x;
                         if (dy > 26 && hasAnyOverlayOpen) {
                           collapseAllOverlays();
                         }
-                        if (Math.hypot(dx, dy) > 14) {
+                        if (Math.hypot(dx, dy) > 12) {
                           cancelHoldTimer();
                           holdStartPosRef.current = null;
-                          suppressClickUntilRef.current = Date.now() + 300;
+                          suppressClickUntilRef.current = Date.now() + 280;
                         }
                       }}
-                      onPointerUp={() => releaseHold2x(vibe.id)}
-                      onPointerCancel={() => releaseHold2x(vibe.id, true)}
-                      onPointerLeave={() => releaseHold2x(vibe.id, true)}
+                      onPointerUp={() => releaseHoldPause(vibe.id)}
+                      onPointerCancel={() => releaseHoldPause(vibe.id, true)}
+                      onPointerLeave={() => releaseHoldPause(vibe.id, true)}
                       onContextMenu={(e) => e.preventDefault()}
-                      onClick={() => {
-                        if (Date.now() < suppressClickUntilRef.current) {
-                          return;
-                        }
-                        if (hasAnyOverlayOpen) {
-                          collapseAllOverlays();
-                          return;
-                        }
-                        if (pureView) {
-                          setPureView(false);
-                          return;
-                        }
-                        const el = videoRefs.current[vibe.id];
-                        if (!el) return;
-                        if (mutedRef.current || el.muted) {
-                          el.removeAttribute('muted');
-                          el.muted = false;
-                          el.volume = 1.0;
-                          mutedRef.current = false;
-                          setMuted(false);
-                          if (el.paused) {
-                            userPausedIdRef.current = null;
-                            applyShortRate(el, getEffectiveShortRate());
-                            el.play().catch(() => {});
-                            setPausedId(null);
-                          }
-                          return;
-                        }
-                        if (el.paused) {
-                          userPausedIdRef.current = null;
-                          applyShortRate(el, getEffectiveShortRate());
-                          el.play().catch(() => {});
-                          setPausedId(null);
-                        } else {
-                          userPausedIdRef.current = vibe.id;
-                          el.pause();
-                          setPausedId(vibe.id);
-                        }
-                      }}
+                      onClick={(e) => handleReelClick(e, vibe, isLiked)}
                       className={`h-full object-cover bg-black cursor-pointer select-none touch-pan-y ${
                         vibe.duetWithHandle && vibe.duetWithVideoUrl ? 'w-1/2 ml-auto' : 'w-full'
                       } ${effectFilterClass}`}
@@ -1018,157 +1050,95 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                     <div className="absolute inset-y-0 left-0 w-1/2 border-r border-white/25 bg-black pointer-events-none overflow-hidden">
                       <video
                         src={vibe.duetWithVideoUrl || undefined}
-                        autoPlay={!isPaused}
+                        autoPlay={!isPaused && !isHoldPaused}
                         loop
                         muted
                         playsInline
                         webkit-playsinline="true"
                         className={`w-full h-full object-cover ${effectFilterClass}`}
                       />
-                      <span className="absolute top-14 left-2 px-2 py-0.5 rounded-full bg-black/75 border border-[#00D2FF]/50 text-[10px] font-extrabold text-white inline-flex items-center gap-1 max-w-[90%] truncate">
-                        <Users className="w-3 h-3 text-[#00D2FF] shrink-0" />
-                        <span className="truncate">Duet @{vibe.duetWithHandle}</span>
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Glowing "2X Speed >> ⚡" Indicator during Press-and-Hold */}
-                  {hold2xVibeId === vibe.id && (
-                    <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full bg-black/80 border border-[#00D2FF] text-xs font-extrabold text-white shadow-[0_0_24px_rgba(0,210,255,0.75)] flex items-center gap-1.5 pointer-events-none animate-pulse">
-                      <span>2X Speed &gt;&gt; ⚡</span>
-                    </div>
-                  )}
-
-                  {/* Top-Left Minimize (⌄), Playback Speed Selector & Sound Booster Cycle */}
-                  {!pureView && (
-                    <div className="absolute top-3 left-3 z-30 flex items-center gap-1.5 flex-wrap max-w-[70%]">
-                      {onMinimizeVibe && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const el = videoRefs.current[vibe.id];
-                            onMinimizeVibe(vibe, el?.currentTime || 0, pausedId === vibe.id);
-                          }}
-                          className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/75 active:scale-95 transition-transform"
-                          aria-label="Minimize Short to Floating Mini Player"
-                          title="Minimize to Mini Player"
-                        >
-                          <ChevronDown className="w-5 h-5" />
-                        </button>
+                      {!overlaysHidden && (
+                        <span className="absolute top-14 left-2 px-2 py-0.5 rounded-full bg-black/75 border border-[#00D2FF]/50 text-[10px] font-extrabold text-white inline-flex items-center gap-1 max-w-[90%] truncate">
+                          <Users className="w-3 h-3 text-[#00D2FF] shrink-0" />
+                          <span className="truncate">Duet @{vibe.duetWithHandle}</span>
+                        </span>
                       )}
+                    </div>
+                  )}
 
-                      {!vibe.youtubeId && (
-                        <>
+                  {/* Instagram Reels Double-Tap Animated Heart Burst */}
+                  {heartBurst?.id === vibe.id && (
+                    <div
+                      key={heartBurst.key}
+                      style={{ left: `${heartBurst.x}%`, top: `${heartBurst.y}%` }}
+                      className="pv-heart-burst absolute z-40 pointer-events-none"
+                    >
+                      <Heart className="w-24 h-24 text-rose-500 fill-rose-500 drop-shadow-[0_6px_24px_rgba(244,63,94,0.75)]" />
+                    </div>
+                  )}
+
+                  {/* Brief Centered Sound Mute/Unmute Pill on Single Tap */}
+                  {soundIndicator?.id === vibe.id && (
+                    <div
+                      key={soundIndicator.key}
+                      className="absolute inset-0 z-35 flex items-center justify-center pointer-events-none"
+                    >
+                      <div className="px-4 py-2.5 rounded-full bg-black/70 backdrop-blur-md border border-white/20 flex items-center gap-2 text-xs font-extrabold text-white shadow-2xl">
+                        {soundIndicator.muted ? (
+                          <>
+                            <VolumeX className="w-4 h-4 text-rose-400" />
+                            <span>Muted</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-4 h-4 text-[#00D2FF]" />
+                            <span>Sound On</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Clean Top Bar: ONLY Top-Left Minimize (⌄) and Top-Right Menu (⋮) */}
+                  {!overlaysHidden && (
+                    <div className="absolute top-3 left-3 right-3 z-30 flex items-center justify-between pointer-events-none">
+                      <div className="pointer-events-auto">
+                        {onMinimizeVibe && (
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSpeedMenuOpen((prev) => !prev);
+                              const el = videoRefs.current[vibe.id];
+                              onMinimizeVibe(vibe, el?.currentTime || 0, pausedId === vibe.id);
                             }}
-                            className={`h-9 px-3 rounded-full text-xs font-extrabold font-mono-tabular border backdrop-blur-md flex items-center gap-1 transition-all ${
-                              shortSpeed !== 1 || speedMenuOpen
-                                ? 'pv-gradient-bg border-white/60 text-white shadow-lg'
-                                : 'bg-black/55 border-white/20 text-white hover:bg-black/75'
-                            }`}
-                            aria-label="Playback Speed Selector"
+                            className="w-10 h-10 rounded-full bg-black/40 backdrop-blur-md border border-white/15 flex items-center justify-center text-white hover:bg-black/65 active:scale-95 transition-transform"
+                            aria-label="Minimize Short to Floating Mini Player"
+                            title="Minimize"
                           >
-                            <span>{shortSpeed}x ⚡</span>
+                            <ChevronDown className="w-5 h-5" />
                           </button>
+                        )}
+                      </div>
 
-                          <button
-                            type="button"
-                            onClick={(e) => cycleShortBoost(e, vibe.id)}
-                            className={`h-9 px-2.5 rounded-full text-[11px] font-extrabold font-mono-tabular border backdrop-blur-md flex items-center gap-1 transition-all ${
-                              boostLevel !== '1x'
-                                ? 'bg-[#00D2FF]/25 border-[#00D2FF]/70 text-[#00D2FF]'
-                                : 'bg-black/55 border-white/20 text-white hover:bg-black/75'
-                            }`}
-                            aria-label={`Smart Sound Booster ${boostLevel}`}
-                            title="Cycle Sound Boost (1x / 1.4x / 2.0x)"
-                          >
-                            <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>{boostLevel}</span>
-                          </button>
-                        </>
-                      )}
-
-                      {!vibe.youtubeId && speedMenuOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="flex items-center gap-1 p-1 rounded-full bg-black/80 backdrop-blur-md border border-[#00D2FF]/45 shadow-xl"
-                        >
-                          {SHORT_SPEED_OPTIONS.map((rate) => (
-                            <button
-                              key={rate}
-                              type="button"
-                              onClick={(e) => selectShortSpeed(e, vibe.id, rate)}
-                              className={`px-2 h-7 rounded-full text-[11px] font-extrabold font-mono-tabular transition-all ${
-                                shortSpeed === rate
-                                  ? 'bg-[#00D2FF] text-[#0D1021]'
-                                  : 'text-white hover:bg-white/15'
-                              }`}
-                            >
-                              {rate}x
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Top-Right Overlay ONLY: 🔊 Sound, 🔍 Search, ••• Menu (hidden in Pure View) */}
-                  {!pureView && (
-                    <div className="absolute top-3 right-3 z-30 flex items-center gap-2">
-                      {muted ? (
+                      <div className="pointer-events-auto">
                         <button
                           type="button"
-                          onClick={(e) => toggleShortSound(e, vibe.id)}
-                          className="h-9 px-3 rounded-full bg-rose-500/90 border border-white/40 text-xs font-extrabold text-white shadow-lg flex items-center gap-1.5 animate-pulse"
-                          aria-label="Tap for Sound"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMoreVibe(vibe);
+                          }}
+                          className="w-10 h-10 rounded-full bg-black/40 backdrop-blur-md border border-white/15 flex items-center justify-center text-white hover:bg-black/65 active:scale-95 transition-transform"
+                          aria-label="Short Options"
+                          title="Options"
                         >
-                          <VolumeX className="w-4 h-4" />
-                          <span>Tap for Sound 🔊</span>
+                          <MoreVertical className="w-5 h-5" />
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => toggleShortSound(e, vibe.id)}
-                          className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/75"
-                          aria-label="Toggle Sound"
-                        >
-                          <Volume2 className="w-4 h-4 text-[#00D2FF]" />
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSearchSheetOpen(true);
-                        }}
-                        className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/75"
-                        aria-label="Search Vibes"
-                      >
-                        <Search className="w-4 h-4" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMoreVibe(vibe);
-                        }}
-                        className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/75"
-                        aria-label="Short Menu"
-                      >
-                        <MoreVertical className="w-4 h-4" />
-                      </button>
+                      </div>
                     </div>
                   )}
 
                   {/* Pure View Exit Pill */}
-                  {pureView && (
+                  {pureView && !isHoldPaused && (
                     <button
                       type="button"
                       onClick={() => setPureView(false)}
@@ -1179,8 +1149,8 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                   )}
 
                   {/* Subtitles [CC] Strip */}
-                  {captionsOn && !pureView && (
-                    <div className="absolute bottom-[132px] left-1/2 -translate-x-1/2 z-20 max-w-[85%] px-3 py-1.5 rounded-lg bg-black/80 text-white text-xs font-medium text-center pointer-events-none">
+                  {captionsOn && !overlaysHidden && (
+                    <div className="absolute bottom-[148px] left-1/2 -translate-x-1/2 z-20 max-w-[85%] px-3 py-1.5 rounded-lg bg-black/80 text-white text-xs font-medium text-center pointer-events-none">
                       {vibe.title} · {soundLabel}
                     </div>
                   )}
@@ -1191,7 +1161,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                     </div>
                   )}
 
-                  {isPaused && (
+                  {isPaused && !isHoldPaused && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                       <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-sm flex items-center justify-center">
                         <Play className="w-8 h-8 fill-white text-white ml-1" />
@@ -1199,69 +1169,57 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                     </div>
                   )}
 
-                  {!pureView && (
+                  {!overlaysHidden && (
                     <>
                       {/* Subtle Bottom Gradient Scrim */}
                       <div
                         className="absolute inset-x-0 bottom-0 h-[44%] pointer-events-none"
                         style={{
                           background:
-                            'linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.42) 55%, transparent 100%)',
+                            'linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.4) 55%, transparent 100%)',
                         }}
                       />
 
-                      {/* Right Action Column: Like, Dislike, Comment, Share, Save, Spinning Music Disc */}
-                      <div className="absolute bottom-[68px] right-2 z-20 flex flex-col items-center gap-2">
+                      {/* Translucent Glass Right Icon Stack (Heart, Comment, Share, Bookmark, Spinning Disc Thumbnail) */}
+                      <div className="absolute bottom-[72px] right-2.5 z-20 flex flex-col items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             if (!onRequireSignIn('like this Vibe')) return;
                             onToggleLike(vibe.id);
                           }}
-                          className="flex flex-col items-center gap-0.5"
+                          className="flex flex-col items-center gap-1"
+                          aria-label="Like Reel"
                         >
                           <span
-                            className={`w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md ${
-                              isLiked ? 'bg-[#00D2FF] text-[#0D1021]' : 'bg-black/50 text-white'
+                            className={`w-11 h-11 rounded-full flex items-center justify-center backdrop-blur-md border transition-transform active:scale-90 ${
+                              isLiked
+                                ? 'bg-rose-500/25 border-rose-400/55 text-rose-500'
+                                : 'bg-black/35 border-white/15 text-white hover:bg-black/50'
                             }`}
                           >
-                            <ThumbsUp className="w-[20px] h-[20px]" />
+                            <Heart className={`w-[22px] h-[22px] ${isLiked ? 'fill-rose-500 text-rose-500' : ''}`} />
                           </span>
-                          <span className="text-[10px] leading-none font-bold font-mono-tabular drop-shadow whitespace-nowrap">
+                          <span className="text-[11px] leading-none font-bold font-mono-tabular drop-shadow whitespace-nowrap">
                             {formatCompactCount(vibe.likes + (isLiked ? 1 : 0))}
                           </span>
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => {
-                            if (!onRequireSignIn('dislike this Vibe')) return;
-                            onToggleDislike(vibe.id);
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCommentDrawerId(vibe.id);
                           }}
-                          className="flex flex-col items-center gap-0.5"
+                          className="flex flex-col items-center gap-1"
+                          aria-label="Comments"
                         >
-                          <span
-                            className={`w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md ${
-                              isDisliked ? 'bg-rose-500 text-white' : 'bg-black/50 text-white'
-                            }`}
-                          >
-                            <ThumbsDown className="w-[20px] h-[20px]" />
+                          <span className="w-11 h-11 rounded-full bg-black/35 border border-white/15 backdrop-blur-md flex items-center justify-center text-white hover:bg-black/50 active:scale-90 transition-transform">
+                            <MessageCircle className="w-[22px] h-[22px]" />
                           </span>
-                          <span className="text-[10px] leading-none font-semibold drop-shadow whitespace-nowrap">
-                            {tr.dislike}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setCommentDrawerId(vibe.id)}
-                          className="flex flex-col items-center gap-0.5"
-                        >
-                          <span className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white">
-                            <MessageCircle className="w-[20px] h-[20px]" />
-                          </span>
-                          <span className="text-[10px] leading-none font-bold font-mono-tabular drop-shadow whitespace-nowrap">
-                            {vibeComments.length}
+                          <span className="text-[11px] leading-none font-bold font-mono-tabular drop-shadow whitespace-nowrap">
+                            {formatCompactCount(vibeComments.length)}
                           </span>
                         </button>
 
@@ -1271,10 +1229,11 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                             e.stopPropagation();
                             setShareSheetVibe(vibe);
                           }}
-                          className="flex flex-col items-center gap-0.5"
+                          className="flex flex-col items-center gap-1"
+                          aria-label="Share Reel"
                         >
-                          <span className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white">
-                            <Share2 className="w-[20px] h-[20px]" />
+                          <span className="w-11 h-11 rounded-full bg-black/35 border border-white/15 backdrop-blur-md flex items-center justify-center text-white hover:bg-black/50 active:scale-90 transition-transform">
+                            <Share2 className="w-[21px] h-[21px]" />
                           </span>
                           <span className="text-[10px] leading-none font-semibold drop-shadow whitespace-nowrap">
                             {tr.share}
@@ -1283,98 +1242,23 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             if (!onRequireSignIn('save Vibes')) return;
                             onOpenSave(vibe.id);
                           }}
-                          className="flex flex-col items-center gap-0.5"
+                          className="flex flex-col items-center gap-1"
+                          aria-label="Bookmark Reel"
                         >
-                          <span className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white">
-                            <Bookmark className="w-[20px] h-[20px]" />
+                          <span className="w-11 h-11 rounded-full bg-black/35 border border-white/15 backdrop-blur-md flex items-center justify-center text-white hover:bg-black/50 active:scale-90 transition-transform">
+                            <Bookmark className="w-[21px] h-[21px]" />
                           </span>
                           <span className="text-[10px] leading-none font-semibold drop-shadow whitespace-nowrap">
                             {tr.save}
                           </span>
                         </button>
 
-                        {/* Offline Download ⬇️ Button on Every Short */}
-                        <button
-                          type="button"
-                          disabled={downloadProgressMap[vibe.id] !== undefined}
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            const isSavedOffline = safeArray<string>(downloadedIds).includes(vibe.id);
-                            if (isSavedOffline) {
-                              onRemoveDownload(vibe.id);
-                              showToast('Removed from Offline Downloads');
-                              return;
-                            }
-                            setDownloadProgressMap((prev) => ({ ...prev, [vibe.id]: 5 }));
-                            await onDownloadVibe(vibe, (pct) =>
-                              setDownloadProgressMap((prev) => ({ ...prev, [vibe.id]: pct }))
-                            );
-                            setDownloadProgressMap((prev) => {
-                              const next = { ...prev };
-                              delete next[vibe.id];
-                              return next;
-                            });
-                            showToast('Short saved to Downloads 📥 ✓');
-                          }}
-                          className="flex flex-col items-center gap-0.5"
-                          aria-label="Download Short Offline"
-                        >
-                          <span
-                            className={`w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center transition-colors ${
-                              safeArray<string>(downloadedIds).includes(vibe.id)
-                                ? 'bg-[#00D2FF] text-[#0D1021]'
-                                : 'bg-black/50 text-white'
-                            }`}
-                          >
-                            {safeArray<string>(downloadedIds).includes(vibe.id) ? (
-                              <Check className="w-[19px] h-[19px]" />
-                            ) : (
-                              <Download
-                                className={`w-[19px] h-[19px] ${
-                                  downloadProgressMap[vibe.id] !== undefined ? 'animate-bounce text-[#00D2FF]' : ''
-                                }`}
-                              />
-                            )}
-                          </span>
-                          <span className="text-[10px] leading-none font-semibold drop-shadow whitespace-nowrap font-mono-tabular">
-                            {downloadProgressMap[vibe.id] !== undefined
-                              ? `${downloadProgressMap[vibe.id]}%`
-                              : safeArray<string>(downloadedIds).includes(vibe.id)
-                              ? 'Saved ✓'
-                              : 'Download'}
-                          </span>
-                        </button>
-
-                        {/* 1-Tap Duet / Collab 👥 Button */}
-                        {!vibe.youtubeId && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (!onRequireSignIn('create a Duet Vibe')) return;
-                              onCreateShort(
-                                vibe.shortSoundTitle || vibe.audioTitle || vibe.title,
-                                vibe.channelHandle || vibe.channelName,
-                                healedSrcMap[vibe.id] || vibe.videoUrl
-                              );
-                            }}
-                            className="flex flex-col items-center gap-0.5"
-                            aria-label="Duet / Collab Vibe"
-                          >
-                            <span className="w-9 h-9 rounded-full bg-black/50 hover:bg-[#00D2FF]/25 backdrop-blur-md flex items-center justify-center text-white border border-white/15">
-                              <Users className="w-[18px] h-[18px] text-[#00D2FF]" />
-                            </span>
-                            <span className="text-[10px] leading-none font-semibold drop-shadow whitespace-nowrap">
-                              Duet 👥
-                            </span>
-                          </button>
-                        )}
-
-                        {/* Clickable Spinning Music Disc */}
+                        {/* Spinning Sound / Album Disc Thumbnail */}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1382,17 +1266,22 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                             setSoundPreviewPlaying(false);
                             setSoundModalVibe(vibe);
                           }}
-                          className="mt-1 w-10 h-10 rounded-full p-[2px] pv-gradient-bg shadow-lg shadow-cyan-500/30 active:scale-95 transition-transform"
+                          className="mt-0.5 w-10 h-10 rounded-full p-[2px] bg-gradient-to-tr from-[#00D2FF] via-white/80 to-pink-500 shadow-lg shadow-black/50 active:scale-95 transition-transform"
                           aria-label="Open Sound & Trending Music"
                         >
-                          <div className="w-full h-full rounded-full bg-[#0D1021] flex items-center justify-center animate-spin-slow">
-                            <Disc3 className="w-5 h-5 text-[#00D2FF]" />
+                          <div className="relative w-full h-full rounded-full overflow-hidden bg-[#0D1021] animate-spin-slow">
+                            <SmartImage
+                              src={vibe.thumbnailUrl || vibe.channelAvatar}
+                              alt={soundLabel}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute inset-0 m-auto w-2.5 h-2.5 rounded-full bg-[#0D1021] border border-white/70" />
                           </div>
                         </button>
                       </div>
 
-                      {/* Bottom-Left Creator Info + Title/...more + Music Ticker */}
-                      <div className="absolute left-2.5 right-14 bottom-[68px] z-20 space-y-1.5 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                      {/* Bottom-Left Creator Info + Expandable 2-Line Caption + Scrolling Audio Ticker */}
+                      <div className="absolute left-3 right-16 bottom-[70px] z-20 space-y-2 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
                         {isDescExpanded ? (
                           <div
                             onClick={(e) => e.stopPropagation()}
@@ -1482,16 +1371,19 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                           </div>
                         ) : (
                           <>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <button
                                 type="button"
-                                onClick={() => onOpenChannel(vibe.channelId, vibe.channelHandle)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenChannel(vibe.channelId, vibe.channelHandle);
+                                }}
                                 className="flex items-center gap-2 min-w-0 text-left"
                               >
                                 <SmartImage
                                   src={vibe.channelAvatar}
                                   alt={vibe.channelName}
-                                  className="w-8 h-8 rounded-full object-cover ring-1.5 ring-[#00D2FF]/80 shrink-0"
+                                  className="w-8 h-8 rounded-full object-cover ring-1.5 ring-white/80 shrink-0"
                                 />
                                 <span className="text-xs font-extrabold text-white inline-flex items-center gap-1 hover:text-[#00D2FF] truncate">
                                   <span className="truncate">@{vibe.channelHandle}</span>
@@ -1515,32 +1407,31 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                                 onChangeAlert={onChangeAlert}
                                 onToast={showToast}
                               />
-                              <span className="text-[10px] font-mono-tabular text-cyan-300/95 bg-black/45 px-2 py-0.5 rounded-full shrink-0">
-                                {formatCompactCount(vibe.views)} {tr.viewsLabel} · {formatRelativeTime(vibe.uploadedAtMs, vibe.publishedAt)}
+
+                              <span className="text-[10px] font-mono-tabular text-white/80 shrink-0">
+                                {formatCompactCount(vibe.views)} · {formatRelativeTime(vibe.uploadedAtMs, vibe.publishedAt)}
                               </span>
-                              {vibe.isAgeRestricted && (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-600/90 text-[9px] font-extrabold text-white shrink-0">
-                                  18+
-                                </span>
-                              )}
                             </div>
 
-                            <div className="flex items-baseline gap-1.5">
-                              <p className="text-xs font-semibold text-white line-clamp-1 leading-snug flex-1 min-w-0">
+                            {/* 2-Line Expandable Caption */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedDescId(vibe.id);
+                              }}
+                              className="w-full text-left block group"
+                            >
+                              <p className="text-xs font-medium text-white/95 line-clamp-2 leading-snug">
                                 {vibe.title}
+                                {vibe.description ? ` — ${vibe.description}` : ''}
                               </p>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setExpandedDescId(vibe.id);
-                                }}
-                                className="text-[11px] font-extrabold text-[#00D2FF] hover:underline shrink-0"
-                              >
+                              <span className="text-[10px] font-bold text-white/65 group-hover:text-[#00D2FF]">
                                 {tr.moreDot}
-                              </button>
-                            </div>
+                              </span>
+                            </button>
 
+                            {/* Scrolling Audio Track Ticker */}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1548,10 +1439,15 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                                 setSoundPreviewPlaying(false);
                                 setSoundModalVibe(vibe);
                               }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/50 border border-white/15 text-[11px] text-slate-200 max-w-full"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-md border border-white/15 text-[11px] text-white max-w-[230px] overflow-hidden"
                             >
                               <Music2 className="w-3 h-3 text-[#00D2FF] shrink-0" />
-                              <span className="truncate">{soundLabel}</span>
+                              <div className="min-w-0 flex-1 overflow-hidden">
+                                <div className="pv-marquee-track text-[11px] font-medium">
+                                  <span className="pr-6">{soundLabel}</span>
+                                  <span className="pr-6">{soundLabel}</span>
+                                </div>
+                              </div>
                             </button>
                           </>
                         )}
@@ -1559,8 +1455,8 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                     </>
                   )}
 
-                  {/* YouTube-Precision Finger-Draggable Bottom Scrubber Bar along very bottom edge of Short */}
-                  {!vibe.youtubeId && (
+                  {/* Thin Interactive Bottom Scrubber Bar */}
+                  {!vibe.youtubeId && !isHoldPaused && (
                     <div
                       onPointerDown={(e) => {
                         e.stopPropagation();
@@ -1591,13 +1487,13 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       }}
                       onPointerCancel={() => setDraggingVibeId(null)}
                       style={{ touchAction: 'none' }}
-                      className="absolute bottom-[54px] left-0 right-0 z-30 h-[24px] flex items-end cursor-pointer touch-none select-none"
+                      className="absolute bottom-[54px] left-0 right-0 z-30 h-[20px] flex items-end cursor-pointer touch-none select-none"
                     >
                       <div
-                        style={{ height: isScrubbing ? '6px' : '3px' }}
+                        style={{ height: isScrubbing ? '5px' : '2.5px' }}
                         className="relative w-full bg-white/25 transition-[height] duration-150"
                       >
-                        <div className="pv-progress-flow h-full" style={{ width: `${pct}%` }} />
+                        <div className="h-full bg-white" style={{ width: `${pct}%` }} />
 
                         {isScrubbing && (
                           <div
@@ -1607,19 +1503,6 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                             {formatTimeSec(prog.cur)} / {formatTimeSec(prog.dur)}
                           </div>
                         )}
-
-                        <div
-                          style={{
-                            left: `${pct}%`,
-                            width: isScrubbing ? '20px' : '14px',
-                            height: isScrubbing ? '20px' : '14px',
-                          }}
-                          className={`pv-progress-flow absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full pointer-events-none transition-all duration-150 flex items-center justify-center shadow-[0_0_12px_rgba(0,210,255,0.95)] ${
-                            isScrubbing ? 'ring-2 ring-white' : 'ring-1 ring-white/70'
-                          }`}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                        </div>
                       </div>
                     </div>
                   )}
@@ -1681,222 +1564,314 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         </div>
       </AnimatedVibeSheet>
 
-      {/* Original PlayVibe ••• Bottom-Sheet Menu (10 Exact Actions, slides smoothly down to translateY(100%)) */}
+      {/* Top-Right ⋮ Options Bottom Sheet */}
       <AnimatedVibeSheet
         open={Boolean(moreVibe)}
         onClose={() => setMoreVibe(null)}
       >
         {moreVibe && (
-          <div className="w-full max-w-md rounded-t-3xl bg-[#151932] border-t border-cyan-500/30 p-5 text-white space-y-2 max-h-[80vh] overflow-y-auto">
-            <div className="flex justify-center pb-1">
+          <div className="w-full max-w-md rounded-t-3xl bg-[#151932] border-t border-cyan-500/30 p-5 text-white space-y-3 max-h-[82vh] overflow-y-auto">
+            <div className="flex justify-center pb-0.5">
               <span className="w-10 h-1 rounded-full bg-white/25" />
             </div>
-            <div className="flex items-center justify-between mb-1 pb-2 border-b border-white/10">
-              <h3 className="text-sm font-extrabold">PlayVibe Short Controls</h3>
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <h3 className="text-sm font-extrabold">Short Options</h3>
               <button type="button" onClick={() => setMoreVibe(null)} className="p-1.5 rounded-full hover:bg-white/10">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {onEditVibe &&
-              user &&
-              (moreVibe.channelId === user.id ||
-                (moreVibe.channelHandle || '').toLowerCase() === (user.handle || '').toLowerCase() ||
-                (moreVibe.ownerEmail && user.email && moreVibe.ownerEmail.toLowerCase() === user.email.toLowerCase())) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = moreVibe;
-                    setMoreVibe(null);
-                    onEditVibe(target);
-                  }}
-                  className="w-full h-11 px-3.5 rounded-xl bg-[#00D2FF]/15 border border-[#00D2FF]/50 flex items-center gap-3 text-xs font-extrabold text-[#00D2FF]"
-                >
-                  <Pencil className="w-4 h-4" />
-                  <span>Edit Short / Reel ✏️</span>
-                </button>
-              )}
+            {!moreVibe.youtubeId && (
+              <>
+                {/* Playback Speed */}
+                <div className="p-3 rounded-2xl bg-[#0D1021] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="flex items-center gap-2 text-slate-200">
+                      <Gauge className="w-4 h-4 text-[#00D2FF]" />
+                      <span>Playback Speed</span>
+                    </span>
+                    <span className="text-[#00D2FF] font-mono-tabular">{shortSpeed}x</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {SHORT_SPEED_OPTIONS.map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => selectShortSpeed(moreVibe.id, rate)}
+                        className={`h-8 rounded-lg text-xs font-extrabold font-mono-tabular border transition-colors ${
+                          shortSpeed === rate
+                            ? 'bg-[#00D2FF] border-[#00D2FF] text-[#0D1021]'
+                            : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        {rate}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
+                {/* Sound Boost */}
+                <div className="p-3 rounded-2xl bg-[#0D1021] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="flex items-center gap-2 text-slate-200">
+                      <Volume2 className="w-4 h-4 text-[#00D2FF]" />
+                      <span>Sound Boost</span>
+                    </span>
+                    <span className="text-[#00D2FF] font-mono-tabular">{soundPercent}%</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {SOUND_BOOST_OPTIONS.map((pctOpt) => (
+                      <button
+                        key={pctOpt}
+                        type="button"
+                        onClick={() => selectShortBoostPercent(moreVibe.id, pctOpt)}
+                        className={`h-8 rounded-lg text-xs font-extrabold font-mono-tabular border transition-colors ${
+                          soundPercent === pctOpt
+                            ? 'bg-[#00D2FF] border-[#00D2FF] text-[#0D1021]'
+                            : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                        }`}
+                      >
+                        {pctOpt}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* Audio Mode (Background Play) */}
             <button
               type="button"
               onClick={() => {
                 const target = moreVibe;
+                const curSec = videoRefs.current[target.id]?.currentTime || 0;
                 setMoreVibe(null);
-                setStoryVibe(target);
+                if (target.youtubeId) {
+                  showToast('Audio Mode is available on uploaded PlayVibe Shorts');
+                  return;
+                }
+                if (onStartAudioMode) {
+                  onStartAudioMode(target, curSec);
+                }
               }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
+              className="w-full h-11 px-3.5 rounded-xl bg-[#00D2FF]/15 border border-[#00D2FF]/45 flex items-center justify-between text-xs font-extrabold text-[#00D2FF]"
             >
-              <Zap className="w-4 h-4 text-[#00D2FF]" />
-              <span>Vibe Story 📝</span>
+              <span className="flex items-center gap-3">
+                <Headphones className="w-4 h-4" />
+                <span>Audio Mode (Background Play)</span>
+              </span>
+              <span className="text-[10px] font-bold">Listen</span>
             </button>
 
+            {/* Quality Selector */}
+            <div className="p-3 rounded-2xl bg-[#0D1021] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="flex items-center gap-2 text-slate-200">
+                  <Zap className="w-4 h-4 text-yellow-400" />
+                  <span>Quality</span>
+                </span>
+                <span className="text-[#00D2FF]">{streamClarity}</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {REEL_QUALITIES.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => {
+                      setStreamClarity(q);
+                      showToast(`Quality: ${q}`);
+                    }}
+                    className={`h-8 rounded-lg text-xs font-extrabold border transition-colors ${
+                      streamClarity === q
+                        ? 'bg-[#00D2FF] border-[#00D2FF] text-[#0D1021]'
+                        : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Search Shorts */}
             <button
               type="button"
               onClick={() => {
                 setMoreVibe(null);
-                setPureView((p) => !p);
-                showToast(!pureView ? 'Pure View ON 👁️' : 'Pure View OFF');
+                setSearchSheetOpen(true);
+              }}
+              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
+            >
+              <Search className="w-4 h-4 text-[#00D2FF]" />
+              <span>Search Shorts</span>
+            </button>
+
+            {/* Loop / Auto-Scroll Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                onToggleAutoScroll();
+                showToast(!autoScroll ? 'Auto-Scroll Next Short ON' : 'Loop Current Short ON');
               }}
               className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center justify-between text-xs font-bold"
             >
-              <span className="flex items-center gap-3">
-                <Eye className="w-4 h-4 text-cyan-300" />
-                <span>Pure View 👁️</span>
-              </span>
-              <span className={pureView ? 'text-[#00D2FF]' : 'text-slate-400'}>{pureView ? 'ON' : 'OFF'}</span>
+              <span>{autoScroll ? 'Auto-Scroll Next Short' : 'Loop Current Short'}</span>
+              <span className="text-[#00D2FF]">{autoScroll ? 'Auto-Scroll' : 'Loop'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMoreVibe(null);
-                setEffectsOpen(true);
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center justify-between text-xs font-bold"
-            >
-              <span className="flex items-center gap-3">
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <span>Moods &amp; FX ✨</span>
-              </span>
-              <span className="text-[#00D2FF]">{activeEffect}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMoreVibe(null);
-                setCaptionsOn((c) => !c);
-                showToast(!captionsOn ? 'Subtitles [CC] ON 💬' : 'Subtitles [CC] OFF');
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center justify-between text-xs font-bold"
-            >
-              <span className="flex items-center gap-3">
-                <Captions className="w-4 h-4 text-purple-400" />
-                <span>Subtitles [CC] 💬</span>
-              </span>
-              <span className={captionsOn ? 'text-[#00D2FF]' : 'text-slate-400'}>{captionsOn ? 'ON' : 'OFF'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = moreVibe;
-                setMoreVibe(null);
-                if (!onRequireSignIn('create a Duet / Collab Vibe')) return;
-                onCreateShort(
-                  target.shortSoundTitle || target.audioTitle || target.title,
-                  target.channelHandle || target.channelName,
-                  target.youtubeId ? undefined : healedSrcMap[target.id] || target.videoUrl
-                );
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
-            >
-              <Users className="w-4 h-4 text-[#00D2FF]" />
-              <span>Duet / Collab 50/50 👥</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = moreVibe;
-                setMoreVibe(null);
-                if (!onRequireSignIn('remix with voice & audio')) return;
-                onCreateShort(target.shortSoundTitle || target.audioTitle || target.title, target.channelName);
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
-            >
-              <Mic className="w-4 h-4 text-pink-400" />
-              <span>Voice &amp; Audio 🎙️</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const nextIdx = (QUALITIES.indexOf(streamClarity) + 1) % QUALITIES.length;
-                const nextQ = QUALITIES[nextIdx];
-                setStreamClarity(nextQ);
-                showToast(`Stream Clarity: ${nextQ} ⚡`);
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center justify-between text-xs font-bold"
-            >
-              <span className="flex items-center gap-3">
-                <Zap className="w-4 h-4 text-yellow-400" />
-                <span>Stream Clarity ⚡</span>
-              </span>
-              <span className="text-[#00D2FF]">{streamClarity}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const curIdx = shortVibes.findIndex((v) => v.id === moreVibe.id);
-                setMoreVibe(null);
-                skipToNextShort(curIdx >= 0 ? curIdx : 0);
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
-            >
-              <SkipForward className="w-4 h-4 text-emerald-400" />
-              <span>Skip Vibe ⏭️</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const target = moreVibe;
-                setMoreVibe(null);
-                onMuteCreator(target.channelId);
-                showToast(`Muted @${target.channelHandle} 🔕`);
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
-            >
-              <MuteIcon className="w-4 h-4 text-amber-300" />
-              <span>Mute Creator 🔕</span>
-            </button>
-
+            {/* Report */}
             <button
               type="button"
               onClick={() => {
                 const target = moreVibe;
                 setMoreVibe(null);
                 onReportVibe(target.id);
-                showToast('Flagged for PlayVibe Safety review 🚩');
+                showToast('Reported for review');
               }}
               className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold text-rose-400"
             >
               <Flag className="w-4 h-4" />
-              <span>Flag Content 🚩</span>
+              <span>Report</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                const target = moreVibe;
-                setMoreVibe(null);
-                if (!target) return;
-                void triggerNativeShare({
-                  title: target.title,
-                  text: `Watch "${target.title}" on PlayVibe Vibes:`,
-                  url: `${window.location.origin}/?v=${target.id}`,
-                  onToast: showToast,
-                });
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-3 text-xs font-bold"
-            >
-              <Lightbulb className="w-4 h-4 text-[#00D2FF]" />
-              <span>Share Idea 💡</span>
-            </button>
+            {/* Additional Creator & Utility Actions */}
+            <div className="pt-1 border-t border-white/10 grid grid-cols-2 gap-2">
+              {onEditVibe &&
+                user &&
+                (moreVibe.channelId === user.id ||
+                  (moreVibe.channelHandle || '').toLowerCase() === (user.handle || '').toLowerCase() ||
+                  (moreVibe.ownerEmail && user.email && moreVibe.ownerEmail.toLowerCase() === user.email.toLowerCase())) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = moreVibe;
+                      setMoreVibe(null);
+                      onEditVibe(target);
+                    }}
+                    className="h-10 px-3 rounded-xl bg-[#00D2FF]/15 border border-[#00D2FF]/40 flex items-center gap-2 text-xs font-bold text-[#00D2FF]"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit Short</span>
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={() => {
-                onToggleAutoScroll();
-                showToast(!autoScroll ? 'Auto-Scroll ON' : 'Auto-Scroll OFF');
-              }}
-              className="w-full h-10 px-3.5 rounded-xl bg-white/5 flex items-center justify-between text-xs font-semibold text-slate-300"
-            >
-              <span>Auto-Scroll Next Short</span>
-              <span className="text-[#00D2FF]">{autoScroll ? 'ON' : 'OFF'}</span>
-            </button>
+              <button
+                type="button"
+                disabled={downloadProgressMap[moreVibe.id] !== undefined}
+                onClick={async () => {
+                  const target = moreVibe;
+                  const isSavedOffline = safeArray<string>(downloadedIds).includes(target.id);
+                  setMoreVibe(null);
+                  if (isSavedOffline) {
+                    onRemoveDownload(target.id);
+                    showToast('Removed from Offline Downloads');
+                    return;
+                  }
+                  setDownloadProgressMap((prev) => ({ ...prev, [target.id]: 5 }));
+                  await onDownloadVibe(target, (pct) =>
+                    setDownloadProgressMap((prev) => ({ ...prev, [target.id]: pct }))
+                  );
+                  setDownloadProgressMap((prev) => {
+                    const next = { ...prev };
+                    delete next[target.id];
+                    return next;
+                  });
+                  showToast('Saved Offline');
+                }}
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+              >
+                {safeArray<string>(downloadedIds).includes(moreVibe.id) ? (
+                  <Check className="w-3.5 h-3.5 text-[#00D2FF]" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>{safeArray<string>(downloadedIds).includes(moreVibe.id) ? 'Saved Offline' : 'Download'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreVibe(null);
+                  setCaptionsOn((c) => !c);
+                  showToast(!captionsOn ? 'Captions ON' : 'Captions OFF');
+                }}
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+              >
+                <Captions className="w-3.5 h-3.5 text-purple-400" />
+                <span>Captions {captionsOn ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreVibe(null);
+                  setEffectsOpen(true);
+                }}
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span>FX: {activeEffect}</span>
+              </button>
+
+              {!moreVibe.youtubeId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = moreVibe;
+                    setMoreVibe(null);
+                    if (!onRequireSignIn('create a Duet Vibe')) return;
+                    onCreateShort(
+                      target.shortSoundTitle || target.audioTitle || target.title,
+                      target.channelHandle || target.channelName,
+                      healedSrcMap[target.id] || target.videoUrl
+                    );
+                  }}
+                  className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+                >
+                  <Users className="w-3.5 h-3.5 text-[#00D2FF]" />
+                  <span>Duet / Remix</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreVibe(null);
+                  setPureView((p) => !p);
+                }}
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+              >
+                <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                <span>Pure View</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = moreVibe;
+                  setMoreVibe(null);
+                  setStoryVibe(target);
+                }}
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+              >
+                <Zap className="w-3.5 h-3.5 text-[#00D2FF]" />
+                <span>Vibe Story</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = moreVibe;
+                  setMoreVibe(null);
+                  onMuteCreator(target.channelId);
+                  showToast(`Muted @${target.channelHandle}`);
+                }}
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+              >
+                <MuteIcon className="w-3.5 h-3.5 text-amber-300" />
+                <span>Mute Creator</span>
+              </button>
+            </div>
           </div>
         )}
       </AnimatedVibeSheet>

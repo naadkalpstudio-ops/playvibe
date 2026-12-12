@@ -58,6 +58,12 @@ import {
   splitScheduleDateTime,
   TurboUploadProgress,
 } from '../utils/db';
+import {
+  captureAutoThumbnailBlob,
+  CloudinaryUploadProgress,
+  formatUploadEta,
+  uploadFileToCloudinary,
+} from '../utils/cloudinary';
 import { BrandLogo, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
@@ -501,6 +507,19 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     return ['', ''];
   });
 
+  // Audience, Content Disclosure, Age Restriction & Cloudinary Upload Progress
+  const [audience, setAudience] = useState<'kids' | 'general'>(() =>
+    initialVideo?.audience === 'kids' || initialVideo?.isKidsSafe ? 'kids' : 'general'
+  );
+  const [contentType, setContentType] = useState<'ai' | 'real'>(() =>
+    initialVideo?.contentType === 'ai' || initialVideo?.isAIGenerated ? 'ai' : 'real'
+  );
+  const [cloudProgress, setCloudProgress] = useState<CloudinaryUploadProgress | null>(null);
+  const [uploadStageLabel, setUploadStageLabel] = useState<string>('');
+  const [cloudinaryPublicId, setCloudinaryPublicId] = useState<string | undefined>(
+    initialVideo?.cloudinaryPublicId
+  );
+
   // Age Restriction selector state
   const [isAgeRestricted, setIsAgeRestricted] = useState<boolean>(
     Boolean(initialVideo?.isAgeRestricted)
@@ -840,6 +859,8 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     }
 
     setSavingKind(asDraft ? 'draft' : 'publish');
+    setCloudProgress(null);
+    setUploadStageLabel('');
 
     const id =
       mode === 'edit' && initialVideo
@@ -849,194 +870,299 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     let finalVideoUrl = resolvedVideoSrc || initialVideo?.videoUrl || '';
     let youtubeId = initialVideo?.youtubeId;
     let hasLocalBlob = Boolean(initialVideo?.hasLocalBlob);
+    let resolvedPublicId = cloudinaryPublicId;
+    let uploadedDuration = detectedDurationSec;
 
-    if (usingLink) {
-      const yt = parseYouTubeId(finalVideoUrl);
-      youtubeId = yt || undefined;
-      hasLocalBlob = false;
-    } else if (localVideoFile) {
-      await saveMediaBlobWithProgress(`video_${id}`, localVideoFile, (p) => {
-        setTurboProgress(p);
-      });
-      hasLocalBlob = true;
-    }
-
-    let hasLocalThumbBlob = Boolean(initialVideo?.hasLocalThumbBlob);
-    let finalThumbUrl = selectedThumbUrl || initialVideo?.thumbnailUrl || OFFICIAL_HD_THUMBNAILS[0].url;
-    if (youtubeId && !customThumbBlob && !selectedThumbUrl.startsWith('data:image/')) {
-      finalThumbUrl = `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`;
-    }
-    if (customThumbBlob) {
-      await saveMediaBlob(`thumb_${id}`, customThumbBlob);
-      hasLocalThumbBlob = true;
-    } else if (finalThumbUrl.startsWith('data:image/')) {
-      const blob = await dataUrlToBlob(finalThumbUrl);
-      if (blob) {
-        await saveMediaBlob(`thumb_${id}`, blob);
-        hasLocalThumbBlob = true;
-      }
-    }
-
-    let hasLocalSoundBlob = Boolean(initialVideo?.hasLocalSoundBlob);
-    if (selectedLocalSoundFile) {
-      await saveMediaBlob(`sound_${id}`, selectedLocalSoundFile);
-      hasLocalSoundBlob = true;
-    }
-
-    // Save checked studio-mixed audio tracks into IndexedDB PlayVibeMediaVault
-    const finalAudioTracks: VideoAudioTrack[] = [];
-    for (const langLabel of checkedAudioLangs) {
-      const pickedFile = studioAudioFiles[langLabel];
-      const prevTrack = existingStudioTracks[langLabel];
-      if (pickedFile) {
-        await saveMediaBlobWithProgress(getAudioTrackBlobKey(id, langLabel), pickedFile);
-        finalAudioTracks.push({
-          language: langLabel,
-          hasLocalBlob: true,
-          fileName: pickedFile.name,
-          audioUrl: URL.createObjectURL(pickedFile),
-        });
-      } else if (prevTrack && (prevTrack.hasLocalBlob || prevTrack.audioUrl)) {
-        finalAudioTracks.push(prevTrack);
-      }
-    }
-    // Remove deleted studio tracks cleanly when editing
-    if (Array.isArray(initialVideo?.audioTracks)) {
-      for (const oldTrack of initialVideo.audioTracks) {
-        const stillAttached = finalAudioTracks.some((t) => t.language === oldTrack.language);
-        if (!stillAttached && oldTrack.hasLocalBlob) {
-          void deleteMediaBlob(getAudioTrackBlobKey(id, oldTrack.language));
+    try {
+      if (usingLink) {
+        const yt = parseYouTubeId(finalVideoUrl);
+        youtubeId = yt || undefined;
+        hasLocalBlob = false;
+      } else if (localVideoFile) {
+        if (!asDraft) {
+          setUploadStageLabel(
+            sourceTab === 'audioCover' ? 'Uploading audio to cloud...' : 'Uploading video to cloud...'
+          );
+          const mediaFileName =
+            localVideoFile instanceof File
+              ? localVideoFile.name
+              : `${id}.${sourceTab === 'audioCover' ? 'mp3' : 'mp4'}`;
+          const cloudRes = await uploadFileToCloudinary(localVideoFile, {
+            fileName: mediaFileName,
+            onProgress: (p) => {
+              setCloudProgress(p);
+              setTurboProgress({
+                pct: p.pct,
+                loadedBytes: p.loadedBytes,
+                totalBytes: p.totalBytes,
+                speedMBps: p.speedMBps,
+              });
+            },
+          });
+          finalVideoUrl = cloudRes.secureUrl;
+          resolvedPublicId = cloudRes.publicId || resolvedPublicId;
+          if (!uploadedDuration && cloudRes.duration && Number.isFinite(cloudRes.duration)) {
+            uploadedDuration = Math.max(1, Math.round(cloudRes.duration));
+          }
+          hasLocalBlob = false;
+        } else {
+          await saveMediaBlobWithProgress(`video_${id}`, localVideoFile, (p) => {
+            setTurboProgress(p);
+          });
+          hasLocalBlob = true;
         }
       }
-    }
 
-    const cleanedPollOpts = pollOptionsInput
-      .map((opt) => opt.trim())
-      .filter(Boolean)
-      .slice(0, 4);
-    const builtVideoPoll: VideoPoll | undefined =
-      pollEnabled && pollQuestion.trim() && cleanedPollOpts.length >= 2
-        ? {
-            question: pollQuestion.trim(),
-            options: cleanedPollOpts.map((text, idx) => {
-              const existingOpt = initialVideo?.videoPoll?.options?.[idx];
-              return {
-                id: existingOpt?.id || `vpoll-${id}-${idx + 1}`,
-                text,
-                votes: existingOpt?.votes ?? 0,
-              };
-            }),
+      let hasLocalThumbBlob = Boolean(initialVideo?.hasLocalThumbBlob);
+      let finalThumbUrl =
+        selectedThumbUrl || initialVideo?.thumbnailUrl || OFFICIAL_HD_THUMBNAILS[0].url;
+      if (youtubeId && !customThumbBlob && !selectedThumbUrl.startsWith('data:image/')) {
+        finalThumbUrl = `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`;
+      }
+
+      let thumbBlobToUpload: Blob | null = customThumbBlob;
+      if (!thumbBlobToUpload && finalThumbUrl.startsWith('data:image/')) {
+        thumbBlobToUpload = await dataUrlToBlob(finalThumbUrl);
+      } else if (
+        !asDraft &&
+        !thumbBlobToUpload &&
+        !youtubeId &&
+        sourceTab === 'gallery' &&
+        !initialVideo?.thumbnailUrl &&
+        finalThumbUrl === OFFICIAL_HD_THUMBNAILS[0].url &&
+        (activeMediaUrl || finalVideoUrl)
+      ) {
+        thumbBlobToUpload = await captureAutoThumbnailBlob(activeMediaUrl || finalVideoUrl);
+      }
+
+      if (thumbBlobToUpload) {
+        if (!asDraft) {
+          setUploadStageLabel('Uploading cover thumbnail...');
+          const thumbRes = await uploadFileToCloudinary(thumbBlobToUpload, {
+            fileName: `${id}_cover.jpg`,
+          });
+          finalThumbUrl = thumbRes.secureUrl;
+          hasLocalThumbBlob = false;
+        } else {
+          await saveMediaBlob(`thumb_${id}`, thumbBlobToUpload);
+          hasLocalThumbBlob = true;
+        }
+      }
+
+      let finalShortSoundUrl = selectedSoundUrl || initialVideo?.shortSoundUrl;
+      let hasLocalSoundBlob = Boolean(initialVideo?.hasLocalSoundBlob);
+      if (selectedLocalSoundFile) {
+        if (!asDraft) {
+          setUploadStageLabel('Uploading short sound...');
+          const soundRes = await uploadFileToCloudinary(selectedLocalSoundFile, {
+            fileName: selectedLocalSoundFile.name || `${id}_sound.mp3`,
+          });
+          finalShortSoundUrl = soundRes.secureUrl;
+          hasLocalSoundBlob = false;
+        } else {
+          await saveMediaBlob(`sound_${id}`, selectedLocalSoundFile);
+          hasLocalSoundBlob = true;
+        }
+      }
+
+      // Upload or store checked studio-mixed audio tracks
+      const finalAudioTracks: VideoAudioTrack[] = [];
+      for (const langLabel of checkedAudioLangs) {
+        const pickedFile = studioAudioFiles[langLabel];
+        const prevTrack = existingStudioTracks[langLabel];
+        if (pickedFile) {
+          if (!asDraft) {
+            setUploadStageLabel(`Uploading ${langLabel} track...`);
+            const trRes = await uploadFileToCloudinary(pickedFile, {
+              fileName: pickedFile.name || `${id}_${langLabel}.mp3`,
+            });
+            finalAudioTracks.push({
+              language: langLabel,
+              hasLocalBlob: false,
+              fileName: pickedFile.name,
+              audioUrl: trRes.secureUrl,
+            });
+          } else {
+            await saveMediaBlobWithProgress(getAudioTrackBlobKey(id, langLabel), pickedFile);
+            finalAudioTracks.push({
+              language: langLabel,
+              hasLocalBlob: true,
+              fileName: pickedFile.name,
+              audioUrl: URL.createObjectURL(pickedFile),
+            });
           }
-        : undefined;
+        } else if (prevTrack && (prevTrack.hasLocalBlob || prevTrack.audioUrl)) {
+          finalAudioTracks.push(prevTrack);
+        }
+      }
 
-    const parsedTokens = tagsInput
-      .split(/[,\s]+/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const hashtags = parsedTokens
-      .filter((t) => t.startsWith('#'))
-      .concat(
-        parsedTokens
-          .filter((t) => !t.startsWith('#'))
-          .slice(0, 4)
-          .map((t) => `#${t}`)
-      )
-      .slice(0, 6);
-    const tags = parsedTokens.map((t) => t.replace(/^#/, ''));
+      // Remove deleted studio tracks cleanly when editing
+      if (Array.isArray(initialVideo?.audioTracks)) {
+        for (const oldTrack of initialVideo.audioTracks) {
+          const stillAttached = finalAudioTracks.some((t) => t.language === oldTrack.language);
+          if (!stillAttached && oldTrack.hasLocalBlob) {
+            void deleteMediaBlob(getAudioTrackBlobKey(id, oldTrack.language));
+          }
+        }
+      }
 
-    const rawDur =
-      previewVideoRef.current?.duration && isFinite(previewVideoRef.current.duration)
-        ? Math.round(previewVideoRef.current.duration)
-        : detectedDurationSec > 0
-        ? detectedDurationSec
-        : initialVideo?.durationSec || (isShort ? clipDurationSec : 45);
-    const durationSec = Math.max(3, rawDur);
-    const isFullMovie = !isShort && categoryValue === 'Full Movie';
-    const resolvedTitle =
-      title.trim() ||
-      initialVideo?.title ||
-      (isShort ? 'New Vibe Reel 🔥' : 'New PlayVibe Video 🎬');
+      const cleanedPollOpts = pollOptionsInput
+        .map((opt) => opt.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+      const builtVideoPoll: VideoPoll | undefined =
+        pollEnabled && pollQuestion.trim() && cleanedPollOpts.length >= 2
+          ? {
+              question: pollQuestion.trim(),
+              options: cleanedPollOpts.map((text, idx) => {
+                const existingOpt = initialVideo?.videoPoll?.options?.[idx];
+                return {
+                  id: existingOpt?.id || `vpoll-${id}-${idx + 1}`,
+                  text,
+                  votes: existingOpt?.votes ?? 0,
+                };
+              }),
+            }
+          : undefined;
 
-    const resultItem: VideoItem = {
-      ...(initialVideo || {}),
-      id,
-      title: resolvedTitle,
-      description:
-        description.trim().slice(0, 5000) ||
-        initialVideo?.description ||
-        `${resolvedTitle} on PlayVibe.`,
-      videoUrl: finalVideoUrl,
-      youtubeId,
-      hasLocalBlob,
-      thumbnailUrl: finalThumbUrl,
-      hasLocalThumbBlob,
-      durationSec,
-      durationLabel: formatTimeSec(durationSec),
-      type: isShort ? 'short' : 'long',
-      mediaType:
-        sourceTab === 'audioCover'
-          ? 'audio'
-          : sourceTab === 'gallery'
-          ? 'video'
-          : initialVideo?.mediaType || 'video',
-      isShort,
-      isFullMovie,
-      mood: isShort ? mood : undefined,
-      audioTitle:
-        selectedSoundTitle ||
-        initialVideo?.audioTitle ||
-        (isShort ? `Original Sound — ${user?.name || 'Creator'}` : undefined),
-      shortSoundTitle: isShort
-        ? selectedSoundTitle ||
-          initialVideo?.shortSoundTitle ||
-          `Original Sound — ${user?.name || 'Creator'}`
-        : undefined,
-      shortSoundUrl: isShort ? selectedSoundUrl || initialVideo?.shortSoundUrl : undefined,
-      hasLocalSoundBlob,
-      clipDurationSec: isShort ? clipDurationSec : initialVideo?.clipDurationSec,
-      category: categoryValue,
-      language,
-      channelId: initialVideo?.channelId || user?.id || 'ch-playvibe-studio',
-      channelName: initialVideo?.channelName || user?.name || 'PlayVibe Studio',
-      channelHandle: initialVideo?.channelHandle || user?.handle || 'playvibestudio',
-      channelAvatar: initialVideo?.channelAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
-      channelVerified: initialVideo?.channelVerified ?? Boolean(user?.verified),
-      ownerId: initialVideo?.ownerId || user?.id,
-      ownerEmail: initialVideo?.ownerEmail || user?.email,
-      visibility,
-      scheduledAt: visibility === 'Schedule ⏰' ? scheduledAt : undefined,
-      views: initialVideo?.views ?? (asDraft ? 0 : 1),
-      likes: initialVideo?.likes ?? 0,
-      dislikes: initialVideo?.dislikes ?? 0,
-      fires: initialVideo?.fires ?? 0,
-      uploadedAtMs: initialVideo?.uploadedAtMs || Date.now(),
-      publishedAt: asDraft
-        ? 'Draft'
-        : visibility === 'Schedule ⏰'
-        ? formatScheduledDateTimeLabel(scheduledAt)
-        : mode === 'edit' &&
-          initialVideo?.publishedAt &&
-          initialVideo.publishedAt !== 'Draft' &&
-          !initialVideo.publishedAt.startsWith('Scheduled')
-        ? initialVideo.publishedAt
-        : 'Just now',
-      hashtags: hashtags.length ? hashtags : ['#PlayVibe'],
-      tags: tags.length ? tags : ['playvibe'],
-      lyrics: lyricsInput.trim()
-        ? parseLyricsText(lyricsInput, durationSec)
-        : undefined,
-      audioTracks: finalAudioTracks.length > 0 ? finalAudioTracks : undefined,
-      videoPoll: builtVideoPoll,
-      isAgeRestricted,
-      isAIGenerated: Boolean(initialVideo?.isAIGenerated),
-      isUserUpload: true,
-      isDraft: asDraft,
-    };
+      const parsedTokens = tagsInput
+        .split(/[,\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const hashtags = parsedTokens
+        .filter((t) => t.startsWith('#'))
+        .concat(
+          parsedTokens
+            .filter((t) => !t.startsWith('#'))
+            .slice(0, 4)
+            .map((t) => `#${t}`)
+        )
+        .slice(0, 6);
+      const tags = parsedTokens.map((t) => t.replace(/^#/, ''));
 
-    soundPreviewAudioRef.current?.pause();
-    setSavingKind(null);
-    setTurboProgress(null);
-    onComplete(resultItem, asDraft);
+      const rawDur =
+        previewVideoRef.current?.duration && isFinite(previewVideoRef.current.duration)
+          ? Math.round(previewVideoRef.current.duration)
+          : uploadedDuration > 0
+          ? uploadedDuration
+          : initialVideo?.durationSec || (isShort ? clipDurationSec : 45);
+      const durationSec = Math.max(3, rawDur);
+      const isFullMovie = !isShort && categoryValue === 'Full Movie';
+      const resolvedTitle =
+        title.trim() ||
+        initialVideo?.title ||
+        (isShort ? 'New Vibe Reel 🔥' : 'New PlayVibe Video 🎬');
+
+      const resolvedVisibility: VisibilityMode =
+        !asDraft && visibility === 'Public 🌐' ? 'public' : visibility;
+
+      const resultItem: VideoItem = {
+        ...(initialVideo || {}),
+        id,
+        title: resolvedTitle,
+        description:
+          description.trim().slice(0, 5000) ||
+          initialVideo?.description ||
+          `${resolvedTitle} on PlayVibe.`,
+        videoUrl: finalVideoUrl,
+        youtubeId,
+        hasLocalBlob,
+        thumbnailUrl: finalThumbUrl,
+        hasLocalThumbBlob,
+        durationSec,
+        duration: durationSec,
+        durationLabel: formatTimeSec(durationSec),
+        type: isShort ? 'short' : 'long',
+        mediaType:
+          sourceTab === 'audioCover'
+            ? 'audio'
+            : sourceTab === 'gallery'
+            ? 'video'
+            : initialVideo?.mediaType || 'video',
+        isShort,
+        isFullMovie,
+        mood: isShort ? mood : undefined,
+        audioTitle:
+          selectedSoundTitle ||
+          initialVideo?.audioTitle ||
+          (isShort ? `Original Sound — ${user?.name || 'Creator'}` : undefined),
+        shortSoundTitle: isShort
+          ? selectedSoundTitle ||
+            initialVideo?.shortSoundTitle ||
+            `Original Sound — ${user?.name || 'Creator'}`
+          : undefined,
+        shortSoundUrl: isShort ? finalShortSoundUrl : undefined,
+        hasLocalSoundBlob,
+        clipDurationSec: isShort ? clipDurationSec : initialVideo?.clipDurationSec,
+        category: categoryValue,
+        language,
+        audience,
+        contentType,
+        cloudinaryPublicId: resolvedPublicId,
+        channelId: initialVideo?.channelId || user?.id || 'ch-playvibe-studio',
+        channelName: initialVideo?.channelName || user?.name || 'PlayVibe Studio',
+        channelHandle: initialVideo?.channelHandle || user?.handle || 'playvibestudio',
+        channelAvatar: initialVideo?.channelAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
+        channelVerified: initialVideo?.channelVerified ?? Boolean(user?.verified),
+        ownerId: initialVideo?.ownerId || user?.id,
+        creatorUid: initialVideo?.creatorUid || user?.id,
+        creatorName: initialVideo?.creatorName || user?.name || 'PlayVibe Studio',
+        creatorHandle: initialVideo?.creatorHandle || user?.handle || 'playvibestudio',
+        creatorAvatar: initialVideo?.creatorAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
+        ownerEmail: initialVideo?.ownerEmail || user?.email,
+        visibility: resolvedVisibility,
+        status: asDraft
+          ? 'draft'
+          : visibility === 'Schedule ⏰'
+          ? 'scheduled'
+          : 'published',
+        scheduledAt: visibility === 'Schedule ⏰' ? scheduledAt : undefined,
+        views: initialVideo?.views ?? (asDraft ? 0 : 1),
+        likes: initialVideo?.likes ?? 0,
+        dislikes: initialVideo?.dislikes ?? 0,
+        fires: initialVideo?.fires ?? 0,
+        uploadedAtMs: initialVideo?.uploadedAtMs || Date.now(),
+        publishedAt: asDraft
+          ? 'Draft'
+          : visibility === 'Schedule ⏰'
+          ? formatScheduledDateTimeLabel(scheduledAt)
+          : mode === 'edit' &&
+            initialVideo?.publishedAt &&
+            initialVideo.publishedAt !== 'Draft' &&
+            !initialVideo.publishedAt.startsWith('Scheduled')
+          ? initialVideo.publishedAt
+          : 'Just now',
+        hashtags: hashtags.length ? hashtags : ['#PlayVibe'],
+        tags: tags.length ? tags : ['playvibe'],
+        lyrics: lyricsInput.trim()
+          ? parseLyricsText(lyricsInput, durationSec)
+          : undefined,
+        audioTracks: finalAudioTracks.length > 0 ? finalAudioTracks : undefined,
+        videoPoll: builtVideoPoll,
+        isAgeRestricted,
+        isKidsSafe: audience === 'kids',
+        isAIGenerated: contentType === 'ai',
+        isUserUpload: true,
+        isDraft: asDraft,
+      };
+
+      soundPreviewAudioRef.current?.pause();
+      setSavingKind(null);
+      setTurboProgress(null);
+      setCloudProgress(null);
+      setUploadStageLabel('');
+      onComplete(resultItem, asDraft);
+    } catch (err) {
+      setSavingKind(null);
+      setTurboProgress(null);
+      setCloudProgress(null);
+      setUploadStageLabel('');
+      setError(
+        err instanceof Error && err.message
+          ? `Upload error: ${err.message}`
+          : 'Upload failed. Please check your internet connection and try again.'
+      );
+    }
   };
 
   return (
@@ -1324,31 +1450,36 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               </>
             )}
 
-            {/* PlayVibe Turbo Upload Binary Vault Telemetry */}
-            {(selectedFileSizeBytes > 0 || detectedDurationSec > 0 || turboProgress) && sourceTab !== 'link' && (
+            {/* High-Speed Cloudinary + Vault Upload Progress */}
+            {(selectedFileSizeBytes > 0 || detectedDurationSec > 0 || turboProgress || cloudProgress) && sourceTab !== 'link' && (
               <div className="rounded-xl bg-gradient-to-r from-cyan-500/10 via-violet-500/10 to-rose-500/10 border border-cyan-500/30 px-3 py-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
                   <span className="flex items-center gap-1.5 text-[#0284C7] dark:text-[#00D2FF]">
                     <Zap className="w-3.5 h-3.5" />
-                    <span>PlayVibe Turbo Upload · Zero-Copy Vault</span>
+                    <span>{uploadStageLabel || 'High-Speed Cloud Upload · Ready'}</span>
                   </span>
                   <span className="font-mono-tabular text-slate-700 dark:text-slate-200">
                     {selectedFileSizeBytes > 0 ? formatFileSize(selectedFileSizeBytes) : 'Ready'}
                     {detectedDurationSec > 0 ? ` · ${formatTimeSec(detectedDurationSec)}` : ''}
                   </span>
                 </div>
-                {turboProgress && (
+                {(cloudProgress || turboProgress) && (
                   <div className="space-y-1">
                     <div className="h-2 w-full rounded-full bg-black/15 dark:bg-white/10 overflow-hidden">
                       <div
                         className="h-full pv-gradient-bg transition-all duration-150"
-                        style={{ width: `${Math.min(100, turboProgress.pct)}%` }}
+                        style={{ width: `${Math.min(100, (cloudProgress || turboProgress)!.pct)}%` }}
                       />
                     </div>
                     <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-600 dark:text-slate-300">
-                      <span>{turboProgress.pct}% saved to MediaVault</span>
+                      <span>{(cloudProgress || turboProgress)!.pct}% uploaded</span>
                       <span>
-                        {turboProgress.speedMBps > 0 ? `${turboProgress.speedMBps.toFixed(1)} MB/s` : 'Streaming...'}
+                        {(cloudProgress || turboProgress)!.speedMBps > 0
+                          ? `${(cloudProgress || turboProgress)!.speedMBps.toFixed(2)} MB/s`
+                          : 'Uploading...'}
+                        {cloudProgress && cloudProgress.etaSeconds > 0
+                          ? ` · ${formatUploadEta(cloudProgress.etaSeconds)}`
+                          : ''}
                       </span>
                     </div>
                   </div>
@@ -1732,22 +1863,49 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-extrabold mb-1.5">Category</label>
-                <select
-                  value={selectedCategoryLabel}
-                  onChange={(e) => setSelectedCategoryLabel(e.target.value)}
-                  className="w-full h-11 rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 px-3 text-xs font-bold text-[#0F0F0F] dark:text-white focus:outline-none focus:border-[#00D2FF]"
-                >
-                  {CREATOR_CATEGORY_CHOICES.map((c) => (
-                    <option key={c.label} value={c.label}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
+            {/* YouTube-Style Quick Category Selection Pills */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-extrabold">Category</label>
+                <span className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF]">
+                  {selectedCategoryLabel}
+                </span>
               </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {([
+                  'Vlogs',
+                  'Odia Songs',
+                  'Comedy',
+                  'Full Movie',
+                  'Kids & Animation',
+                  'Music',
+                  'Gaming',
+                  'Tech',
+                  'Education',
+                  'Shorts',
+                  'Live',
+                  'Devotional',
+                ] as const).map((catOpt) => {
+                  const active = selectedCategoryLabel === catOpt;
+                  return (
+                    <button
+                      key={catOpt}
+                      type="button"
+                      onClick={() => setSelectedCategoryLabel(catOpt)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                        active
+                          ? 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                          : 'bg-[#F8FAFC] dark:bg-[#0D1021] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300 hover:border-[#00D2FF]'
+                      }`}
+                    >
+                      {catOpt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-extrabold mb-1.5">{tr.language}</label>
                 <select
@@ -1761,6 +1919,65 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            {/* YouTube-Style Audience & Content Disclosure Pills */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 p-3 space-y-2">
+                <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">Audience</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setAudience('kids')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                      audience === 'kids'
+                        ? 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                        : 'bg-[#FFFFFF] dark:bg-[#151932] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
+                    }`}
+                  >
+                    Made for Kids
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAudience('general')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                      audience === 'general'
+                        ? 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                        : 'bg-[#FFFFFF] dark:bg-[#151932] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
+                    }`}
+                  >
+                    Not Made for Kids
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 p-3 space-y-2">
+                <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">Content Disclosure</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setContentType('ai')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                      contentType === 'ai'
+                        ? 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                        : 'bg-[#FFFFFF] dark:bg-[#151932] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
+                    }`}
+                  >
+                    AI Generated
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContentType('real')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+                      contentType === 'real'
+                        ? 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                        : 'bg-[#FFFFFF] dark:bg-[#151932] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
+                    }`}
+                  >
+                    Real / Original
+                  </button>
+                </div>
               </div>
             </div>
 

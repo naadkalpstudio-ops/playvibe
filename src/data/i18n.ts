@@ -2077,6 +2077,8 @@ export function translateCategoryLabel(cat: string, tr: TranslationMap): string 
     case 'Full Movie':
     case 'Full Movies 🎬':
       return tr === DEFAULT_TR ? 'Full Movie' : tr.catFullMovies;
+    case 'Kids & Animation':
+      return 'Kids & Animation';
     case 'Music':
     case 'Music 🎵':
       return tr === DEFAULT_TR ? 'Music' : tr.catMusic;
