@@ -103,7 +103,11 @@ if (typeof window !== 'undefined') {
         const keys = await caches.keys();
         await Promise.all(
           keys
-            .filter((k) => k.startsWith('workbox-') || k.includes('playvibe'))
+            .filter(
+              (k) =>
+                k !== 'playvibe-offline-buffer-v1' &&
+                (k.startsWith('workbox-') || k.includes('playvibe'))
+            )
             .map((k) => caches.delete(k))
         );
       }

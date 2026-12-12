@@ -202,6 +202,9 @@ export const YouTab: React.FC<YouTabProps> = ({
   } | null>(null);
   const [upiInput, setUpiInput] = useState(payoutSettings?.upiId || '');
   const [upiSavedMsg, setUpiSavedMsg] = useState('');
+  useEffect(() => {
+    setUpiInput(payoutSettings?.upiId || '');
+  }, [payoutSettings?.upiId]);
   const [scheduleEditorTarget, setScheduleEditorTarget] = useState<{
     videoId: string;
     scheduledAt: string;
@@ -253,7 +256,12 @@ export const YouTab: React.FC<YouTabProps> = ({
       if (v.ownerEmail && user.email) {
         return v.ownerEmail.toLowerCase() === user.email.toLowerCase();
       }
-      return v.channelId === user.id || (v.channelHandle || '').toLowerCase() === (user.handle || '').toLowerCase();
+      return (
+        v.channelId === user.id ||
+        v.creatorUid === user.id ||
+        v.ownerId === user.id ||
+        Boolean(user.handle && v.channelHandle && v.channelHandle.toLowerCase() === user.handle.toLowerCase())
+      );
     });
   }, [combined, user]);
 
@@ -263,7 +271,11 @@ export const YouTab: React.FC<YouTabProps> = ({
       if (p.ownerEmail && user.email) {
         return p.ownerEmail.toLowerCase() === user.email.toLowerCase();
       }
-      return p.channelId === user.id || (p.channelHandle || '').toLowerCase() === (user.handle || '').toLowerCase();
+      return (
+        p.channelId === user.id ||
+        p.creatorUid === user.id ||
+        Boolean(user.handle && p.channelHandle && p.channelHandle.toLowerCase() === user.handle.toLowerCase())
+      );
     });
   }, [vibePosts, user]);
 
@@ -689,7 +701,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                           <span className="hidden sm:inline">Thumbnail</span>
                         </button>
 
-                        {v.isUserUpload && (
+                        {(v.isUserUpload || (user && (v.creatorUid === user.id || v.ownerId === user.id))) && (
                           <button
                             type="button"
                             onClick={() => onDeleteUserVideo(v.id)}
@@ -775,7 +787,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                             <span>Cover</span>
                           </button>
                         </div>
-                        {v.isUserUpload && (
+                        {(v.isUserUpload || (user && (v.creatorUid === user.id || v.ownerId === user.id))) && (
                           <button
                             type="button"
                             onClick={() => onDeleteUserVideo(v.id)}
@@ -1510,7 +1522,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                                     <span>{tr.edit}</span>
                                   </button>
                                 )}
-                                {v.isUserUpload && (
+                                {(v.isUserUpload || (user && (v.creatorUid === user.id || v.ownerId === user.id))) && (
                                   <button
                                     type="button"
                                     onClick={() => onDeleteUserVideo(v.id)}

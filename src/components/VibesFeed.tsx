@@ -703,7 +703,9 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         }
         if (userPausedIdRef.current === curId) return;
         applyShortRate(el, getEffectiveShortRate());
-        if (el.paused || el.ended) {
+        const isPageVisible =
+          typeof document === 'undefined' || document.visibilityState === 'visible';
+        if (isPageVisible && (el.paused || el.ended)) {
           if (el.ended) {
             try {
               el.currentTime = 0;
@@ -1003,7 +1005,14 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       }}
                       onPause={(e) => {
                         const el = e.currentTarget;
-                        if (activeVibeIdRef.current === vibe.id && userPausedIdRef.current !== vibe.id && !el.ended) {
+                        const isPageVisible =
+                          typeof document === 'undefined' || document.visibilityState === 'visible';
+                        if (
+                          isPageVisible &&
+                          activeVibeIdRef.current === vibe.id &&
+                          userPausedIdRef.current !== vibe.id &&
+                          !el.ended
+                        ) {
                           el.play().catch(() => {});
                           return;
                         }
@@ -1739,7 +1748,11 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
               {onEditVibe &&
                 user &&
                 (moreVibe.channelId === user.id ||
-                  (moreVibe.channelHandle || '').toLowerCase() === (user.handle || '').toLowerCase() ||
+                  moreVibe.creatorUid === user.id ||
+                  moreVibe.ownerId === user.id ||
+                  (user.handle &&
+                    moreVibe.channelHandle &&
+                    moreVibe.channelHandle.toLowerCase() === user.handle.toLowerCase()) ||
                   (moreVibe.ownerEmail && user.email && moreVibe.ownerEmail.toLowerCase() === user.email.toLowerCase())) && (
                   <button
                     type="button"

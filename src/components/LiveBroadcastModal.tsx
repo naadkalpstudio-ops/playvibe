@@ -879,8 +879,12 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
     if (finalBlob && finalBlob.size > 0) {
       finalVideoUrl = URL.createObjectURL(finalBlob);
       recordedUrlRef.current = finalVideoUrl;
-      await saveMediaBlob(`video_${id}`, finalBlob);
-      hasLocalBlob = true;
+      try {
+        await saveMediaBlob(`video_${id}`, finalBlob);
+        hasLocalBlob = true;
+      } catch {
+        hasLocalBlob = false;
+      }
     } else {
       finalVideoUrl = 'https://media.w3.org/2010/05/sintel/trailer.mp4';
     }
@@ -911,6 +915,7 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
       thumbnailUrl: finalThumbUrl,
       hasLocalThumbBlob,
       durationSec: finalDuration,
+      duration: finalDuration,
       durationLabel: formatTimeSec(finalDuration),
       type: 'long',
       isShort: false,
@@ -922,17 +927,25 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
       channelHandle: user?.handle || 'playvibecreator',
       channelAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       channelVerified: Boolean(user?.verified),
+      ownerId: user?.id,
+      creatorUid: user?.id,
+      creatorName: user?.name || 'PlayVibe Creator',
+      creatorHandle: user?.handle || 'playvibecreator',
+      creatorAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       ownerEmail: user?.email,
-      visibility,
+      visibility: visibility === 'Public 🌐' ? 'public' : visibility,
+      status: 'published',
       views: Math.max(1, totalViews),
       likes: newVibesCount,
       dislikes: 0,
       fires: newVibesCount,
+      uploadedAtMs: Date.now(),
       publishedAt: 'Just now',
       hashtags: ['#PlayVibeLive', '#LiveReplay', `#${category.replace(/\s+/g, '')}`],
       tags: ['live', 'replay', category.toLowerCase()],
       isAIGenerated: false,
       isUserUpload: true,
+      isDraft: false,
     };
 
     postedRef.current = true;

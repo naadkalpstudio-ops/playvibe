@@ -16,6 +16,7 @@ import {
 import { OFFICIAL_HD_THUMBNAILS } from '../data/seed';
 import { CategoryType, UserSession, VibePollOption, VibePostItem } from '../types';
 import { uploadFileToCloudinary } from '../utils/cloudinary';
+import { uploadMediaBlobToCloudStorage } from '../utils/firebase';
 import { saveMediaBlob } from '../utils/db';
 import { PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
 import { SmartImage } from './SmartImage';
@@ -156,8 +157,17 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
         finalImageUrl = res.secureUrl;
         hasLocalImageBlob = false;
       } catch {
-        await saveMediaBlob(`vibepost_${id}`, photoFile);
-        hasLocalImageBlob = true;
+        const fbPhotoUrl = await uploadMediaBlobToCloudStorage(
+          `posts/${id}/${photoFile.name || `${id}.jpg`}`,
+          photoFile
+        ).catch(() => null);
+        if (fbPhotoUrl) {
+          finalImageUrl = fbPhotoUrl;
+          hasLocalImageBlob = false;
+        } else {
+          await saveMediaBlob(`vibepost_${id}`, photoFile).catch(() => {});
+          hasLocalImageBlob = true;
+        }
       }
     }
 

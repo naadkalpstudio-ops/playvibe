@@ -5,7 +5,6 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
-  signInAnonymously,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -16,6 +15,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  enableNetwork,
   Firestore,
   getDoc,
   getDocFromServer,
@@ -112,7 +112,7 @@ function createFirestoreInstance(appInstance: FirebaseApp, databaseId?: string):
     return initializeFirestore(
       appInstance,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       targetDbId
@@ -127,6 +127,12 @@ const primaryApp: FirebaseApp = getApps()[0] || initializeApp(primaryConfig);
 export const auth: Auth = getAuth(primaryApp);
 export const db: Firestore = createFirestoreInstance(primaryApp, primaryConfig.firestoreDatabaseId);
 const primaryStorage = primaryConfig.storageBucket ? getStorage(primaryApp) : null;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void enableNetwork(db).catch(() => {});
+  });
+}
 
 export async function uploadMediaBlobToCloudStorage(
   storagePath: string,
@@ -293,23 +299,10 @@ export async function testConnection(): Promise<void> {
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
+    await enableNetwork(db).catch(() => {});
     await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (retryError) {
-        if (
-          retryError instanceof Error &&
-          retryError.message.includes('the client is offline') &&
-          (typeof navigator === 'undefined' || navigator.onLine !== false)
-        ) {
-          console.error('Please check your Firebase configuration.');
-        }
-      }
-    }
+  } catch {
+    // Transient network or sandboxed iframe restrictions fall back cleanly to offline/cache mode
   }
 }
 void testConnection();
@@ -529,15 +522,7 @@ export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
   } catch {
     // proceed
   }
-  if (auth.currentUser?.uid) {
-    return auth.currentUser.uid;
-  }
-  try {
-    const cred = await signInAnonymously(auth);
-    return cred.user?.uid || null;
-  } catch {
-    return auth.currentUser?.uid || null;
-  }
+  return auth.currentUser?.uid || null;
 }
 
 export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
@@ -865,8 +850,12 @@ export async function pushCloudVideoSDK(
       fires: Math.max(0, Math.floor(Number(video.fires) || 0)),
       publishedAt: clampString(video.publishedAt, 64, 'Just now'),
       uploadedAtMs: Math.floor(Number(video.uploadedAtMs) || Date.now()),
-      hashtags: safeArray<string>(video.hashtags).slice(0, 20),
-      tags: safeArray<string>(video.tags).slice(0, 30),
+      hashtags: safeArray<string>(video.hashtags)
+        .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+        .slice(0, 20),
+      tags: safeArray<string>(video.tags)
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .slice(0, 30),
       isAIGenerated: Boolean(video.isAIGenerated || video.contentType === 'ai'),
       isKidsSafe: Boolean(video.isKidsSafe || video.audience === 'kids'),
       isAgeRestricted: Boolean(video.isAgeRestricted),

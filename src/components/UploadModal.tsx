@@ -161,6 +161,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             allowMediaSelection={true}
             tr={tr}
             onClose={onClose}
+            onToast={onToast}
             onComplete={(newItem) => {
               onPublish(newItem);
               onClose();

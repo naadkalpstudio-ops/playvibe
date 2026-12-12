@@ -311,7 +311,11 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
         v.channelId === channel.id ||
         v.creatorUid === channelOwnerUid ||
         v.ownerId === channelOwnerUid ||
-        (v.channelHandle || '').toLowerCase() === (channel.handle || '').toLowerCase();
+        Boolean(
+          channel.handle &&
+            v.channelHandle &&
+            v.channelHandle.toLowerCase() === channel.handle.toLowerCase()
+        );
       if (!sameCreator) return false;
       if (!isOwner && !isItemPublic(v)) return false;
       return true;

@@ -137,6 +137,7 @@ import {
   syncUserProfileToCloud,
   updateCloudCommentFieldsSDK,
   updateCloudPostFieldsSDK,
+  uploadMediaBlobToCloudStorage,
 } from './utils/firebase';
 import { uploadFileToCloudinary } from './utils/cloudinary';
 
@@ -289,16 +290,24 @@ export default function App() {
         try {
           const vidBlob = await getMediaBlob(`video_${item.id}`);
           if (vidBlob) {
-            const uploaded = await uploadFileToCloudinary(vidBlob, {
-              fileName: `${item.id}.mp4`,
-            });
-            if (uploaded.secureUrl) {
-              resolvedVideoUrl = uploaded.secureUrl;
-              resolvedPublicId = uploaded.publicId || resolvedPublicId;
+            try {
+              const uploaded = await uploadFileToCloudinary(vidBlob, {
+                fileName: `${item.id}.mp4`,
+              });
+              if (uploaded.secureUrl) {
+                resolvedVideoUrl = uploaded.secureUrl;
+                resolvedPublicId = uploaded.publicId || resolvedPublicId;
+              }
+            } catch {
+              const fbUrl = await uploadMediaBlobToCloudStorage(
+                `videos/${item.id}/${item.id}.mp4`,
+                vidBlob
+              ).catch(() => null);
+              if (fbUrl) resolvedVideoUrl = fbUrl;
             }
           }
         } catch {
-          // continue cleanly if Cloudinary fallback unavailable
+          // continue cleanly if fallback unavailable
         }
       }
 
@@ -314,10 +323,18 @@ export default function App() {
             thumbBlob = await fetch(resolvedThumbUrl).then((r) => r.blob());
           }
           if (thumbBlob) {
-            const uploadedThumb = await uploadFileToCloudinary(thumbBlob, {
-              fileName: `${item.id}_thumb.jpg`,
-            });
-            if (uploadedThumb.secureUrl) resolvedThumbUrl = uploadedThumb.secureUrl;
+            try {
+              const uploadedThumb = await uploadFileToCloudinary(thumbBlob, {
+                fileName: `${item.id}_thumb.jpg`,
+              });
+              if (uploadedThumb.secureUrl) resolvedThumbUrl = uploadedThumb.secureUrl;
+            } catch {
+              const fbThumbUrl = await uploadMediaBlobToCloudStorage(
+                `videos/${item.id}/${item.id}_thumb.jpg`,
+                thumbBlob
+              ).catch(() => null);
+              if (fbThumbUrl) resolvedThumbUrl = fbThumbUrl;
+            }
           }
         } catch {
           // keep fallback thumb handling inside pushCloudVideoSDK
@@ -343,6 +360,34 @@ export default function App() {
       if (!ok && ownerAds.firebaseConfigJson?.trim()) {
         await pushCloudPublicVideo(ownerAds.firebaseConfigJson, enriched);
       }
+      if (
+        ok &&
+        (resolvedVideoUrl !== item.videoUrl || resolvedThumbUrl !== item.thumbnailUrl) &&
+        !resolvedVideoUrl.startsWith('blob:')
+      ) {
+        setUserVideos((prev) => {
+          const current = safeArray(prev);
+          if (!current.some((v) => v.id === item.id)) return current;
+          const next = current.map((v) =>
+            v.id === item.id
+              ? {
+                  ...v,
+                  videoUrl: resolvedVideoUrl,
+                  thumbnailUrl: !resolvedThumbUrl.startsWith('blob:')
+                    ? resolvedThumbUrl
+                    : v.thumbnailUrl,
+                  hasLocalBlob: false,
+                  hasLocalThumbBlob: resolvedThumbUrl.startsWith('blob:') ? v.hasLocalThumbBlob : false,
+                  cloudinaryPublicId: resolvedPublicId,
+                  ownerId: fbUid,
+                  creatorUid: fbUid,
+                }
+              : v
+          );
+          saveUserVideos(next, activeUserIdRef.current);
+          return next;
+        });
+      }
       void syncCloudVideos();
     },
     [ownerAds.firebaseConfigJson, syncCloudVideos, user?.avatar, user?.handle, user?.name]
@@ -367,10 +412,18 @@ export default function App() {
             imgBlob = await fetch(resolvedImageUrl).then((r) => r.blob());
           }
           if (imgBlob) {
-            const uploadedImg = await uploadFileToCloudinary(imgBlob, {
-              fileName: `${post.id}_post.jpg`,
-            });
-            if (uploadedImg.secureUrl) resolvedImageUrl = uploadedImg.secureUrl;
+            try {
+              const uploadedImg = await uploadFileToCloudinary(imgBlob, {
+                fileName: `${post.id}_post.jpg`,
+              });
+              if (uploadedImg.secureUrl) resolvedImageUrl = uploadedImg.secureUrl;
+            } catch {
+              const fbPostImg = await uploadMediaBlobToCloudStorage(
+                `posts/${post.id}/${post.id}_post.jpg`,
+                imgBlob
+              ).catch(() => null);
+              if (fbPostImg) resolvedImageUrl = fbPostImg;
+            }
           }
         } catch {
           // keep post publish flowing without image if upload unavailable
@@ -464,6 +517,26 @@ export default function App() {
       unsubUsers?.();
     };
   }, [isOnline, firebaseAuthReady, ownerAds.firebaseConfigJson, syncCloudVideos]);
+
+  const syncedVideoRetryIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isOnline || !firebaseAuthReady || !auth.currentUser?.uid) return;
+    const cloudIds = new Set(safeArray<VideoItem>(cloudVideos).map((v) => v.id));
+    safeArray<VideoItem>(userVideos).forEach((v) => {
+      if (
+        isPubliclyVisible(v) &&
+        !v.isDraft &&
+        !v.hasLocalBlob &&
+        v.videoUrl &&
+        !v.videoUrl.startsWith('blob:') &&
+        !cloudIds.has(v.id) &&
+        !syncedVideoRetryIdsRef.current.has(v.id)
+      ) {
+        syncedVideoRetryIdsRef.current.add(v.id);
+        void publishVideoToCloudWithMedia(v);
+      }
+    });
+  }, [isOnline, firebaseAuthReady, user?.id, userVideos, cloudVideos, publishVideoToCloudWithMedia]);
 
   const reloadScopedUserState = useCallback((nextUserId?: string) => {
     activeUserIdRef.current = nextUserId;
@@ -3741,7 +3814,7 @@ export default function App() {
                 if (!settled) {
                   void runPopupSignIn().finally(finish);
                 }
-              }, 5000);
+              }, 1500);
               try {
                 google.accounts?.id?.initialize({
                   client_id: clientId,
@@ -4047,6 +4120,7 @@ export default function App() {
             tr={tr}
             onBack={() => setEditingVideoTarget(null)}
             onClose={() => setEditingVideoTarget(null)}
+            onToast={showAppToast}
             onComplete={handleSaveEditedVideo}
           />
         </div>

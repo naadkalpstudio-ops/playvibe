@@ -876,7 +876,10 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   }
                 >
                   {chunk.map((vid) => {
-                    const navConn = (navigator as unknown as { connection?: { type?: string } }).connection;
+                    const navConn =
+                      typeof navigator !== 'undefined'
+                        ? (navigator as unknown as { connection?: { type?: string } }).connection
+                        : undefined;
                     const isCellular = navConn?.type === 'cellular';
                     const previewBlocked =
                       settings.dataSaver ||
@@ -1059,11 +1062,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         canEdit={Boolean(
           onEditVideo &&
             moreVideo &&
-            (moreVideo.isUserUpload ||
-              (currentUserEmail &&
-                moreVideo.ownerEmail &&
-                moreVideo.ownerEmail.toLowerCase() === currentUserEmail.toLowerCase()) ||
-              (currentUserId && moreVideo.channelId === currentUserId))
+            ((currentUserEmail &&
+              moreVideo.ownerEmail &&
+              moreVideo.ownerEmail.toLowerCase() === currentUserEmail.toLowerCase()) ||
+              (currentUserId &&
+                (moreVideo.creatorUid === currentUserId ||
+                  moreVideo.ownerId === currentUserId ||
+                  moreVideo.channelId === currentUserId)))
         )}
         onEditVideo={onEditVideo}
         onPlayNextInQueue={onPlayNextInQueue}

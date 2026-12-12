@@ -975,6 +975,14 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [isMuted, setIsMuted] = useState(false);
   const userMutedRef = useRef(false);
   const userPausedRef = useRef(false);
+  const soundPercentRef = useRef(soundPercent);
+  soundPercentRef.current = soundPercent;
+  const eqPresetRef = useRef(eqPreset);
+  eqPresetRef.current = eqPreset;
+  const playerModeRef = useRef(playerMode);
+  playerModeRef.current = playerMode;
+  const bgAudioModeRef = useRef(bgAudioMode);
+  bgAudioModeRef.current = bgAudioMode;
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -1556,7 +1564,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
     }
   }, [playbackRate, fullscreenMode, isMiniMode, video.youtubeId]);
 
-  // 500ms Unstoppable Playback Watchdog: keeps active <video> playing continuously unless manually paused
+  // 500ms Unstoppable Playback Watchdog: keeps active <video> playing continuously unless manually paused or in OS PiP / hidden video mode
   useEffect(() => {
     const watchdog = window.setInterval(() => {
       if (video.youtubeId) return;
@@ -1565,13 +1573,20 @@ export const WatchView: React.FC<WatchViewProps> = ({
       const rate = isHoldBoostRef.current ? 2.0 : playbackRate;
       if (Math.abs(el.defaultPlaybackRate - rate) > 0.01) el.defaultPlaybackRate = rate;
       if (Math.abs(el.playbackRate - rate) > 0.01) el.playbackRate = rate;
+      const inSystemPiP = typeof document !== 'undefined' && document.pictureInPictureElement === el;
+      const canAutoResumeVisibility =
+        playerModeRef.current === 'audio' ||
+        bgAudioModeRef.current ||
+        typeof document === 'undefined' ||
+        document.visibilityState === 'visible';
       if (el.paused) {
+        if (inSystemPiP || !canAutoResumeVisibility) return;
         if (activeDubTrackUrlRef.current) {
           el.muted = true;
-        } else if (!userMutedRef.current && soundPercent > 0) {
+        } else if (!userMutedRef.current && soundPercentRef.current > 0) {
           el.removeAttribute('muted');
           el.muted = false;
-          applyAudioGainPercent(el, soundPercent, eqPreset);
+          applyAudioGainPercent(el, soundPercentRef.current, eqPresetRef.current);
         }
         el.play().catch(() => {
           if (!userMutedRef.current && !activeDubTrackUrlRef.current) {
@@ -2414,7 +2429,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const isVideoOwner = Boolean(
     user &&
       (user.id === video.channelId ||
-        (user.handle || '').toLowerCase() === (video.channelHandle || '').toLowerCase() ||
+        user.id === video.creatorUid ||
+        user.id === video.ownerId ||
+        (user.handle &&
+          video.channelHandle &&
+          user.handle.toLowerCase() === video.channelHandle.toLowerCase()) ||
         (video.ownerEmail && user.email && user.email.toLowerCase() === video.ownerEmail.toLowerCase()))
   );
 

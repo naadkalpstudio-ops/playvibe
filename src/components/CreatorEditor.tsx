@@ -64,6 +64,7 @@ import {
   formatUploadEta,
   uploadFileToCloudinary,
 } from '../utils/cloudinary';
+import { uploadMediaBlobToCloudStorage } from '../utils/firebase';
 import { BrandLogo, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
@@ -329,6 +330,7 @@ export interface CreatorEditorProps {
   onBack?: () => void;
   onClose?: () => void;
   onComplete: (item: VideoItem, isDraft: boolean) => void;
+  onToast?: (msg: string) => void;
 }
 
 const EDITOR_SHORT_EFFECTS = ['Normal', 'Neon Glow', 'Sparkles ✨', 'Retro', 'Color Pop'] as const;
@@ -381,6 +383,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
   onBack,
   onClose,
   onComplete,
+  onToast,
 }) => {
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const soundPreviewAudioRef = useRef<HTMLAudioElement>(null);
@@ -872,6 +875,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     let hasLocalBlob = Boolean(initialVideo?.hasLocalBlob);
     let resolvedPublicId = cloudinaryPublicId;
     let uploadedDuration = detectedDurationSec;
+    let usedLocalFallback = false;
 
     try {
       if (usingLink) {
@@ -887,24 +891,43 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
             localVideoFile instanceof File
               ? localVideoFile.name
               : `${id}.${sourceTab === 'audioCover' ? 'mp3' : 'mp4'}`;
-          const cloudRes = await uploadFileToCloudinary(localVideoFile, {
-            fileName: mediaFileName,
-            onProgress: (p) => {
-              setCloudProgress(p);
-              setTurboProgress({
-                pct: p.pct,
-                loadedBytes: p.loadedBytes,
-                totalBytes: p.totalBytes,
-                speedMBps: p.speedMBps,
+          try {
+            const cloudRes = await uploadFileToCloudinary(localVideoFile, {
+              fileName: mediaFileName,
+              onProgress: (p) => {
+                setCloudProgress(p);
+                setTurboProgress({
+                  pct: p.pct,
+                  loadedBytes: p.loadedBytes,
+                  totalBytes: p.totalBytes,
+                  speedMBps: p.speedMBps,
+                });
+              },
+            });
+            finalVideoUrl = cloudRes.secureUrl;
+            resolvedPublicId = cloudRes.publicId || resolvedPublicId;
+            if (!uploadedDuration && cloudRes.duration && Number.isFinite(cloudRes.duration)) {
+              uploadedDuration = Math.max(1, Math.round(cloudRes.duration));
+            }
+            hasLocalBlob = false;
+          } catch {
+            setUploadStageLabel('Syncing via backup cloud & device vault...');
+            const fbStorageUrl = await uploadMediaBlobToCloudStorage(
+              `videos/${id}/${mediaFileName}`,
+              localVideoFile
+            ).catch(() => null);
+            if (fbStorageUrl) {
+              finalVideoUrl = fbStorageUrl;
+              hasLocalBlob = false;
+            } else {
+              await saveMediaBlobWithProgress(`video_${id}`, localVideoFile, (p) => {
+                setTurboProgress(p);
               });
-            },
-          });
-          finalVideoUrl = cloudRes.secureUrl;
-          resolvedPublicId = cloudRes.publicId || resolvedPublicId;
-          if (!uploadedDuration && cloudRes.duration && Number.isFinite(cloudRes.duration)) {
-            uploadedDuration = Math.max(1, Math.round(cloudRes.duration));
+              finalVideoUrl = activeMediaUrl || URL.createObjectURL(localVideoFile);
+              hasLocalBlob = true;
+              usedLocalFallback = true;
+            }
           }
-          hasLocalBlob = false;
         } else {
           await saveMediaBlobWithProgress(`video_${id}`, localVideoFile, (p) => {
             setTurboProgress(p);
@@ -938,13 +961,30 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       if (thumbBlobToUpload) {
         if (!asDraft) {
           setUploadStageLabel('Uploading cover thumbnail...');
-          const thumbRes = await uploadFileToCloudinary(thumbBlobToUpload, {
-            fileName: `${id}_cover.jpg`,
-          });
-          finalThumbUrl = thumbRes.secureUrl;
-          hasLocalThumbBlob = false;
+          try {
+            const thumbRes = await uploadFileToCloudinary(thumbBlobToUpload, {
+              fileName: `${id}_cover.jpg`,
+            });
+            finalThumbUrl = thumbRes.secureUrl;
+            hasLocalThumbBlob = false;
+          } catch {
+            const fbThumbUrl = await uploadMediaBlobToCloudStorage(
+              `videos/${id}/${id}_cover.jpg`,
+              thumbBlobToUpload
+            ).catch(() => null);
+            if (fbThumbUrl) {
+              finalThumbUrl = fbThumbUrl;
+              hasLocalThumbBlob = false;
+            } else {
+              await saveMediaBlob(`thumb_${id}`, thumbBlobToUpload).catch(() => {});
+              if (!finalThumbUrl.startsWith('data:')) {
+                finalThumbUrl = URL.createObjectURL(thumbBlobToUpload);
+              }
+              hasLocalThumbBlob = true;
+            }
+          }
         } else {
-          await saveMediaBlob(`thumb_${id}`, thumbBlobToUpload);
+          await saveMediaBlob(`thumb_${id}`, thumbBlobToUpload).catch(() => {});
           hasLocalThumbBlob = true;
         }
       }
@@ -954,13 +994,28 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       if (selectedLocalSoundFile) {
         if (!asDraft) {
           setUploadStageLabel('Uploading short sound...');
-          const soundRes = await uploadFileToCloudinary(selectedLocalSoundFile, {
-            fileName: selectedLocalSoundFile.name || `${id}_sound.mp3`,
-          });
-          finalShortSoundUrl = soundRes.secureUrl;
-          hasLocalSoundBlob = false;
+          try {
+            const soundRes = await uploadFileToCloudinary(selectedLocalSoundFile, {
+              fileName: selectedLocalSoundFile.name || `${id}_sound.mp3`,
+            });
+            finalShortSoundUrl = soundRes.secureUrl;
+            hasLocalSoundBlob = false;
+          } catch {
+            const fbSoundUrl = await uploadMediaBlobToCloudStorage(
+              `videos/${id}/${selectedLocalSoundFile.name || `${id}_sound.mp3`}`,
+              selectedLocalSoundFile
+            ).catch(() => null);
+            if (fbSoundUrl) {
+              finalShortSoundUrl = fbSoundUrl;
+              hasLocalSoundBlob = false;
+            } else {
+              await saveMediaBlob(`sound_${id}`, selectedLocalSoundFile).catch(() => {});
+              finalShortSoundUrl = URL.createObjectURL(selectedLocalSoundFile);
+              hasLocalSoundBlob = true;
+            }
+          }
         } else {
-          await saveMediaBlob(`sound_${id}`, selectedLocalSoundFile);
+          await saveMediaBlob(`sound_${id}`, selectedLocalSoundFile).catch(() => {});
           hasLocalSoundBlob = true;
         }
       }
@@ -973,17 +1028,40 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         if (pickedFile) {
           if (!asDraft) {
             setUploadStageLabel(`Uploading ${langLabel} track...`);
-            const trRes = await uploadFileToCloudinary(pickedFile, {
-              fileName: pickedFile.name || `${id}_${langLabel}.mp3`,
-            });
-            finalAudioTracks.push({
-              language: langLabel,
-              hasLocalBlob: false,
-              fileName: pickedFile.name,
-              audioUrl: trRes.secureUrl,
-            });
+            try {
+              const trRes = await uploadFileToCloudinary(pickedFile, {
+                fileName: pickedFile.name || `${id}_${langLabel}.mp3`,
+              });
+              finalAudioTracks.push({
+                language: langLabel,
+                hasLocalBlob: false,
+                fileName: pickedFile.name,
+                audioUrl: trRes.secureUrl,
+              });
+            } catch {
+              const fbTrackUrl = await uploadMediaBlobToCloudStorage(
+                `videos/${id}/${pickedFile.name || `${id}_${langLabel}.mp3`}`,
+                pickedFile
+              ).catch(() => null);
+              if (fbTrackUrl) {
+                finalAudioTracks.push({
+                  language: langLabel,
+                  hasLocalBlob: false,
+                  fileName: pickedFile.name,
+                  audioUrl: fbTrackUrl,
+                });
+              } else {
+                await saveMediaBlobWithProgress(getAudioTrackBlobKey(id, langLabel), pickedFile).catch(() => {});
+                finalAudioTracks.push({
+                  language: langLabel,
+                  hasLocalBlob: true,
+                  fileName: pickedFile.name,
+                  audioUrl: URL.createObjectURL(pickedFile),
+                });
+              }
+            }
           } else {
-            await saveMediaBlobWithProgress(getAudioTrackBlobKey(id, langLabel), pickedFile);
+            await saveMediaBlobWithProgress(getAudioTrackBlobKey(id, langLabel), pickedFile).catch(() => {});
             finalAudioTracks.push({
               language: langLabel,
               hasLocalBlob: true,
@@ -1151,6 +1229,9 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       setTurboProgress(null);
       setCloudProgress(null);
       setUploadStageLabel('');
+      if (usedLocalFallback) {
+        onToast?.('Saved & playing from your device vault (Cloud CDN preset unavailable)');
+      }
       onComplete(resultItem, asDraft);
     } catch (err) {
       setSavingKind(null);

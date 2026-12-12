@@ -345,10 +345,24 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   };
 
   const triggerGisPromptWithFallback = (google: GoogleGsiGlobal) => {
+    let settled = false;
+    const promptTimer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      void runPopupFallback();
+    }, 1500);
+    const clearPromptTimer = () => {
+      if (settled) return false;
+      settled = true;
+      window.clearTimeout(promptTimer);
+      return true;
+    };
     try {
       google.accounts?.id?.initialize({
         client_id: googleClientId,
         callback: (res) => {
+          window.clearTimeout(promptTimer);
+          settled = true;
           if (res?.credential) {
             handleGisCredentialRef.current(res.credential);
           }
@@ -358,13 +372,19 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       });
       google.accounts?.id?.prompt((notification) => {
         if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
-          void runPopupFallback();
+          if (clearPromptTimer()) {
+            void runPopupFallback();
+          }
         } else if (notification.isDismissedMoment?.()) {
+          window.clearTimeout(promptTimer);
+          settled = true;
           setGoogleLoading(false);
         }
       });
     } catch {
-      void runPopupFallback();
+      if (clearPromptTimer()) {
+        void runPopupFallback();
+      }
     }
   };
 
