@@ -321,8 +321,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <button
               type="button"
               onClick={() => startVoiceSearch()}
-              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full bg-cyan-500/15 text-cyan-400 hover:bg-cyan-500/25 transition-colors"
+              className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full transition-colors ${
+                listening
+                  ? 'bg-rose-500/20 text-rose-500 ring-2 ring-rose-500/50 animate-pulse'
+                  : 'bg-cyan-500/15 text-[#0284C7] dark:text-[#00D2FF] hover:bg-cyan-500/25'
+              }`}
               aria-label="Voice search"
+              title="Voice search"
             >
               <Mic className="w-4 h-4" />
             </button>
@@ -396,21 +401,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-1.5 min-w-0 shrink-0">
-              <button
-                type="button"
-                onClick={() => startVoiceSearch()}
-                className={`w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer pointer-events-auto ${
-                  listening
-                    ? 'bg-rose-500/20 text-rose-500 ring-2 ring-rose-500/50 animate-pulse'
-                    : 'bg-cyan-500/12 text-[#0284C7] dark:text-[#00D2FF] hover:bg-cyan-500/25'
-                }`}
-                aria-label="Voice search microphone"
-                title="Voice search"
-              >
-                <Mic className="w-[18px] h-[18px]" />
-              </button>
-
+            <div className="flex items-center min-w-0 shrink-0">
               <button
                 type="button"
                 onClick={handleLogoPress}
