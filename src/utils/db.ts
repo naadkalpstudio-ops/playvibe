@@ -717,6 +717,11 @@ export function subscribePlayVibeSync(
 
 export function getTheme(): 'dark' | 'light' {
   try {
+    if (!localStorage.getItem('playvibe_obsidian_default_v1')) {
+      localStorage.setItem('playvibe_obsidian_default_v1', '1');
+      localStorage.setItem(KEYS.THEME, 'dark');
+      return 'dark';
+    }
     const val = localStorage.getItem(KEYS.THEME);
     if (val === 'light') return 'light';
     if (!val) localStorage.setItem(KEYS.THEME, 'dark');

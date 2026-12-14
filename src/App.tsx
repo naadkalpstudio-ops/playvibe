@@ -3855,8 +3855,8 @@ export default function App() {
           }}
           labels={{
             home: tr.home,
-            shorts: 'Shorts',
-            upload: tr.upload,
+            shorts: 'Vibe Shorts',
+            upload: 'Create',
             live: 'Live',
             you: tr.you,
           }}

@@ -117,7 +117,7 @@ export const VibingTab: React.FC<VibingTabProps> = ({
           return (
             <div
               key={ch.id}
-              className="w-36 shrink-0 rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-3 text-center space-y-2"
+              className="w-36 shrink-0 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-3 text-center space-y-2"
             >
               <button
                 type="button"
@@ -173,7 +173,7 @@ export const VibingTab: React.FC<VibingTabProps> = ({
                 key={vid.id}
                 type="button"
                 onClick={() => onOpenVideo(vid)}
-                className="flex gap-3 text-left rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-2.5 hover:border-rose-400/50 transition-colors"
+                className="flex gap-3 text-left rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-2.5 hover:border-rose-400/50 transition-colors"
               >
                 <div className="relative w-40 aspect-video rounded-xl overflow-hidden shrink-0 bg-black">
                   <SmartImage src={vid.thumbnailUrl} alt={vid.title} className="w-full h-full object-cover" />
@@ -207,7 +207,7 @@ export const VibingTab: React.FC<VibingTabProps> = ({
       )}
 
       {followedChannels.length === 0 ? (
-        <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-8 text-center space-y-2">
+        <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-8 text-center space-y-2">
           <Zap className="w-8 h-8 text-[#00D2FF] mx-auto" />
           <h2 className="text-base font-bold text-slate-900 dark:text-white">Your Vibing Feed Is Empty</h2>
           <p className="text-xs text-slate-400 max-w-sm mx-auto">
@@ -249,7 +249,7 @@ export const VibingTab: React.FC<VibingTabProps> = ({
                   key={vid.id}
                   type="button"
                   onClick={() => onOpenVideo(vid)}
-                  className="flex gap-3 text-left rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-2.5"
+                  className="flex gap-3 text-left rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-2.5"
                 >
                   <div className="relative w-40 aspect-video rounded-xl overflow-hidden shrink-0">
                     <SmartImage src={vid.thumbnailUrl} alt={vid.title} className="w-full h-full object-cover" />
@@ -325,7 +325,7 @@ export const VibingTab: React.FC<VibingTabProps> = ({
               })}
             </div>
           ) : (
-            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-6 text-center text-xs text-slate-500 dark:text-slate-400">
               No community posts or polls yet. Tap <strong>New Post / Poll</strong> to start a poll for your Vibers!
             </div>
           )}

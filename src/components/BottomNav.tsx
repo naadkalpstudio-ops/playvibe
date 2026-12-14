@@ -226,7 +226,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               <Flame className={`w-3.5 h-3.5 ${isShortsActive ? 'fill-white' : ''}`} />
             </span>
             <span
-              className={`text-[10.5px] font-bold mt-0.5 whitespace-nowrap ${
+              className={`text-[10px] sm:text-[10.5px] font-bold mt-0.5 whitespace-nowrap leading-tight ${
                 isShortsActive ? 'drop-shadow-[0_0_8px_rgba(236,72,153,0.6)] font-extrabold' : ''
               }`}
             >

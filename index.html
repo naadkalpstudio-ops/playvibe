@@ -44,6 +44,10 @@
     <script>
       (function () {
         try {
+          if (!localStorage.getItem('playvibe_obsidian_default_v1')) {
+            localStorage.setItem('playvibe_obsidian_default_v1', '1');
+            localStorage.setItem('playvibe_theme', 'dark');
+          }
           var theme = localStorage.getItem('playvibe_theme');
           if (!theme) {
             localStorage.setItem('playvibe_theme', 'dark');
