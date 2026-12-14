@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" style="background-color:#F8FAFC;color:#0F0F0F;">
+<html lang="en" class="dark" style="background-color:#0B0C10;color:#FFFFFF;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
@@ -46,23 +46,23 @@
         try {
           var theme = localStorage.getItem('playvibe_theme');
           if (!theme) {
-            localStorage.setItem('playvibe_theme', 'light');
-            theme = 'light';
+            localStorage.setItem('playvibe_theme', 'dark');
+            theme = 'dark';
           }
           var root = document.documentElement;
-          if (theme === 'dark') {
-            root.classList.add('dark');
-            root.style.backgroundColor = '#090D16';
-            root.style.color = '#F8FAFC';
-          } else {
+          if (theme === 'light') {
             root.classList.remove('dark');
             root.style.backgroundColor = '#F8FAFC';
             root.style.color = '#0F0F0F';
+          } else {
+            root.classList.add('dark');
+            root.style.backgroundColor = '#0B0C10';
+            root.style.color = '#FFFFFF';
           }
         } catch (e) {
-          document.documentElement.classList.remove('dark');
-          document.documentElement.style.backgroundColor = '#F8FAFC';
-          document.documentElement.style.color = '#0F0F0F';
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.backgroundColor = '#0B0C10';
+          document.documentElement.style.color = '#FFFFFF';
         }
       })();
 
@@ -154,7 +154,7 @@
       })();
     </script>
   </head>
-  <body style="background-color:#F8FAFC;color:#0F0F0F;margin:0;padding:0;">
+  <body style="background-color:#0B0C10;color:#FFFFFF;margin:0;padding:0;">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

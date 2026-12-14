@@ -28,7 +28,9 @@ export async function getOfflineBufferedVideoBlobUrl(videoUrl?: string): Promise
     const hit = await cache.match(new Request(videoUrl.trim()));
     if (!hit) return null;
     const blob = await hit.blob();
-    if (!blob || blob.size === 0) return null;
+    if (!blob || blob.size === 0 || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
     return URL.createObjectURL(blob);
   } catch {
     return null;
@@ -77,22 +79,30 @@ export async function preloadLongVideoOfflineBuffer(videoUrl?: string): Promise<
 
       if (response.body) {
         const reader = response.body.getReader();
-        while (received < OFFLINE_BUFFER_MAX_BYTES) {
-          const { done, value } = await reader.read();
-          if (done || !value) break;
-          const remaining = OFFLINE_BUFFER_MAX_BYTES - received;
-          if (value.byteLength > remaining) {
-            chunks.push(value.subarray(0, remaining));
-            received += remaining;
-            try {
-              await reader.cancel();
-            } catch {
-              // ignore cancel error
+        try {
+          while (received < OFFLINE_BUFFER_MAX_BYTES) {
+            const { done, value } = await reader.read();
+            if (done || !value) break;
+            const remaining = OFFLINE_BUFFER_MAX_BYTES - received;
+            if (value.byteLength > remaining) {
+              chunks.push(value.subarray(0, remaining));
+              received += remaining;
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore cancel error
+              }
+              break;
             }
-            break;
+            chunks.push(value);
+            received += value.byteLength;
           }
-          chunks.push(value);
-          received += value.byteLength;
+        } finally {
+          try {
+            reader.releaseLock();
+          } catch {
+            // ignore
+          }
         }
       } else {
         const fullBuf = await response.arrayBuffer();

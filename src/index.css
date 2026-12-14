@@ -12,7 +12,7 @@
 
   html.dark,
   html.dark body {
-    background-color: #090D16;
+    background-color: #0B0C10;
     color: #FFFFFF;
     color-scheme: dark;
   }
@@ -268,6 +268,26 @@ html:not(.dark) .pv-card-border {
 
 .pv-drawer-right {
   animation: pv-slide-in-right 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes pv-create-spring-up {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pv-create-menu-spring {
+  animation: pv-create-spring-up 260ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+  transform-origin: bottom center;
 }
 
 .pv-prism-card {

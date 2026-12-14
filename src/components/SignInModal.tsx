@@ -1,11 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeft,
   BadgeCheck,
-  Camera,
   Check,
-  CheckCircle2,
   Loader2,
   LogOut,
   ShieldCheck,
@@ -21,6 +18,7 @@ import {
   getDefaultGoogleOAuthClientId,
   GOOGLE_WEB_CLIENT_ID,
   GoogleGsiGlobal,
+  signInWithGoogleAccessToken,
   signInWithGoogleAccountPicker,
   signInWithGoogleIdCredential,
   syncUserProfileToCloud,
@@ -111,7 +109,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   onAddAccount,
   onSignOut,
 }) => {
-  const avatarInputRef = useRef<HTMLInputElement>(null);
   const gisBtnRef = useRef<HTMLDivElement>(null);
   const safeSavedAccounts = Array.isArray(savedAccounts) ? savedAccounts : [];
   const safeHandles = safeArray<string>(existingHandles);
@@ -122,11 +119,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     DEFAULT_GOOGLE_OAUTH_CLIENT_ID
   ).trim();
 
-  const [step, setStep] = useState<'main' | 'accounts' | 'add'>('main');
-  const [email, setEmail] = useState('');
-  const [name, setName] = useState('');
-  const [handle, setHandle] = useState('');
-  const [customAvatar, setCustomAvatar] = useState('');
+  const [step, setStep] = useState<'main' | 'accounts'>('main');
   const [error, setError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
   const [gisReady, setGisReady] = useState(false);
@@ -185,25 +178,25 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setError('Could not read Google profile token. Try again below.');
       return;
     }
-    const instantSession = finalizeGoogleSession({
-      sub: decoded.sub,
-      email: decoded.email,
-      name: decoded.name,
-      picture: decoded.picture,
-    });
-    void signInWithGoogleIdCredential(credential).then((fbUser) => {
-      if (fbUser) {
-        const reconciled: UserSession = {
-          ...instantSession,
-          id: fbUser.uid,
-          email: (fbUser.email || instantSession.email || '').toLowerCase() || undefined,
-          name: fbUser.displayName || instantSession.name,
-          avatar: fbUser.photoURL || instantSession.avatar,
-        };
-        onAddAccount(reconciled);
-        void syncUserProfileToCloud(reconciled).catch(() => {});
-      }
-    });
+    setGoogleLoading(true);
+    void signInWithGoogleIdCredential(credential)
+      .then((fbUser) => {
+        finalizeGoogleSession({
+          uid: fbUser?.uid,
+          sub: decoded.sub,
+          email: (fbUser?.email || decoded.email || '').toLowerCase() || undefined,
+          name: fbUser?.displayName || decoded.name,
+          picture: fbUser?.photoURL || decoded.picture,
+        });
+      })
+      .catch(() => {
+        finalizeGoogleSession({
+          sub: decoded.sub,
+          email: decoded.email,
+          name: decoded.name,
+          picture: decoded.picture,
+        });
+      });
   };
 
   useEffect(() => {
@@ -258,24 +251,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 
   if (!open) return null;
 
-  const matchedExistingByEmail = email.trim()
-    ? safeSavedAccounts.find(
-        (a) => a.email && a.email.toLowerCase() === email.trim().toLowerCase()
-      )
-    : undefined;
-
-  const suggestedHandle =
-    handle.trim() ||
-    (name.trim() || email.split('@')[0] || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9_.]/g, '');
-
-  const handleCheck = validateChannelHandle(
-    suggestedHandle,
-    safeHandles,
-    matchedExistingByEmail?.handle
-  );
-
   const runPopupFallback = async () => {
     try {
       const fbUser = await signInWithGoogleAccountPicker();
@@ -313,22 +288,35 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             scope: 'openid email profile',
             callback: (tokenResp) => {
               if (!tokenResp.access_token || tokenResp.error) {
+                setGoogleLoading(false);
                 setError('Unable to open Google Account picker. Please check browser popup settings.');
                 return;
               }
-              fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${tokenResp.access_token}` },
-              })
-                .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Lookup failed'))))
-                .then((info: { sub?: string; email?: string; name?: string; picture?: string }) => {
+              const accessToken = tokenResp.access_token;
+              Promise.all([
+                signInWithGoogleAccessToken(accessToken),
+                fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                  headers: { Authorization: `Bearer ${accessToken}` },
+                }).then((res) => (res.ok ? res.json() : {})),
+              ])
+                .then(([fbUser, info]: [Awaited<ReturnType<typeof signInWithGoogleAccessToken>>, { sub?: string; email?: string; name?: string; picture?: string }]) => {
+                  const cleanEmail = (fbUser?.email || info.email || '').toLowerCase() || undefined;
+                  const cleanName =
+                    fbUser?.displayName ||
+                    info.name ||
+                    (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
                   finalizeGoogleSession({
+                    uid: fbUser?.uid,
                     sub: info.sub,
-                    email: info.email,
-                    name: info.name || (info.email ? info.email.split('@')[0] : 'PlayVibe Creator'),
-                    picture: info.picture,
+                    email: cleanEmail,
+                    name: cleanName,
+                    picture: fbUser?.photoURL || info.picture,
                   });
                 })
-                .catch(() => setError('Could not fetch Google profile details.'));
+                .catch(() => {
+                  setGoogleLoading(false);
+                  setError('Could not fetch Google profile details.');
+                });
             },
             error_callback: () =>
               setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.'),
@@ -404,71 +392,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     await runPopupFallback();
   };
 
-  const handleEmailChange = (val: string) => {
-    setEmail(val);
-    setError('');
-    const localPart = val.split('@')[0]?.trim() || '';
-    if (!name.trim() && localPart.length >= 2) {
-      const pretty = localPart
-        .replace(/[._-]+/g, ' ')
-        .replace(/\b\w/g, (ch) => ch.toUpperCase());
-      setName(pretty);
-    }
-    if (!handle.trim() && localPart.length >= 3) {
-      setHandle(localPart.toLowerCase().replace(/[^a-z0-9_.]/g, ''));
-    }
-  };
-
-  const handleGoogleAccountSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanName = name.trim();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter your Gmail address (e.g. name@gmail.com).');
-      return;
-    }
-    if (!cleanName) {
-      setError('Please enter your Name / Channel Name.');
-      return;
-    }
-    if (!handleCheck.valid) {
-      setError(handleCheck.message);
-      return;
-    }
-
-    const existing = safeSavedAccounts.find(
-      (a) => a.email && a.email.toLowerCase() === cleanEmail
-    );
-    const session: UserSession = existing
-      ? {
-          ...existing,
-          name: cleanName,
-          handle: handleCheck.clean,
-          email: cleanEmail,
-          avatar: customAvatar || existing.avatar,
-          signedInAt: new Date().toISOString(),
-        }
-      : {
-          id: `google-${Date.now()}`,
-          name: cleanName,
-          handle: handleCheck.clean,
-          email: cleanEmail,
-          avatar: customAvatar || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
-          channelBio: `Official PlayVibe channel for ${cleanName}.`,
-          verified: false,
-          vibeCount: 0,
-          signedInAt: new Date().toISOString(),
-        };
-
-    onAddAccount(session);
-    setEmail('');
-    setName('');
-    setHandle('');
-    setCustomAvatar('');
-    setStep('main');
-    onClose();
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
@@ -488,7 +411,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                 type="button"
                 onClick={() => {
                   setError('');
-                  setStep(step === 'add' && safeSavedAccounts.length > 0 ? 'accounts' : 'main');
+                  setStep('main');
                 }}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
                 aria-label="Back"
@@ -670,7 +593,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   type="button"
                   onClick={() => {
                     setError('');
-                    setStep('add');
+                    setStep('main');
+                    void handleContinueWithGoogle();
                   }}
                   className="w-full px-5 py-3.5 flex items-center gap-3.5 text-left bg-[#FFFFFF] dark:bg-transparent hover:bg-[#F8FAFC] dark:hover:bg-white/5 transition-colors"
                 >
@@ -678,187 +602,11 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                     <UserPlus className="w-4 h-4" />
                   </span>
                   <span className="text-sm font-medium text-[#1F1F1F] dark:text-white">
-                    Sign in with Google Account
+                    Sign in with another Google Account
                   </span>
                 </button>
               </div>
             </div>
-          )}
-
-          {step === 'add' && (
-            <form
-              onSubmit={handleGoogleAccountSubmit}
-              className="space-y-3.5 rounded-2xl bg-[#FFFFFF] dark:bg-[#0D1021] border border-[#DADCE0] dark:border-purple-500/30 p-4 shadow-sm"
-            >
-              <div className="text-center pb-2 border-b border-[#E5E7EB] dark:border-white/10">
-                <div className="mx-auto mb-2 w-9 h-9 rounded-full bg-[#FFFFFF] border border-[#E5E7EB] flex items-center justify-center">
-                  <GoogleMark className="w-5 h-5" />
-                </div>
-                <h2
-                  id="signin-modal-title"
-                  className="text-base font-bold text-[#1F1F1F] dark:text-white"
-                >
-                  Sign in with Google Account
-                </h2>
-                <p className="text-[11px] text-[#5F6368] dark:text-slate-400 mt-0.5">
-                  Your email stays strictly private. Publicly, viewers only see your Channel Name &amp; @handle.
-                </p>
-              </div>
-
-              {error && (
-                <div className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200">
-                  {error}
-                </div>
-              )}
-
-              <div className="flex items-center gap-3">
-                <div className="relative">
-                  <SmartImage
-                    src={customAvatar || makeChannelAvatar(name || email || 'PV', '#00D2FF', '#8B5CF6')}
-                    alt="Channel avatar preview"
-                    className="w-12 h-12 rounded-full object-cover ring-2 ring-[#1A73E8]/40 dark:ring-[#00D2FF]/60 bg-white"
-                  />
-                  <input
-                    ref={avatarInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) {
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === 'string') setCustomAvatar(reader.result);
-                        };
-                        reader.readAsDataURL(f);
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => avatarInputRef.current?.click()}
-                    className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full pv-gradient-bg flex items-center justify-center shadow"
-                    aria-label="Upload avatar photo"
-                  >
-                    <Camera className="w-3 h-3 text-white" />
-                  </button>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#0F0F0F] dark:text-white">
-                    Channel Avatar (Optional)
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => avatarInputRef.current?.click()}
-                    className="text-[11px] font-semibold text-[#1A73E8] dark:text-[#00D2FF] hover:underline"
-                  >
-                    Choose photo from gallery
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[#0F0F0F] dark:text-slate-300 mb-1">
-                  Your Gmail Address (kept private)
-                </label>
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => handleEmailChange(e.target.value)}
-                  placeholder="yourname@gmail.com"
-                  className="w-full h-11 rounded-xl bg-[#FFFFFF] dark:bg-[#151932] border border-[#DADCE0] dark:border-white/15 px-3 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#1A73E8] dark:focus:border-[#00D2FF]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[#0F0F0F] dark:text-slate-300 mb-1">
-                  Name / Channel Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setError('');
-                  }}
-                  placeholder="Enter your channel name"
-                  className="w-full h-11 rounded-xl bg-[#FFFFFF] dark:bg-[#151932] border border-[#DADCE0] dark:border-white/15 px-3 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#1A73E8] dark:focus:border-[#00D2FF]"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-bold text-[#0F0F0F] dark:text-slate-300">
-                    Channel Handle (@handle)
-                  </label>
-                  {suggestedHandle && (
-                    <span
-                      className={`text-[10px] font-bold flex items-center gap-1 ${
-                        handleCheck.valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-                      }`}
-                    >
-                      {handleCheck.valid ? (
-                        <>
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>Available</span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertCircle className="w-3 h-3" />
-                          <span>{handleCheck.status === 'taken' ? 'Taken' : 'Invalid'}</span>
-                        </>
-                      )}
-                    </span>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  value={handle}
-                  onChange={(e) => {
-                    setHandle(e.target.value);
-                    setError('');
-                  }}
-                  placeholder="@yourhandle"
-                  className={`w-full h-11 rounded-xl bg-[#FFFFFF] dark:bg-[#151932] border px-3 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
-                    suggestedHandle && !handleCheck.valid
-                      ? 'border-rose-500'
-                      : suggestedHandle && handleCheck.valid
-                      ? 'border-emerald-500'
-                      : 'border-[#DADCE0] dark:border-white/15 focus:border-[#1A73E8] dark:focus:border-[#00D2FF]'
-                  }`}
-                />
-                {suggestedHandle && (
-                  <p className={`text-[10px] mt-1 ${handleCheck.valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                    {handleCheck.message}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setStep(safeSavedAccounts.length > 0 ? 'accounts' : 'main');
-                  }}
-                  className="px-4 h-10 rounded-full text-xs font-semibold text-[#1A73E8] dark:text-[#00D2FF] hover:bg-blue-50 dark:hover:bg-white/10"
-                >
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  disabled={!handleCheck.valid || !name.trim()}
-                  className="px-5 h-10 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] disabled:opacity-50 text-white font-semibold text-xs shadow-sm flex items-center justify-center gap-2"
-                >
-                  <GoogleMark className="w-3.5 h-3.5 bg-white rounded-full p-0.5 shrink-0" />
-                  <span>Continue</span>
-                </button>
-              </div>
-            </form>
           )}
 
           {currentUser && (

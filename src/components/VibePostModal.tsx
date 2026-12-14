@@ -180,18 +180,18 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
           }))
         : undefined;
 
-    const displayName = user?.name || 'Sharat Kumar';
+    const displayName = user?.name || 'Creator';
 
     const newPost: VibePostItem = {
       id,
-      channelId: user?.id || 'ch-playvibe-studio',
+      channelId: user?.id || 'creator-local',
       channelName: displayName,
-      channelHandle: user?.handle || 'sharatkumar',
+      channelHandle: user?.handle || 'creator',
       channelAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       channelVerified: Boolean(user?.verified),
       creatorUid: user?.id,
       creatorName: displayName,
-      creatorHandle: user?.handle || 'sharatkumar',
+      creatorHandle: user?.handle || 'creator',
       creatorAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       ownerEmail: user?.email,
       visibility: visibility === 'Vibers Only 🔒' ? 'Vibers Only 🔒' : 'public',
@@ -218,7 +218,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
     onClose();
   };
 
-  const displayName = user?.name || 'Sharat Kumar';
+  const displayName = user?.name || 'Creator';
 
   return (
     <div

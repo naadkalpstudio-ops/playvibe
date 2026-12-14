@@ -886,7 +886,7 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
         hasLocalBlob = false;
       }
     } else {
-      finalVideoUrl = 'https://media.w3.org/2010/05/sintel/trailer.mp4';
+      finalVideoUrl = '';
     }
 
     let hasLocalThumbBlob = false;
@@ -922,9 +922,9 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
       isLive: false,
       category,
       language: 'English',
-      channelId: user?.id || 'ch-playvibe-studio',
-      channelName: user?.name || 'PlayVibe Creator',
-      channelHandle: user?.handle || 'playvibecreator',
+      channelId: user?.id || 'creator-local',
+      channelName: user?.name || 'Creator',
+      channelHandle: user?.handle || 'creator',
       channelAvatar: user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
       channelVerified: Boolean(user?.verified),
       ownerId: user?.id,

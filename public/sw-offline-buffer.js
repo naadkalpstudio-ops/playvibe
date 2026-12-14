@@ -1,4 +1,4 @@
-const PLAYVIBE_CACHE_NAME = 'playvibe-cache-v25';
+const PLAYVIBE_CACHE_NAME = 'playvibe-cache-v30';
 const PLAYVIBE_OFFLINE_CACHE = 'playvibe-offline-buffer-v1';
 
 self.addEventListener('install', () => {
@@ -60,6 +60,9 @@ self.addEventListener('fetch', (event) => {
 
         const buf = await cached.arrayBuffer();
         const total = buf.byteLength;
+        if (!total || total <= 0) {
+          throw err;
+        }
         const contentType = cached.headers.get('Content-Type') || 'video/mp4';
 
         if (rangeHeader) {

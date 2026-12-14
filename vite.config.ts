@@ -60,7 +60,7 @@ export default defineConfig(() => {
         ],
         manifest: playvibeManifest,
         workbox: {
-          cacheId: 'playvibe-cache-v25',
+          cacheId: 'playvibe-cache-v30',
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,

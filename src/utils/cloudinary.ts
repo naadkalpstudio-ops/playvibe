@@ -29,6 +29,22 @@ export function formatUploadEta(seconds: number): string {
   return `${mins}m ${secs}s left`;
 }
 
+let cloudinaryPresetBlockedInSession = false;
+
+export function isCloudinaryPresetUnavailable(): boolean {
+  return cloudinaryPresetBlockedInSession;
+}
+
+function normalizeCloudinaryErrorMessage(raw: string): string {
+  const clean = (raw || '').trim();
+  const low = clean.toLowerCase();
+  if (low.includes('unknown api key') || low.includes('upload preset')) {
+    cloudinaryPresetBlockedInSession = true;
+    return `Cloudinary unsigned preset "${CLOUDINARY_UPLOAD_PRESET}" requires Unsigned mode in cloud "${CLOUDINARY_CLOUD_NAME}".`;
+  }
+  return clean || 'Cloudinary upload failed.';
+}
+
 function sendSingleXhrUpload(
   fileOrBlob: Blob,
   fileName: string,
@@ -38,6 +54,7 @@ function sendSingleXhrUpload(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', CLOUDINARY_UPLOAD_URL, true);
+    xhr.timeout = 0;
     Object.entries(extraHeaders).forEach(([k, v]) => xhr.setRequestHeader(k, v));
 
     xhr.upload.onprogress = (ev) => {
@@ -57,7 +74,7 @@ function sendSingleXhrUpload(
             error?: { message?: string };
           };
           if (parsed.error?.message) {
-            reject(new Error(parsed.error.message));
+            reject(new Error(normalizeCloudinaryErrorMessage(parsed.error.message)));
             return;
           }
           resolve(parsed);
@@ -74,7 +91,7 @@ function sendSingleXhrUpload(
         } catch {
           // ignore
         }
-        reject(new Error(errMsg));
+        reject(new Error(normalizeCloudinaryErrorMessage(errMsg)));
       }
     };
 
@@ -151,6 +168,8 @@ export async function uploadFileToCloudinary(
   if (!response.secure_url) {
     throw new Error('Cloudinary did not return a secure media URL.');
   }
+
+  cloudinaryPresetBlockedInSession = false;
 
   const finalElapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
   options?.onProgress?.({

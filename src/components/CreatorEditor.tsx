@@ -876,6 +876,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     let resolvedPublicId = cloudinaryPublicId;
     let uploadedDuration = detectedDurationSec;
     let usedLocalFallback = false;
+    let cloudFallbackReason = '';
 
     try {
       if (usingLink) {
@@ -910,7 +911,9 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               uploadedDuration = Math.max(1, Math.round(cloudRes.duration));
             }
             hasLocalBlob = false;
-          } catch {
+          } catch (cloudErr) {
+            cloudFallbackReason =
+              cloudErr instanceof Error && cloudErr.message ? cloudErr.message : '';
             setUploadStageLabel('Syncing via backup cloud & device vault...');
             const fbStorageUrl = await uploadMediaBlobToCloudStorage(
               `videos/${id}/${mediaFileName}`,
@@ -1177,15 +1180,15 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         audience,
         contentType,
         cloudinaryPublicId: resolvedPublicId,
-        channelId: initialVideo?.channelId || user?.id || 'ch-playvibe-studio',
-        channelName: initialVideo?.channelName || user?.name || 'PlayVibe Studio',
-        channelHandle: initialVideo?.channelHandle || user?.handle || 'playvibestudio',
+        channelId: initialVideo?.channelId || user?.id || 'creator-local',
+        channelName: initialVideo?.channelName || user?.name || 'Creator',
+        channelHandle: initialVideo?.channelHandle || user?.handle || 'creator',
         channelAvatar: initialVideo?.channelAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
         channelVerified: initialVideo?.channelVerified ?? Boolean(user?.verified),
         ownerId: initialVideo?.ownerId || user?.id,
         creatorUid: initialVideo?.creatorUid || user?.id,
-        creatorName: initialVideo?.creatorName || user?.name || 'PlayVibe Studio',
-        creatorHandle: initialVideo?.creatorHandle || user?.handle || 'playvibestudio',
+        creatorName: initialVideo?.creatorName || user?.name || 'Creator',
+        creatorHandle: initialVideo?.creatorHandle || user?.handle || 'creator',
         creatorAvatar: initialVideo?.creatorAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
         ownerEmail: initialVideo?.ownerEmail || user?.email,
         visibility: resolvedVisibility,
@@ -1230,7 +1233,11 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       setCloudProgress(null);
       setUploadStageLabel('');
       if (usedLocalFallback) {
-        onToast?.('Saved & playing from your device vault (Cloud CDN preset unavailable)');
+        onToast?.(
+          cloudFallbackReason
+            ? `Saved locally · ${cloudFallbackReason}`
+            : 'Saved & playing from your device vault (Cloud CDN preset unavailable)'
+        );
       }
       onComplete(resultItem, asDraft);
     } catch (err) {

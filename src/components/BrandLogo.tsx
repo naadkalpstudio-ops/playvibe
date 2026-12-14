@@ -52,15 +52,64 @@ interface BrandLogoProps {
   darkBackground?: boolean;
 }
 
-export const BrandLogoSVG: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
-  <img
-    src="/pwa-512x512.png"
-    alt=""
-    aria-hidden="true"
-    referrerPolicy="no-referrer"
-    className={`${className} shrink-0 rounded-[22%] object-contain drop-shadow-[0_3px_10px_rgba(6,182,212,0.34)]`}
-  />
-);
+export const BrandLogoSVG: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => {
+  const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const rimId = `pvRim-${uid}`;
+  const prismId = `pvPrism-${uid}`;
+  const waveId = `pvWave-${uid}`;
+
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 120 120"
+      aria-hidden="true"
+      className={`${className} shrink-0 drop-shadow-[0_3px_12px_rgba(0,240,255,0.34)]`}
+    >
+      <defs>
+        <linearGradient id={rimId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#00F0FF" />
+          <stop offset="52%" stopColor="#8B5CF6" />
+          <stop offset="100%" stopColor="#EC4899" />
+        </linearGradient>
+        <linearGradient id={prismId} x1="15%" y1="15%" x2="92%" y2="85%">
+          <stop offset="0%" stopColor="#00F0FF" />
+          <stop offset="55%" stopColor="#8B5CF6" />
+          <stop offset="100%" stopColor="#EC4899" />
+        </linearGradient>
+        <linearGradient id={waveId} x1="0%" y1="50%" x2="100%" y2="50%">
+          <stop offset="0%" stopColor="#00F0FF" />
+          <stop offset="50%" stopColor="#FFFFFF" />
+          <stop offset="100%" stopColor="#EC4899" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="4"
+        y="4"
+        width="112"
+        height="112"
+        rx="28"
+        fill="#0B0C10"
+        stroke={`url(#${rimId})`}
+        strokeWidth="3.5"
+      />
+      <path
+        d="M40 31 C40 26.8 44.9 24.3 48.6 26.5 L85.5 48.8 C90.4 52 90.4 68 85.5 71.2 L48.6 93.5 C44.9 95.7 40 93.2 40 89 Z"
+        fill={`url(#${prismId})`}
+        fillOpacity="0.34"
+        stroke={`url(#${rimId})`}
+        strokeWidth="3.8"
+      />
+      <path
+        d="M22 60 H30 L37 46 L45 76 L54 35 L63 83 L72 44 L80 69 L88 60 H98"
+        fill="none"
+        stroke={`url(#${waveId})`}
+        strokeWidth="5.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+};
 
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 'header',

@@ -46,8 +46,8 @@ export const ChannelCardModal: React.FC<ChannelCardModalProps> = ({ open, channe
   const [customUrl, setCustomUrl] = useState('');
   const [toast, setToast] = useState('');
 
-  const activeName = customMode && customHandle ? customHandle : channel?.name || 'PlayVibe Studio';
-  const activeHandle = (customMode && customHandle ? customHandle : channel?.handle || 'playvibestudio')
+  const activeName = customMode && customHandle ? customHandle : channel?.name || 'PlayVibe Creator';
+  const activeHandle = (customMode && customHandle ? customHandle : channel?.handle || 'playvibecreator')
     .replace(/^@+/, '')
     .toLowerCase();
   const targetUrl =

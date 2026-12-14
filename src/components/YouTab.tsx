@@ -118,6 +118,8 @@ interface YouTabProps {
   onReplyVibePost?: (postId: string, text: string) => void;
   onShareVibePost?: (post: VibePostItem) => void;
   onDeleteVibePost?: (postId: string) => void;
+  onSignIn?: () => void;
+  onGoogleSignIn?: () => Promise<void> | void;
   onToast?: (msg: string) => void;
   viewMode?: 'mobile' | 'desktop';
   tr?: TranslationMap;
@@ -178,6 +180,8 @@ export const YouTab: React.FC<YouTabProps> = ({
   onReplyVibePost,
   onShareVibePost,
   onDeleteVibePost,
+  onSignIn,
+  onGoogleSignIn,
   onToast,
   viewMode = 'mobile',
   tr = DEFAULT_TR,
@@ -411,8 +415,8 @@ export const YouTab: React.FC<YouTabProps> = ({
         }}
       />
 
-      {/* Clean Channel Summary Card (Sign-In, Switch Account & QR live cleanly in Menu -> Account & Channel) */}
-      <section className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-4 sm:p-5 text-[#0F172A] shadow-sm">
+      {/* Channel Summary & Account Drawer Card */}
+      <section className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-4 sm:p-5 text-[#0F172A] dark:text-white shadow-sm">
         {user ? (
           <div className="space-y-3.5">
             <button
@@ -426,13 +430,13 @@ export const YouTab: React.FC<YouTabProps> = ({
                 className="w-14 h-14 rounded-full object-cover ring-2 ring-[#00D2FF] shrink-0"
               />
               <div className="min-w-0 flex-1">
-                <h1 className="text-base sm:text-lg font-extrabold text-[#0F172A] group-hover:text-[#0284C7] flex items-center gap-1.5 truncate">
+                <h1 className="text-base sm:text-lg font-extrabold text-[#0F172A] dark:text-white group-hover:text-[#0284C7] dark:group-hover:text-[#00D2FF] flex items-center gap-1.5 truncate">
                   <span className="truncate">{user.name}</span>
-                  {user.verified && <BadgeCheck className="w-4 h-4 text-[#0284C7] shrink-0" />}
+                  {user.verified && <BadgeCheck className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />}
                 </h1>
-                <p className="text-xs font-mono-tabular text-[#475569] truncate">@{user.handle}</p>
+                <p className="text-xs font-mono-tabular text-[#475569] dark:text-slate-300 truncate">@{user.handle}</p>
                 {user.email && (
-                  <p className="text-[11px] text-[#64748B] truncate mt-0.5">
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 truncate mt-0.5">
                     <span className="truncate">{maskEmail(user.email)}</span>
                   </p>
                 )}
@@ -443,36 +447,73 @@ export const YouTab: React.FC<YouTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenMyChannel}
-                className="h-9 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] flex items-center justify-center gap-1.5"
+                className="h-9 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/15 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-white flex items-center justify-center gap-1.5"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-[#0284C7]" />
+                <ExternalLink className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
                 <span>{tr.yourChannel}</span>
               </button>
               <button
                 type="button"
                 onClick={onEditChannel}
-                className="h-9 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] flex items-center justify-center gap-1.5"
+                className="h-9 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/15 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-white flex items-center justify-center gap-1.5"
               >
-                <UserCog className="w-3.5 h-3.5 text-purple-600" />
+                <UserCog className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
                 <span>{tr.edit}</span>
               </button>
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-sm font-extrabold text-[#0F172A]">{tr.yourLibrary} &amp; {tr.yourChannel}</h1>
-              <p className="text-xs text-[#475569] mt-0.5">
-                Sign in via Menu (☰) → Account &amp; Channel to sync your profile, uploads, and playlists.
+          <div className="min-w-0 space-y-3">
+            <div>
+              <h1 className="text-sm font-extrabold text-[#0F172A] dark:text-white">
+                {tr.yourLibrary} &amp; {tr.yourChannel}
+              </h1>
+              <p className="text-xs text-[#475569] dark:text-slate-400 mt-0.5">
+                Sign in with your Google / Gmail account to manage your channel, upload videos, and access PlayVibe Studio.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onOpenMenu}
-              className="h-9 px-3.5 rounded-full bg-[#090D16] text-[#00E5FF] text-xs font-extrabold shrink-0 hover:opacity-90"
-            >
-              Open Menu ☰
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onGoogleSignIn) {
+                    void onGoogleSignIn();
+                  } else if (onSignIn) {
+                    onSignIn();
+                  } else {
+                    onOpenMenu();
+                  }
+                }}
+                className="h-10 px-4 rounded-xl bg-[#0F172A] dark:bg-white text-white dark:text-[#0B0C10] text-xs font-extrabold inline-flex items-center gap-2 hover:opacity-90 transition-opacity shadow-sm"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                  />
+                </svg>
+                <span>Continue with Google (Gmail)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onSignIn ? onSignIn() : onOpenMenu())}
+                className="h-10 px-3.5 rounded-xl bg-slate-100 dark:bg-white/10 border border-[#E2E8F0] dark:border-white/15 text-xs font-bold text-[#0F172A] dark:text-slate-200 hover:border-[#00D2FF]"
+              >
+                Other Sign-In Options
+              </button>
+            </div>
           </div>
         )}
       </section>
@@ -485,7 +526,7 @@ export const YouTab: React.FC<YouTabProps> = ({
               key={item.id}
               type="button"
               onClick={() => handleQuickAction(item.id)}
-              className="flex items-center gap-2.5 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] px-3.5 py-3 text-left text-xs font-extrabold text-[#0F172A] shadow-xs transition-colors"
+              className="flex items-center gap-2.5 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] px-3.5 py-3 text-left text-xs font-extrabold text-[#0F172A] dark:text-white shadow-xs transition-colors"
             >
               <span className="shrink-0">{item.icon}</span>
               <span className="truncate">{item.label}</span>
@@ -498,7 +539,7 @@ export const YouTab: React.FC<YouTabProps> = ({
             <button
               type="button"
               onClick={() => onSelectSection('menu')}
-              className="px-3 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 bg-[#0F172A] text-white inline-flex items-center gap-1"
+              className="px-3 py-1.5 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 bg-[#0F172A] dark:bg-white/15 text-white inline-flex items-center gap-1"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{tr.back}</span>
@@ -510,8 +551,8 @@ export const YouTab: React.FC<YouTabProps> = ({
                 onClick={() => handleQuickAction(t.id)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors border ${
                   activeSection === t.id
-                    ? 'bg-[#00D2FF] border-[#0284C7] text-[#0F172A]'
-                    : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A] hover:border-[#00D2FF]'
+                    ? 'bg-[#00D2FF] border-[#0284C7] text-[#0B0C10]'
+                    : 'bg-[#FFFFFF] dark:bg-[#12131A] border-[#E2E8F0] dark:border-white/10 text-[#0F172A] dark:text-slate-200 hover:border-[#00D2FF]'
                 }`}
               >
                 {t.label}
@@ -533,7 +574,7 @@ export const YouTab: React.FC<YouTabProps> = ({
               </div>
 
               {downloadedVideos.length === 0 ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   Tap Download ⬇️ on any Video or Vibes Short to save it offline here.
                 </p>
               ) : (
@@ -543,7 +584,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                     return (
                       <div
                         key={v.id}
-                        className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-2.5 text-[#0F172A]"
+                        className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-2.5 text-[#0F172A] dark:text-white"
                       >
                         <button
                           type="button"
@@ -551,7 +592,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                           className="flex items-center gap-3 text-left min-w-0 flex-1"
                         >
                           <div
-                            className={`relative rounded-xl overflow-hidden bg-slate-100 shrink-0 ${
+                            className={`relative rounded-xl overflow-hidden bg-slate-100 dark:bg-black/40 shrink-0 ${
                               isShortItem ? 'w-14 aspect-[9/16]' : 'w-24 aspect-video'
                             }`}
                           >
@@ -561,8 +602,8 @@ export const YouTab: React.FC<YouTabProps> = ({
                             </span>
                           </div>
                           <div className="min-w-0">
-                            <p className="text-xs font-bold text-[#0F172A] line-clamp-2">{v.title}</p>
-                            <p className="text-[11px] text-[#475569] mt-0.5 truncate">
+                            <p className="text-xs font-bold text-[#0F172A] dark:text-white line-clamp-2">{v.title}</p>
+                            <p className="text-[11px] text-[#475569] dark:text-slate-400 mt-0.5 truncate">
                               {v.channelName} · Offline ✓
                             </p>
                           </div>
@@ -570,7 +611,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveOfflineDownload(v.id)}
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 shrink-0"
                           aria-label="Remove offline download"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -605,8 +646,8 @@ export const YouTab: React.FC<YouTabProps> = ({
                       onClick={() => setVideoSubFilter(f.id)}
                       className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap border ${
                         videoSubFilter === f.id
-                          ? 'bg-[#00D2FF] border-[#0284C7] text-[#0F172A]'
-                          : 'bg-[#FFFFFF] border-[#E2E8F0] text-[#0F172A]'
+                          ? 'bg-[#00D2FF] border-[#0284C7] text-[#0B0C10]'
+                          : 'bg-[#FFFFFF] dark:bg-[#12131A] border-[#E2E8F0] dark:border-white/10 text-[#0F172A] dark:text-slate-200'
                       }`}
                     >
                       {f.label}
@@ -616,11 +657,11 @@ export const YouTab: React.FC<YouTabProps> = ({
               </div>
 
               {!user ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   Sign in to view and manage your uploaded 16:9 videos.
                 </p>
               ) : filteredLongVideos.length === 0 ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   No 16:9 Long Videos uploaded here yet. Tap the + button in the bottom bar to upload!
                 </p>
               ) : (
@@ -628,7 +669,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                   {filteredLongVideos.map((v) => (
                     <div
                       key={v.id}
-                      className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-2.5 text-[#0F172A]"
+                      className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-2.5 text-[#0F172A] dark:text-white"
                     >
                       <button
                         type="button"
@@ -649,20 +690,20 @@ export const YouTab: React.FC<YouTabProps> = ({
                           />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#0F172A] truncate">{v.title}</p>
-                          <div className="flex items-center gap-2 flex-wrap text-[11px] text-[#475569] mt-0.5">
+                          <p className="text-xs font-bold text-[#0F172A] dark:text-white truncate">{v.title}</p>
+                          <div className="flex items-center gap-2 flex-wrap text-[11px] text-[#475569] dark:text-slate-400 mt-0.5">
                             <span>{v.isFullMovie ? 'Full Movie 🍿' : 'Video 🎬'}</span>
                             <span
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                 v.isDraft
-                                  ? 'bg-amber-100 text-amber-800'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
                                   : v.visibility === 'Schedule ⏰'
-                                  ? 'bg-cyan-50 text-[#0284C7]'
+                                  ? 'bg-cyan-50 text-[#0284C7] dark:bg-cyan-500/20 dark:text-[#00D2FF]'
                                   : v.visibility === 'Private 🔒'
-                                  ? 'bg-slate-200 text-[#0F172A]'
+                                  ? 'bg-slate-200 text-[#0F172A] dark:bg-white/15 dark:text-slate-200'
                                   : v.visibility === 'Unlisted 🔗'
-                                  ? 'bg-purple-50 text-purple-700'
-                                  : 'bg-emerald-50 text-emerald-700'
+                                  ? 'bg-purple-50 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300'
+                                  : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                               }`}
                             >
                               {v.visibility === 'Private 🔒' && !v.isDraft && <Lock className="w-2.5 h-2.5" />}
@@ -681,7 +722,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                           <button
                             type="button"
                             onClick={() => onEditVideo(v)}
-                            className="px-2.5 h-8 rounded-lg bg-[#0F0F0F] text-white text-[11px] font-bold flex items-center gap-1 hover:opacity-90"
+                            className="px-2.5 h-8 rounded-lg bg-[#0F0F0F] dark:bg-white/15 text-white text-[11px] font-bold flex items-center gap-1 hover:opacity-90"
                             title="Edit Video Details"
                           >
                             <Pencil className="w-3 h-3" />
@@ -694,7 +735,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                             setEditingVideoId(v.id);
                             thumbFileInputRef.current?.click();
                           }}
-                          className="px-2.5 h-8 rounded-lg bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-[11px] font-bold text-[#0284C7] flex items-center gap-1"
+                          className="px-2.5 h-8 rounded-lg bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/15 hover:border-[#00D2FF] text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-1"
                           title="Edit Thumbnail"
                         >
                           <ImagePlus className="w-3.5 h-3.5" />
@@ -705,7 +746,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteUserVideo(v.id)}
-                            className="w-8 h-8 rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-50 shrink-0"
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/15 shrink-0"
                             aria-label="Delete upload"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -728,11 +769,11 @@ export const YouTab: React.FC<YouTabProps> = ({
               </h2>
 
               {!user ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   Sign in to view and manage your uploaded 9:16 vertical Shorts.
                 </p>
               ) : folderCounts.shorts.length === 0 ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   No 9:16 Shorts uploaded yet. Tap the + button in the bottom bar to upload a Vibe Short!
                 </p>
               ) : (
@@ -746,12 +787,12 @@ export const YouTab: React.FC<YouTabProps> = ({
                   {folderCounts.shorts.map((v) => (
                     <div
                       key={v.id}
-                      className="pv-3d-short-card rounded-2xl bg-[#FFFFFF]/92 dark:bg-[#151932]/85 backdrop-blur-md border border-[#E2E8F0] dark:border-white/10 overflow-hidden flex flex-col"
+                      className="pv-3d-short-card rounded-2xl bg-[#FFFFFF]/92 dark:bg-[#12131A]/90 backdrop-blur-md border border-[#E2E8F0] dark:border-white/10 overflow-hidden flex flex-col"
                     >
                       <button
                         type="button"
                         onClick={() => openItem(v)}
-                        className="relative aspect-[9/16] bg-slate-100 w-full text-left overflow-hidden"
+                        className="relative aspect-[9/16] bg-slate-100 dark:bg-black/40 w-full text-left overflow-hidden"
                       >
                         <SmartImage src={v.thumbnailUrl} alt={v.title} className="w-full h-full object-cover" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
@@ -763,13 +804,13 @@ export const YouTab: React.FC<YouTabProps> = ({
                         </div>
                       </button>
 
-                      <div className="flex items-center justify-between gap-1 px-2 py-1.5 border-t border-[#E2E8F0] bg-[#FFFFFF]">
+                      <div className="flex items-center justify-between gap-1 px-2 py-1.5 border-t border-[#E2E8F0] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#12131A]">
                         <div className="flex items-center gap-2">
                           {onEditVideo && (
                             <button
                               type="button"
                               onClick={() => onEditVideo(v)}
-                              className="text-[11px] font-extrabold text-[#0F0F0F] flex items-center gap-1 hover:text-[#0284C7]"
+                              className="text-[11px] font-extrabold text-[#0F0F0F] dark:text-white flex items-center gap-1 hover:text-[#0284C7] dark:hover:text-[#00D2FF]"
                             >
                               <Pencil className="w-3 h-3" />
                               <span>{tr.edit}</span>
@@ -781,7 +822,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                               setEditingVideoId(v.id);
                               thumbFileInputRef.current?.click();
                             }}
-                            className="text-[11px] font-bold text-[#0284C7] flex items-center gap-1"
+                            className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-1"
                           >
                             <ImagePlus className="w-3.5 h-3.5" />
                             <span>Cover</span>
@@ -791,7 +832,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteUserVideo(v.id)}
-                            className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50"
+                            className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/15"
                             aria-label="Delete Short"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -826,19 +867,19 @@ export const YouTab: React.FC<YouTabProps> = ({
               </div>
 
               {!user ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   Sign in to share and manage your Vibe Posts ✨.
                 </p>
               ) : myVibePosts.length === 0 ? (
-                <div className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-6 text-center space-y-2.5">
-                  <p className="text-xs text-[#475569]">
+                <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-6 text-center space-y-2.5">
+                  <p className="text-xs text-[#475569] dark:text-slate-400">
                     No Vibe Posts shared yet. Post photos 🖼️, updates ✍️, or clickable PlayVibe links 🔗!
                   </p>
                   {onOpenShareVibePost && (
                     <button
                       type="button"
                       onClick={onOpenShareVibePost}
-                      className="px-4 h-9 rounded-xl bg-[#090D16] border border-[#00E5FF] text-[#00E5FF] text-xs font-extrabold inline-flex items-center gap-1.5"
+                      className="px-4 h-9 rounded-xl bg-[#0B0C10] border border-[#00E5FF] text-[#00E5FF] text-xs font-extrabold inline-flex items-center gap-1.5"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Share a Vibe Post ✨</span>
@@ -889,7 +930,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                     <button
                       type="button"
                       onClick={onClearHistory}
-                      className="px-3 h-8 rounded-full bg-rose-50 border border-rose-200 text-xs font-bold text-rose-600 flex items-center gap-1.5 hover:bg-rose-100"
+                      className="px-3 h-8 rounded-full bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1.5 hover:bg-rose-100 dark:hover:bg-rose-500/25"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Clear History</span>
@@ -906,13 +947,13 @@ export const YouTab: React.FC<YouTabProps> = ({
                     onChange={(e) => setHistorySearchQuery(e.target.value)}
                     placeholder="Search watch history..."
                     aria-label="Search watch history"
-                    className="w-full h-10 pl-10 pr-9 rounded-full bg-[#FFFFFF] border border-[#E2E8F0] text-xs text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
+                    className="w-full h-10 pl-10 pr-9 rounded-full bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 text-xs text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
                   />
                   {historySearchQuery && (
                     <button
                       type="button"
                       onClick={() => setHistorySearchQuery('')}
-                      className="absolute right-2.5 w-6 h-6 rounded-full flex items-center justify-center hover:bg-slate-100 text-slate-400"
+                      className="absolute right-2.5 w-6 h-6 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/10 text-slate-400"
                       aria-label="Clear history search"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -921,7 +962,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                 </div>
 
                 {filteredHistory.length === 0 ? (
-                  <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                  <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                     {hq
                       ? `No watch history matching "${historySearchQuery}".`
                       : 'Videos you watch will appear here automatically.'}
@@ -931,7 +972,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                     {filteredHistory.map(({ video, progressSec }) => (
                       <div
                         key={video.id}
-                        className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-2.5 text-[#0F172A]"
+                        className="flex items-center justify-between gap-2 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-2.5 text-[#0F172A] dark:text-white"
                       >
                         <button
                           type="button"
@@ -956,14 +997,14 @@ export const YouTab: React.FC<YouTabProps> = ({
                             )}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-xs font-bold text-[#0F172A] line-clamp-2">{video.title}</p>
-                            <p className="text-[11px] text-[#475569] truncate mt-0.5">{video.channelName}</p>
+                            <p className="text-xs font-bold text-[#0F172A] dark:text-white line-clamp-2">{video.title}</p>
+                            <p className="text-[11px] text-[#475569] dark:text-slate-400 truncate mt-0.5">{video.channelName}</p>
                           </div>
                         </button>
                         <button
                           type="button"
                           onClick={() => setHistoryMenuVideo({ video, progressSec })}
-                          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-slate-100 shrink-0"
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 shrink-0"
                           aria-label={`History options for ${video.title}`}
                         >
                           <MoreVertical className="w-4 h-4" />
@@ -979,17 +1020,17 @@ export const YouTab: React.FC<YouTabProps> = ({
                     onClick={() => setHistoryMenuVideo(null)}
                   >
                     <div
-                      className="w-full max-w-lg rounded-t-3xl bg-[#FFFFFF] border-t border-[#E2E8F0] p-5 text-[#0F172A] space-y-2 shadow-2xl"
+                      className="w-full max-w-lg rounded-t-3xl bg-[#FFFFFF] dark:bg-[#12131A] border-t border-[#E2E8F0] dark:border-white/10 p-5 text-[#0F172A] dark:text-white space-y-2 shadow-2xl"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0]">
+                      <div className="flex items-center justify-between pb-2 border-b border-[#E2E8F0] dark:border-white/10">
                         <p className="text-sm font-bold line-clamp-1 pr-4">
                           {historyMenuVideo.video.title}
                         </p>
                         <button
                           type="button"
                           onClick={() => setHistoryMenuVideo(null)}
-                          className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100"
+                          className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/10"
                           aria-label="Close history item menu"
                         >
                           <X className="w-4 h-4" />
@@ -1002,9 +1043,9 @@ export const YouTab: React.FC<YouTabProps> = ({
                           setHistoryMenuVideo(null);
                           openItem(target.video, target.progressSec);
                         }}
-                        className="w-full h-11 px-3 rounded-xl bg-[#F8FAFC] hover:bg-slate-100 flex items-center gap-3 text-sm font-semibold"
+                        className="w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-3 text-sm font-semibold"
                       >
-                        <Play className="w-4 h-4 text-[#0284C7]" />
+                        <Play className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
                         <span>Resume watching</span>
                       </button>
                       <button
@@ -1015,7 +1056,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                           onRemoveHistoryItem(id);
                           onToast?.('Removed from watch history');
                         }}
-                        className="w-full h-11 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 flex items-center gap-3 text-sm font-bold text-rose-600"
+                        className="w-full h-11 px-3 rounded-xl bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 flex items-center gap-3 text-sm font-bold text-rose-600 dark:text-rose-400"
                       >
                         <Trash2 className="w-4 h-4" />
                         <span>Remove from watch history</span>
@@ -1049,14 +1090,14 @@ export const YouTab: React.FC<YouTabProps> = ({
                   value={newPl}
                   onChange={(e) => setNewPl(e.target.value)}
                   placeholder="+ New playlist name..."
-                  className="flex-1 min-w-[160px] h-10 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] px-3 text-xs text-[#0F172A]"
+                  className="flex-1 min-w-[160px] h-10 rounded-xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 px-3 text-xs text-[#0F172A] dark:text-white placeholder:text-slate-400"
                 />
                 <button
                   type="button"
                   onClick={() =>
                     setNewPlVisibility((v) => (v === 'Public 🌐' ? 'Private 🔒' : 'Public 🌐'))
                   }
-                  className="px-3 h-10 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] text-xs font-bold text-[#0284C7] whitespace-nowrap flex items-center gap-1"
+                  className="px-3 h-10 rounded-xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 text-xs font-bold text-[#0284C7] dark:text-[#00D2FF] whitespace-nowrap flex items-center gap-1"
                 >
                   {newPlVisibility === 'Private 🔒' ? (
                     <Lock className="w-3.5 h-3.5" />
@@ -1067,7 +1108,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 h-10 rounded-xl bg-[#00D2FF] text-[#0F172A] text-xs font-extrabold flex items-center gap-1 whitespace-nowrap"
+                  className="px-4 h-10 rounded-xl bg-[#00D2FF] text-[#0B0C10] text-xs font-extrabold flex items-center gap-1 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Create</span>
@@ -1075,7 +1116,7 @@ export const YouTab: React.FC<YouTabProps> = ({
               </form>
 
               <div className={isDesktopMode ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'grid grid-cols-1 gap-2.5'}>
-                <div className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-3.5 space-y-2 text-[#0F172A]">
+                <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-3.5 space-y-2 text-[#0F172A] dark:text-white">
                   <button
                     type="button"
                     onClick={() =>
@@ -1084,22 +1125,22 @@ export const YouTab: React.FC<YouTabProps> = ({
                     className="w-full flex items-center justify-between text-left"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-9 h-9 rounded-xl bg-pink-50 text-pink-600 flex items-center justify-center shrink-0">
+                      <span className="w-9 h-9 rounded-xl bg-pink-50 dark:bg-pink-500/15 text-pink-600 dark:text-pink-400 flex items-center justify-center shrink-0">
                         <ThumbsUp className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-[#0F172A] truncate">{tr.likedVideos} 👍</p>
-                        <p className="text-xs text-[#475569]">
+                        <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">{tr.likedVideos} 👍</p>
+                        <p className="text-xs text-[#475569] dark:text-slate-400">
                           {likedVideos.length} videos · Private 🔒
                         </p>
                       </div>
                     </div>
-                    <span className="text-xs font-bold text-[#0284C7]">
+                    <span className="text-xs font-bold text-[#0284C7] dark:text-[#00D2FF]">
                       {selectedPlaylistId === 'pl-liked-videos' ? 'Hide' : 'Open'}
                     </span>
                   </button>
                   {selectedPlaylistId === 'pl-liked-videos' && (
-                    <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+                    <div className="pt-2 border-t border-[#E2E8F0] dark:border-white/10 space-y-2">
                       {likedVideos.length > 0 && onPlayPlaylist && (
                         <div className="flex items-center gap-1.5 flex-wrap pb-1">
                           <button
@@ -1113,9 +1154,9 @@ export const YouTab: React.FC<YouTabProps> = ({
                           <button
                             type="button"
                             onClick={() => onPlayPlaylist(likedVideos.map((v) => v.id), { shuffle: true })}
-                            className="h-8 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#00D2FF] text-[11px] font-bold text-[#0F172A] inline-flex items-center gap-1"
+                            className="h-8 px-3 rounded-full bg-[#F8FAFC] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-[11px] font-bold text-[#0F172A] dark:text-white inline-flex items-center gap-1"
                           >
-                            <Shuffle className="w-3 h-3 text-[#0284C7]" />
+                            <Shuffle className="w-3 h-3 text-[#0284C7] dark:text-[#00D2FF]" />
                             <span>Shuffle</span>
                           </button>
                           <button
@@ -1129,8 +1170,8 @@ export const YouTab: React.FC<YouTabProps> = ({
                             }}
                             className={`h-8 px-3 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 ${
                               queueLoop
-                                ? 'bg-[#00D2FF]/15 border-[#00D2FF] text-[#0284C7]'
-                                : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]'
+                                ? 'bg-[#00D2FF]/15 border-[#00D2FF] text-[#0284C7] dark:text-[#00D2FF]'
+                                : 'bg-[#F8FAFC] dark:bg-white/5 border-[#E2E8F0] dark:border-white/10 text-[#0F172A] dark:text-white'
                             }`}
                           >
                             <Repeat className="w-3 h-3" />
@@ -1139,17 +1180,17 @@ export const YouTab: React.FC<YouTabProps> = ({
                         </div>
                       )}
                       {likedVideos.length === 0 ? (
-                        <p className="text-xs text-[#475569]">Videos and Shorts you like will appear here.</p>
+                        <p className="text-xs text-[#475569] dark:text-slate-400">Videos and Shorts you like will appear here.</p>
                       ) : (
                         likedVideos.map((v) => (
                           <button
                             key={v.id}
                             type="button"
                             onClick={() => openItem(v)}
-                            className="w-full flex items-center gap-2.5 text-left hover:bg-slate-50 p-1.5 rounded-lg"
+                            className="w-full flex items-center gap-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/5 p-1.5 rounded-lg"
                           >
                             <SmartImage src={v.thumbnailUrl} alt={v.title} className="w-16 aspect-video rounded object-cover shrink-0" />
-                            <span className="text-xs font-semibold text-[#0F172A] line-clamp-1">{v.title}</span>
+                            <span className="text-xs font-semibold text-[#0F172A] dark:text-white line-clamp-1">{v.title}</span>
                           </button>
                         ))
                       )}
@@ -1165,7 +1206,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                   return (
                     <div
                       key={pl.id}
-                      className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-3.5 space-y-2 text-[#0F172A]"
+                      className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-3.5 space-y-2 text-[#0F172A] dark:text-white"
                     >
                       <button
                         type="button"
@@ -1174,25 +1215,25 @@ export const YouTab: React.FC<YouTabProps> = ({
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           {isWatchLater && (
-                            <span className="w-9 h-9 rounded-xl bg-cyan-50 text-[#0284C7] flex items-center justify-center shrink-0">
+                            <span className="w-9 h-9 rounded-xl bg-cyan-50 dark:bg-cyan-500/15 text-[#0284C7] dark:text-[#00D2FF] flex items-center justify-center shrink-0">
                               <Clock className="w-4 h-4" />
                             </span>
                           )}
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-[#0F172A] truncate">
+                            <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
                               {isWatchLater ? `${tr.watchLater} 🕒` : pl.name}
                             </p>
-                            <p className="text-xs text-[#475569]">
+                            <p className="text-xs text-[#475569] dark:text-slate-400">
                               {plVideos.length} videos · {pl.visibility || 'Public 🌐'}
                             </p>
                           </div>
                         </div>
-                        <span className="text-xs font-bold text-[#0284C7] shrink-0">
+                        <span className="text-xs font-bold text-[#0284C7] dark:text-[#00D2FF] shrink-0">
                           {expanded ? 'Hide' : 'Open'}
                         </span>
                       </button>
                       {expanded && (
-                        <div className="pt-2 border-t border-[#E2E8F0] space-y-2">
+                        <div className="pt-2 border-t border-[#E2E8F0] dark:border-white/10 space-y-2">
                           {plVideos.length > 0 && onPlayPlaylist && (
                             <div className="flex items-center gap-1.5 flex-wrap pb-1">
                               <button
@@ -1206,9 +1247,9 @@ export const YouTab: React.FC<YouTabProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onPlayPlaylist(plVideos.map((v) => v.id), { shuffle: true })}
-                                className="h-8 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#00D2FF] text-[11px] font-bold text-[#0F172A] inline-flex items-center gap-1"
+                                className="h-8 px-3 rounded-full bg-[#F8FAFC] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-[11px] font-bold text-[#0F172A] dark:text-white inline-flex items-center gap-1"
                               >
-                                <Shuffle className="w-3 h-3 text-[#0284C7]" />
+                                <Shuffle className="w-3 h-3 text-[#0284C7] dark:text-[#00D2FF]" />
                                 <span>Shuffle</span>
                               </button>
                               <button
@@ -1222,8 +1263,8 @@ export const YouTab: React.FC<YouTabProps> = ({
                                 }}
                                 className={`h-8 px-3 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 ${
                                   queueLoop
-                                    ? 'bg-[#00D2FF]/15 border-[#00D2FF] text-[#0284C7]'
-                                    : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]'
+                                    ? 'bg-[#00D2FF]/15 border-[#00D2FF] text-[#0284C7] dark:text-[#00D2FF]'
+                                    : 'bg-[#F8FAFC] dark:bg-white/5 border-[#E2E8F0] dark:border-white/10 text-[#0F172A] dark:text-white'
                                 }`}
                               >
                                 <Repeat className="w-3 h-3" />
@@ -1232,17 +1273,17 @@ export const YouTab: React.FC<YouTabProps> = ({
                             </div>
                           )}
                           {plVideos.length === 0 ? (
-                            <p className="text-xs text-[#475569]">No videos saved in this playlist yet.</p>
+                            <p className="text-xs text-[#475569] dark:text-slate-400">No videos saved in this playlist yet.</p>
                           ) : (
                             plVideos.map((v) => (
                               <button
                                 key={v.id}
                                 type="button"
                                 onClick={() => openItem(v)}
-                                className="w-full flex items-center gap-2.5 text-left hover:bg-slate-50 p-1.5 rounded-lg"
+                                className="w-full flex items-center gap-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/5 p-1.5 rounded-lg"
                               >
                                 <SmartImage src={v.thumbnailUrl} alt={v.title} className="w-16 aspect-video rounded object-cover shrink-0" />
-                                <span className="text-xs font-semibold text-[#0F172A] line-clamp-1">{v.title}</span>
+                                <span className="text-xs font-semibold text-[#0F172A] dark:text-white line-clamp-1">{v.title}</span>
                               </button>
                             ))
                           )}
@@ -1266,7 +1307,7 @@ export const YouTab: React.FC<YouTabProps> = ({
               </div>
 
               {likedVideos.length === 0 ? (
-                <p className="text-xs text-[#475569] rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-5 text-center">
+                <p className="text-xs text-[#475569] dark:text-slate-400 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-5 text-center">
                   Tap Like 👍 on any Video or Vibe Short to save it here.
                 </p>
               ) : (
@@ -1278,10 +1319,10 @@ export const YouTab: React.FC<YouTabProps> = ({
                         key={v.id}
                         type="button"
                         onClick={() => openItem(v)}
-                        className="flex items-center gap-3 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] p-2.5 text-left text-[#0F172A] transition-colors"
+                        className="flex items-center gap-3 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] p-2.5 text-left text-[#0F172A] dark:text-white transition-colors"
                       >
                         <div
-                          className={`relative rounded-xl overflow-hidden bg-slate-100 shrink-0 ${
+                          className={`relative rounded-xl overflow-hidden bg-slate-100 dark:bg-black/40 shrink-0 ${
                             isShortItem ? 'w-14 aspect-[9/16]' : 'w-24 aspect-video'
                           }`}
                         >
@@ -1300,8 +1341,8 @@ export const YouTab: React.FC<YouTabProps> = ({
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-[#0F172A] line-clamp-2">{v.title}</p>
-                          <p className="text-[11px] text-[#475569] mt-0.5 truncate">
+                          <p className="text-xs font-bold text-[#0F172A] dark:text-white line-clamp-2">{v.title}</p>
+                          <p className="text-[11px] text-[#475569] dark:text-slate-400 mt-0.5 truncate">
                             {v.channelName} · {formatCompactCount(v.views)} views
                           </p>
                         </div>
@@ -1316,7 +1357,7 @@ export const YouTab: React.FC<YouTabProps> = ({
           {/* 6. Creator Dashboard, Analytics & PlayVibe Studio */}
           {activeSection === 'studio' && (
             <div className="space-y-4">
-              <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#111827] border border-[#E2E8F0] dark:border-white/10 p-4 sm:p-5 space-y-4 shadow-sm">
+              <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-4 sm:p-5 space-y-4 shadow-sm">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
                     <h2 className="text-base font-extrabold text-[#0F172A] dark:text-white flex items-center gap-2">
@@ -1353,25 +1394,25 @@ export const YouTab: React.FC<YouTabProps> = ({
 
                 {/* Analytics Metrics Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-3">
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-3">
                     <p className="text-[11px] font-bold text-[#475569] dark:text-slate-400">Total Views</p>
                     <p className="text-lg font-extrabold font-mono-tabular text-[#0F172A] dark:text-white mt-0.5">
                       {formatCompactCount(studioAnalytics.totalViews)}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-3">
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-3">
                     <p className="text-[11px] font-bold text-[#475569] dark:text-slate-400">Watch Time Hours</p>
                     <p className="text-lg font-extrabold font-mono-tabular text-[#0284C7] dark:text-[#00D2FF] mt-0.5">
                       {studioAnalytics.publicLongWatchHours.toLocaleString()} hrs
                     </p>
                   </div>
-                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-3">
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-3">
                     <p className="text-[11px] font-bold text-[#475569] dark:text-slate-400">Total Vibers</p>
                     <p className="text-lg font-extrabold font-mono-tabular text-purple-600 dark:text-purple-400 mt-0.5">
                       {formatCompactCount(studioAnalytics.subscribers)}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-3">
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-3">
                     <p className="text-[11px] font-bold text-[#475569] dark:text-slate-400">Vibe Boost ⚡ Earnings</p>
                     <p className="text-lg font-extrabold font-mono-tabular text-emerald-600 dark:text-emerald-400 mt-0.5">
                       ₹{studioAnalytics.creatorBoostBalance.toLocaleString()}
@@ -1407,7 +1448,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-4 text-center text-xs text-[#475569] dark:text-slate-400">
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-4 text-center text-xs text-[#475569] dark:text-slate-400">
                     {user
                       ? 'Upload your first Long Video or Vibe Short to see live performance analytics here.'
                       : 'Sign in with Google and upload a Video or Vibe Short to view your Creator Analytics.'}
@@ -1440,7 +1481,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                         return (
                           <div
                             key={v.id}
-                            className="flex flex-col gap-2 rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-2.5"
+                            className="flex flex-col gap-2 rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-2.5"
                           >
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                               <button
@@ -1640,7 +1681,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                         value={upiInput}
                         onChange={(e) => setUpiInput(e.target.value)}
                         placeholder="yourname@okaxis / 9876543210@ybl"
-                        className="flex-1 h-9 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#090D16] border border-[#CBD5E1] dark:border-white/15 text-xs text-[#0F172A] dark:text-white focus:outline-none focus:border-[#00D2FF]"
+                        className="flex-1 h-9 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#0B0C10] border border-[#CBD5E1] dark:border-white/15 text-xs text-[#0F172A] dark:text-white focus:outline-none focus:border-[#00D2FF]"
                       />
                       <button
                         type="submit"
@@ -1659,7 +1700,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                 </div>
 
                 {/* Partner Monetization Eligibility Tracker (Tier 1: 100 Vibers -> Tier 2: 500 Vibers + 1,000 Watch Hours or 50K Vibes Views) */}
-                <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E2E8F0] dark:border-white/10 p-3.5 space-y-3">
+                <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0B0C10] border border-[#E2E8F0] dark:border-white/10 p-3.5 space-y-3">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <Coins className="w-4 h-4 text-amber-500 shrink-0" />
@@ -1810,18 +1851,18 @@ export const YouTab: React.FC<YouTabProps> = ({
       )}
 
       {/* Clean Bottom Footer with Monetization, Copyright, Prohibited Rules, Disclaimer & Owner Credit */}
-      <footer className="rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-4 space-y-3 text-[#0F172A] shadow-sm">
+      <footer className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E2E8F0] dark:border-white/10 p-4 space-y-3 text-[#0F172A] dark:text-white shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Scale className="w-4 h-4 text-[#0284C7]" />
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A]">
+            <Scale className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#0F172A] dark:text-white">
               Legal &amp; Policies
             </h2>
           </div>
           <button
             type="button"
             onClick={() => onOpenPolicy('monetization')}
-            className="text-[11px] font-bold text-[#0284C7] hover:underline flex items-center gap-1"
+            className="text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] hover:underline flex items-center gap-1"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Legal Center</span>
@@ -1832,51 +1873,51 @@ export const YouTab: React.FC<YouTabProps> = ({
           <button
             type="button"
             onClick={() => onOpenPolicy('monetization')}
-            className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] transition-colors"
+            className="px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-slate-200 transition-colors"
           >
             Monetization Criteria
           </button>
           <button
             type="button"
             onClick={() => onOpenPolicy('dmca')}
-            className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] transition-colors"
+            className="px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-slate-200 transition-colors"
           >
             {tr.copyright}
           </button>
           <button
             type="button"
             onClick={() => onOpenPolicy('prohibited')}
-            className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] transition-colors"
+            className="px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-slate-200 transition-colors"
           >
             Prohibited Content
           </button>
           <button
             type="button"
             onClick={() => onOpenPolicy('disclaimer')}
-            className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] transition-colors"
+            className="px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-slate-200 transition-colors"
           >
             Disclaimer
           </button>
           <button
             type="button"
             onClick={() => onOpenPolicy('terms')}
-            className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] transition-colors"
+            className="px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-slate-200 transition-colors"
           >
             {tr.terms}
           </button>
           <button
             type="button"
             onClick={() => onOpenPolicy('privacy')}
-            className="px-3 py-2 rounded-xl bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] transition-colors"
+            className="px-3 py-2 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/10 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-slate-200 transition-colors"
           >
             {tr.privacy}
           </button>
         </div>
 
-        <p className="pt-2 border-t border-[#E2E8F0] text-center text-xs font-bold text-[#475569]">
+        <p className="pt-2 border-t border-[#E2E8F0] dark:border-white/10 text-center text-xs font-bold text-[#475569] dark:text-slate-400">
           Owner: Sharat Kumar • PlayVibe{' '}
-          <span className="ml-1 font-mono-tabular text-[11px] font-semibold text-[#64748B]">
-            v2.5
+          <span className="ml-1 font-mono-tabular text-[11px] font-semibold text-[#64748B] dark:text-slate-500">
+            v3.0
           </span>
         </p>
       </footer>

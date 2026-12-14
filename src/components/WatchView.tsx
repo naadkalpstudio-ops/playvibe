@@ -806,6 +806,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const healAttemptRef = useRef<number>(0);
   const isHealedWebmRef = useRef<boolean>(false);
   const stallGuardRef = useRef<number | null>(null);
+  const pendingResumeRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  );
   const [offlineBufferReady, setOfflineBufferReady] = useState(false);
   const offlineBlobUrlRef = useRef<string | null>(null);
 
@@ -1274,6 +1278,22 @@ export const WatchView: React.FC<WatchViewProps> = ({
     setCommentsOpen(initialCommentsOpen);
   }, [initialCommentsOpen, video.id]);
 
+  const capturePlaybackForSrcSwap = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (Number.isFinite(el.currentTime) && el.currentTime > 0) {
+      pendingResumeRef.current = {
+        time: el.currentTime,
+        shouldPlay: !userPausedRef.current && !el.paused,
+      };
+    } else if (!pendingResumeRef.current && startAtSec && startAtSec > 0) {
+      pendingResumeRef.current = {
+        time: startAtSec,
+        shouldPlay: !userPausedRef.current,
+      };
+    }
+  };
+
   const healVideoPlayback = async () => {
     if (isHealedWebmRef.current) return;
     const attempt = healAttemptRef.current;
@@ -1283,11 +1303,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
       !video.isShort &&
       video.type === 'long' &&
       video.videoUrl &&
-      !(activeVideoSrc || '').startsWith('blob:') &&
-      (typeof navigator !== 'undefined' && navigator.onLine === false)
+      !(activeVideoSrc || '').startsWith('blob:')
     ) {
       const bufferedBlob = await getOfflineBufferedVideoBlobUrl(video.videoUrl);
       if (bufferedBlob) {
+        capturePlaybackForSrcSwap();
         if (offlineBlobUrlRef.current && offlineBlobUrlRef.current !== bufferedBlob) {
           URL.revokeObjectURL(offlineBlobUrlRef.current);
         }
@@ -1301,20 +1321,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
     if (attempt < 2 && !(activeVideoSrc || '').startsWith('blob:')) {
       const nextMp4 = getNextBackupMp4(activeVideoSrc || '');
       if (nextMp4 && nextMp4 !== activeVideoSrc) {
+        capturePlaybackForSrcSwap();
         setActiveVideoSrc(nextMp4);
-        return;
-      }
-    }
-
-    if (!video.isShort && video.type === 'long' && video.videoUrl && !(activeVideoSrc || '').startsWith('blob:')) {
-      const bufferedBlob = await getOfflineBufferedVideoBlobUrl(video.videoUrl);
-      if (bufferedBlob) {
-        if (offlineBlobUrlRef.current && offlineBlobUrlRef.current !== bufferedBlob) {
-          URL.revokeObjectURL(offlineBlobUrlRef.current);
-        }
-        offlineBlobUrlRef.current = bufferedBlob;
-        setOfflineBufferReady(true);
-        setActiveVideoSrc(bufferedBlob);
         return;
       }
     }
@@ -1369,6 +1377,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         const blobUrl = await getOfflineBufferedVideoBlobUrl(cleanUrl);
         if (!cancelled && blobUrl) {
           if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
+          capturePlaybackForSrcSwap();
           offlineBlobUrlRef.current = blobUrl;
           setActiveVideoSrc(blobUrl);
         } else if (blobUrl) {
@@ -1388,11 +1397,14 @@ export const WatchView: React.FC<WatchViewProps> = ({
     void checkAndPrefetch();
 
     const handleOfflineSwitch = () => {
+      setIsOnline(false);
       void (async () => {
         const el = videoRef.current;
         if (!el || (el.src && el.src.startsWith('blob:'))) return;
         const blobUrl = await getOfflineBufferedVideoBlobUrl(cleanUrl);
         if (!cancelled && blobUrl) {
+          if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
+          capturePlaybackForSrcSwap();
           offlineBlobUrlRef.current = blobUrl;
           setOfflineBufferReady(true);
           setActiveVideoSrc(blobUrl);
@@ -1401,12 +1413,17 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
       })();
     };
+    const handleOnlineRecover = () => {
+      setIsOnline(true);
+    };
     window.addEventListener('offline', handleOfflineSwitch);
+    window.addEventListener('online', handleOnlineRecover);
 
     return () => {
       cancelled = true;
       window.removeEventListener('pv-offline-buffer-ready', handleBufferReady);
       window.removeEventListener('offline', handleOfflineSwitch);
+      window.removeEventListener('online', handleOnlineRecover);
       if (offlineBlobUrlRef.current) {
         URL.revokeObjectURL(offlineBlobUrlRef.current);
         offlineBlobUrlRef.current = null;
@@ -1421,6 +1438,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
     playAccumSecRef.current = 0;
     watchSecAccumRef.current = 0;
     prevMediaTimeRef.current = startAtSec || 0;
+    pendingResumeRef.current = null;
     healAttemptRef.current = 0;
     isHealedWebmRef.current = false;
     userPausedRef.current = Boolean(initialPaused);
@@ -1439,12 +1457,20 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
     if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
     if (!video.youtubeId && !(video.videoUrl || '').startsWith('blob:')) {
-      stallGuardRef.current = window.setTimeout(() => {
-        const currentEl = videoRef.current;
-        if (currentEl && currentEl.readyState < 2 && !isHealedWebmRef.current) {
-          healVideoPlayback();
-        }
-      }, 4500);
+      const scheduleStallCheck = (delayMs: number, allowLoadingGrace: boolean) => {
+        stallGuardRef.current = window.setTimeout(() => {
+          const currentEl = videoRef.current;
+          if (!currentEl || currentEl.readyState >= 2 || isHealedWebmRef.current) return;
+          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+          if (allowLoadingGrace && !offlineNow && currentEl.networkState === HTMLMediaElement.NETWORK_LOADING) {
+            scheduleStallCheck(7500, false);
+            return;
+          }
+          void healVideoPlayback();
+        }, delayMs);
+      };
+      const initialDelay = typeof navigator !== 'undefined' && navigator.onLine === false ? 2000 : 9000;
+      scheduleStallCheck(initialDelay, true);
     }
 
     const el = videoRef.current;
@@ -2439,7 +2465,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   const likeCount = video.likes + (isLiked ? 1 : 0);
   const fireCount = (video.fires || 0) + (isFired ? 1 : 0);
-  const liveViberCount = (channelFollowers ?? 250000) + (isVibing ? 1 : 0);
+  const liveViberCount = (channelFollowers ?? 0) + (isVibing ? 1 : 0);
   const isVibeBoostUnlocked = liveViberCount >= MONETIZATION_TARGETS.VIBE_BOOST_VIBERS;
   const isVipMember = safeArray<string>(reactions?.vipChannels).includes(video.channelId);
   const isAdFreeVip = safeArray<string>(reactions?.vipChannels).length > 0;
@@ -2593,20 +2619,36 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const isCssLandscapeRotated = fullscreenMode === 'landscape' && isPortraitViewport;
   const isAnyFullscreen = fullscreenMode !== 'none';
 
-  const seekProgressFromPointer = (clientX: number, clientY: number) => {
+  const seekAnchorRef = useRef<{ startCoord: number; startRatio: number } | null>(null);
+  const didDragSeekRef = useRef(false);
+
+  const seekProgressFromPointer = (clientX: number, clientY: number, isMove = false) => {
     const track = progressTrackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
-    let ratio = 0;
-    if (isCssLandscapeRotated) {
-      if (rect.height <= 0) return;
-      ratio = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-    } else {
-      if (rect.width <= 0) return;
-      ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    }
+    const coord = isCssLandscapeRotated ? clientY : clientX;
+    const size = isCssLandscapeRotated ? rect.height : rect.width;
+    const startEdge = isCssLandscapeRotated ? rect.top : rect.left;
+    if (size <= 0) return;
+
     const el = videoRef.current;
-    const targetDur = el?.duration && isFinite(el.duration) ? el.duration : duration || 18;
+    const targetDur = el?.duration && isFinite(el.duration) && el.duration > 0 ? el.duration : duration || 18;
+    const currentRatio = Math.min(1, Math.max(0, currentTime / targetDur));
+
+    let ratio = Math.min(1, Math.max(0, (coord - startEdge) / size));
+    if (isMove && seekAnchorRef.current) {
+      const delta = coord - seekAnchorRef.current.startCoord;
+      if (Math.abs(delta) >= 3) {
+        didDragSeekRef.current = true;
+      }
+      ratio = Math.min(
+        1,
+        Math.max(0, seekAnchorRef.current.startRatio + (delta / size) * 0.35)
+      );
+    } else if (!isMove && !didDragSeekRef.current) {
+      ratio = Math.min(1, Math.max(0, currentRatio + (ratio - currentRatio) * 0.35));
+    }
+
     const targetSec = ratio * targetDur;
     setCurrentTime(targetSec);
     if (el) {
@@ -3805,7 +3847,17 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   }
                   setDuration(el.duration || video.durationSec || 18);
                   el.playbackRate = isHoldBoostRef.current ? 2.0 : playbackRate;
-                  if (startAtSec && startAtSec > 0 && el.currentTime < 1) {
+                  const resumeState = pendingResumeRef.current;
+                  if (resumeState) {
+                    pendingResumeRef.current = null;
+                    if (resumeState.time > 0) {
+                      const maxSeek = el.duration && isFinite(el.duration) ? Math.max(0, el.duration - 0.5) : resumeState.time;
+                      el.currentTime = Math.min(resumeState.time, maxSeek);
+                    }
+                    if (resumeState.shouldPlay && !userPausedRef.current) {
+                      el.play().catch(() => {});
+                    }
+                  } else if (startAtSec && startAtSec > 0 && el.currentTime < 1) {
                     el.currentTime = Math.min(startAtSec, Math.max(0, (el.duration || startAtSec) - 1));
                   }
                 }}
@@ -4310,9 +4362,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
               )}
 
               {/* Subtle Offline Buffer Active Status Pill for Cached Long Videos */}
-              {!isMiniMode && offlineBufferReady && !video.isShort && !controlsVisible && playerMode !== 'audio' && (
+              {!isMiniMode && offlineBufferReady && !video.isShort && playerMode !== 'audio' && (!isOnline || !controlsVisible) && (
                 <div
-                  className="absolute top-3 left-3 z-25 pointer-events-none px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm border border-emerald-400/35 text-[10px] font-bold text-emerald-300 flex items-center gap-1 shadow"
+                  className="absolute top-3 left-3 z-25 pointer-events-none px-2.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-emerald-400/45 text-[10px] font-bold text-emerald-300 flex items-center gap-1 shadow"
                   aria-label="Offline Buffer Active"
                 >
                   <Check className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -4647,17 +4699,25 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       } catch {
                         // ignore synthetic or unsupported pointer capture
                       }
+                      const targetDur = duration && isFinite(duration) && duration > 0 ? duration : 18;
+                      const startRatio = Math.min(1, Math.max(0, currentTime / targetDur));
+                      didDragSeekRef.current = false;
+                      seekAnchorRef.current = {
+                        startCoord: isCssLandscapeRotated ? e.clientY : e.clientX,
+                        startRatio,
+                      };
                       setIsDraggingProgress(true);
                       triggerScrubNeonStart();
-                      seekProgressFromPointer(e.clientX, e.clientY);
                     }}
                     onPointerMove={(e) => {
                       if (!isDraggingProgress) return;
-                      seekProgressFromPointer(e.clientX, e.clientY);
+                      seekProgressFromPointer(e.clientX, e.clientY, true);
                     }}
                     onPointerUp={(e) => {
                       if (!isDraggingProgress) return;
-                      seekProgressFromPointer(e.clientX, e.clientY);
+                      seekProgressFromPointer(e.clientX, e.clientY, didDragSeekRef.current);
+                      seekAnchorRef.current = null;
+                      didDragSeekRef.current = false;
                       setIsDraggingProgress(false);
                       scheduleScrubNeonFade();
                       try {
@@ -4669,6 +4729,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       }
                     }}
                     onPointerCancel={() => {
+                      seekAnchorRef.current = null;
+                      didDragSeekRef.current = false;
                       setIsDraggingProgress(false);
                       scheduleScrubNeonFade();
                     }}

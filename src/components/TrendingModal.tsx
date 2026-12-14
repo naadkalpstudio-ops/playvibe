@@ -148,7 +148,14 @@ export const TrendingModal: React.FC<TrendingModalProps> = ({ open, videos, onSe
         </div>
 
         <div className="p-4 overflow-y-auto space-y-2.5 bg-[#F8FAFC] dark:bg-[#090D16]">
-          {ranked.map((item, idx) => (
+          {ranked.length === 0 ? (
+            <div className="p-8 text-center rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] border border-[#E2E8F0] dark:border-white/10">
+              <p className="text-sm font-bold text-[#0F172A] dark:text-white">No trending videos yet</p>
+              <p className="text-xs text-[#475569] dark:text-slate-400 mt-1">
+                Uploaded public videos will appear here once creators publish.
+              </p>
+            </div>
+          ) : ranked.map((item, idx) => (
             <button
               key={item.id}
               type="button"

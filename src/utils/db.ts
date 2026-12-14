@@ -718,12 +718,12 @@ export function subscribePlayVibeSync(
 export function getTheme(): 'dark' | 'light' {
   try {
     const val = localStorage.getItem(KEYS.THEME);
-    if (val === 'dark') return 'dark';
-    if (!val) localStorage.setItem(KEYS.THEME, 'light');
+    if (val === 'light') return 'light';
+    if (!val) localStorage.setItem(KEYS.THEME, 'dark');
   } catch {
     // ignore storage restrictions
   }
-  return 'light';
+  return 'dark';
 }
 
 export function applyTheme(theme: 'dark' | 'light'): void {
@@ -741,9 +741,9 @@ export function applyTheme(theme: 'dark' | 'light'): void {
     document.body.style.color = '#0F0F0F';
   } else {
     root.classList.add('dark');
-    root.style.backgroundColor = '#090D16';
+    root.style.backgroundColor = '#0B0C10';
     root.style.color = '#FFFFFF';
-    document.body.style.backgroundColor = '#090D16';
+    document.body.style.backgroundColor = '#0B0C10';
     document.body.style.color = '#FFFFFF';
   }
 }
@@ -825,6 +825,16 @@ export const saveUser = (u: UserSession | null) => {
     void idbSetState('signed_out', '0');
   }
   emitPlayVibeSync('user', u?.id);
+};
+
+export const clearExplicitSignOutFlag = (): void => {
+  try {
+    localStorage.removeItem(KEYS.SIGNED_OUT);
+    localStorage.removeItem(BACKUP_KEYS.SIGNED_OUT);
+  } catch {
+    // ignore
+  }
+  void idbSetState('signed_out', '0');
 };
 
 export const wasExplicitlySignedOut = (): boolean => {
@@ -909,6 +919,139 @@ export const saveUserVideos = (videos: VideoItem[], userId?: string) => {
   );
   emitPlayVibeSync('videos', scope);
 };
+
+export function migrateScopedUserData(fromUserId: string | undefined, toUserId: string): void {
+  const fromScope = getUserScope(fromUserId);
+  const toScope = getUserScope(toUserId);
+  if (!toUserId || fromScope === toScope) return;
+
+  // 1. User Videos
+  const fromVideos = loadUserVideos(fromScope);
+  if (fromVideos.length > 0) {
+    const toVideos = loadUserVideos(toScope);
+    const seenIds = new Set(toVideos.map((v) => v.id));
+    const mergedVideos = [
+      ...toVideos,
+      ...fromVideos
+        .filter((v) => !seenIds.has(v.id))
+        .map((v) => ({
+          ...v,
+          channelId: v.channelId === fromScope ? toScope : v.channelId,
+          ownerId: v.ownerId === fromScope || !v.ownerId ? toScope : v.ownerId,
+          creatorUid: v.creatorUid === fromScope || !v.creatorUid ? toScope : v.creatorUid,
+        })),
+    ];
+    saveUserVideos(mergedVideos, toScope);
+  }
+
+  // 2. Reactions
+  const fromReac = loadReactions(fromScope);
+  const toReac = loadReactions(toScope);
+  const uniq = (a?: string[], b?: string[]) => Array.from(new Set([...safeArray(a), ...safeArray(b)]));
+  const hasFromReactions =
+    fromReac.likedIds.length > 0 ||
+    fromReac.dislikedIds.length > 0 ||
+    fromReac.firedIds.length > 0 ||
+    fromReac.vibingChannels.length > 0 ||
+    fromReac.watchHistory.length > 0 ||
+    fromReac.downloadedIds.length > 0;
+  if (hasFromReactions) {
+    const historyMap = new Map<string, ReactionsState['watchHistory'][number]>();
+    [...fromReac.watchHistory, ...toReac.watchHistory].forEach((h) => {
+      if (!h?.videoId) return;
+      const existing = historyMap.get(h.videoId);
+      if (!existing || h.updatedAt > existing.updatedAt) historyMap.set(h.videoId, h);
+    });
+    saveReactions(
+      {
+        ...toReac,
+        likedIds: uniq(toReac.likedIds, fromReac.likedIds),
+        dislikedIds: uniq(toReac.dislikedIds, fromReac.dislikedIds),
+        firedIds: uniq(toReac.firedIds, fromReac.firedIds),
+        vibingChannels: uniq(toReac.vibingChannels, fromReac.vibingChannels),
+        hiddenVideoIds: uniq(toReac.hiddenVideoIds, fromReac.hiddenVideoIds),
+        mutedCreators: uniq(toReac.mutedCreators, fromReac.mutedCreators),
+        alertPrefs: { ...fromReac.alertPrefs, ...toReac.alertPrefs },
+        watchHistory: Array.from(historyMap.values())
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 30),
+        downloadedIds: uniq(toReac.downloadedIds, fromReac.downloadedIds),
+        reportedIds: uniq(toReac.reportedIds, fromReac.reportedIds),
+        vibedPostIds: uniq(toReac.vibedPostIds, fromReac.vibedPostIds),
+        cheeredPostIds: uniq(toReac.cheeredPostIds, fromReac.cheeredPostIds),
+        vipChannels: uniq(toReac.vipChannels, fromReac.vipChannels),
+        votedPollPosts: { ...(fromReac.votedPollPosts || {}), ...(toReac.votedPollPosts || {}) },
+        votedVideoPolls: { ...(fromReac.votedVideoPolls || {}), ...(toReac.votedVideoPolls || {}) },
+      },
+      toScope
+    );
+  }
+
+  // 3. Playlists
+  if (hasLocalStorageKey(scopedKey(KEYS.PLAYLISTS, fromScope))) {
+    const fromPls = loadPlaylists(fromScope);
+    const toPls = loadPlaylists(toScope);
+    const mergedPls = toPls.map((tpl) => {
+      const match = fromPls.find((fpl) => fpl.id === tpl.id);
+      if (!match) return tpl;
+      return {
+        ...tpl,
+        videoIds: uniq(tpl.videoIds, match.videoIds),
+      };
+    });
+    const toPlIds = new Set(mergedPls.map((p) => p.id));
+    fromPls.forEach((fpl) => {
+      if (!toPlIds.has(fpl.id)) mergedPls.push(fpl);
+    });
+    savePlaylists(mergedPls, toScope);
+  }
+
+  // 4. Monetization / Payout Settings
+  if (hasLocalStorageKey(scopedKey(KEYS.MONETIZATION, fromScope))) {
+    const fromPay = loadPayoutSettings(fromScope);
+    const toPay = loadPayoutSettings(toScope);
+    savePayoutSettings(
+      {
+        upiId: toPay.upiId || fromPay.upiId,
+        bankAccount: toPay.bankAccount || fromPay.bankAccount,
+        ifscCode: toPay.ifscCode || fromPay.ifscCode,
+        accountHolder: toPay.accountHolder || fromPay.accountHolder,
+        totalWithdrawn: Math.max(toPay.totalWithdrawn || 0, fromPay.totalWithdrawn || 0),
+      },
+      toScope
+    );
+  }
+
+  // 5. Live Metrics
+  if (hasLocalStorageKey(scopedKey(KEYS.LIVE_METRICS, fromScope))) {
+    const fromM = loadLiveMetrics(fromScope);
+    const toM = loadLiveMetrics(toScope);
+    if (!hasLocalStorageKey(scopedKey(KEYS.LIVE_METRICS, toScope))) {
+      saveLiveMetrics(fromM, toScope);
+    } else {
+      saveLiveMetrics(
+        {
+          viewIncrements: { ...fromM.viewIncrements, ...toM.viewIncrements },
+          watchSecondsByVideo: { ...fromM.watchSecondsByVideo, ...toM.watchSecondsByVideo },
+          viberDeltas: { ...fromM.viberDeltas, ...toM.viberDeltas },
+          cheerRevenueByVideo: { ...fromM.cheerRevenueByVideo, ...toM.cheerRevenueByVideo },
+          totalCheerRevenue: Math.max(toM.totalCheerRevenue || 0, fromM.totalCheerRevenue || 0),
+          boostEarningsByChannel: { ...fromM.boostEarningsByChannel, ...toM.boostEarningsByChannel },
+          videoPollVotes: { ...fromM.videoPollVotes, ...toM.videoPollVotes },
+        },
+        toScope
+      );
+    }
+  }
+
+  // 6. Offline Downloads metadata
+  const fromDl = loadOfflineDownloads(fromScope);
+  if (fromDl.length > 0) {
+    const toDl = loadOfflineDownloads(toScope);
+    const seenDl = new Set(toDl.map((d) => d.id));
+    saveOfflineDownloads(toScope, [...toDl, ...fromDl.filter((d) => !seenDl.has(d.id))]);
+  }
+}
 
 export const loadVibePosts = (fallback: VibePostItem[] = []): VibePostItem[] => {
   let hasStored = false;

@@ -3,7 +3,6 @@ import {
   BadgeCheck,
   Bookmark,
   MessageCircle,
-  Mic,
   MoreVertical,
   Sparkles,
   ThumbsUp,
@@ -26,9 +25,8 @@ import {
   ReactionsState,
   VideoItem,
 } from '../types';
-import { formatCompactCount, formatRelativeTime, safeArray } from '../utils/db';
+import { formatCompactCount, formatRelativeTime, formatTimeSec, safeArray } from '../utils/db';
 import { AdSlotContainer } from './AdSlotContainer';
-import { DurationPill } from './DurationPill';
 import { SmartImage } from './SmartImage';
 import { VibeButtonWithSheet } from './VibeButtonWithSheet';
 import { VideoActionSheet } from './VideoActionSheet';
@@ -172,7 +170,7 @@ interface VideoCardProps {
   hideFeedBadges?: boolean;
   tr: TranslationMap;
   onEnterCenter: (id: string) => void;
-  onClick: () => void;
+  onClick: (startAtSec?: number) => void;
   onOpenChannel: () => void;
   onLike: () => void;
   onComment: () => void;
@@ -210,6 +208,8 @@ function resolveCompactFeedBadge(video: VideoItem): {
   return null;
 }
 
+const SCRUB_DAMPING = 0.35;
+
 const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
   video,
   isPreviewActive,
@@ -228,7 +228,12 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
   progressSec,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
+  const dragAnchorRef = useRef<{ startX: number; startRatio: number } | null>(null);
+  const didDragScrubRef = useRef(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [scrubRatio, setScrubRatio] = useState<number | null>(null);
+  const [isDraggingLine, setIsDraggingLine] = useState(false);
+  const [scrollAmbientRatio, setScrollAmbientRatio] = useState(0);
 
   useEffect(() => {
     const el = cardRef.current;
@@ -259,8 +264,46 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
     return () => window.clearTimeout(timer);
   }, [isPreviewActive, dataSaver, video.youtubeId]);
 
-  const progressPct =
-    progressSec && video.durationSec > 0 ? Math.min(100, Math.round((progressSec / video.durationSec) * 100)) : 0;
+  useEffect(() => {
+    if (progressSec && progressSec > 0) return;
+    let rafId = 0;
+    const updateScrollLine = () => {
+      rafId = 0;
+      const el = cardRef.current;
+      if (!el || typeof window === 'undefined') return;
+      const rect = el.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      const raw = (vh - rect.top) / (vh + Math.max(1, rect.height));
+      const clamped = Math.min(1, Math.max(0, raw));
+      setScrollAmbientRatio(Number((clamped * SCRUB_DAMPING).toFixed(4)));
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(updateScrollLine);
+    };
+    updateScrollLine();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [progressSec]);
+
+  const savedRatio =
+    progressSec && video.durationSec > 0
+      ? Math.min(1, Math.max(0, progressSec / video.durationSec))
+      : 0;
+  const activeRatio = scrubRatio !== null ? scrubRatio : savedRatio > 0 ? savedRatio : scrollAmbientRatio;
+  const displayPct = Math.min(100, Math.max(0, activeRatio * 100));
+  const durationSec = Math.max(0, Number(video.durationSec) || 0);
+  const durationText =
+    video.durationLabel || (durationSec > 0 ? formatTimeSec(durationSec) : '0:00');
+  const scrubbedSec = durationSec > 0 ? Math.round(activeRatio * durationSec) : 0;
+
+  const handleOpenCard = () => {
+    const startSec =
+      scrubRatio !== null && durationSec > 0 ? Math.round(scrubRatio * durationSec) : undefined;
+    onClick(startSec);
+  };
 
   return (
     <article
@@ -282,9 +325,13 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
         e.currentTarget.style.removeProperty('--pv-rx');
         e.currentTarget.style.removeProperty('--pv-ry');
       }}
-      className="group rounded-2xl overflow-hidden bg-[#FFFFFF]/90 dark:bg-[#151932]/82 backdrop-blur-md pv-card-border pv-3d-card"
+      className="group rounded-2xl overflow-hidden bg-[#FFFFFF]/92 dark:bg-[#12131A]/95 backdrop-blur-md pv-card-border pv-3d-card"
     >
-      <div onClick={onClick} className="relative aspect-video w-full bg-[#0D1021] overflow-hidden cursor-pointer">
+      {/* 16:9 Clean Video Frame */}
+      <div
+        onClick={handleOpenCard}
+        className="relative aspect-video w-full bg-[#0B0C10] overflow-hidden cursor-pointer"
+      >
         <SmartImage
           src={video.thumbnailUrl}
           alt={video.title}
@@ -307,20 +354,14 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
           />
         )}
 
-        <DurationPill
-          durationSec={video.durationSec}
-          label={video.durationLabel}
-          isLive={video.isLive}
-          className="absolute bottom-2 right-2"
-        />
-
-        {video.location && (
+        {video.location && !previewPlaying && (
           <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-[10px] font-semibold text-white max-w-[65%] truncate">
             📍 {video.location}
           </div>
         )}
 
-        {!hideFeedBadges && (() => {
+        {/* Auto-hiding AI / KIDS / Category badge (hides immediately when video plays) */}
+        {!hideFeedBadges && !previewPlaying && (() => {
           const badge = resolveCompactFeedBadge(video);
           return (
             <>
@@ -344,100 +385,210 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
             </>
           );
         })()}
-
-        {progressPct > 0 && (
-          <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
-            <div className="h-full pv-gradient-bg" style={{ width: `${progressPct}%` }} />
-          </div>
-        )}
       </div>
 
-      {/* Card Body + 4-Icon Quick-Action Footer */}
-      <div className="p-3 space-y-2.5">
-        <div className="flex items-start gap-2.5">
-          <button
-            type="button"
-            onClick={onOpenChannel}
-            className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-cyan-400/40"
-            aria-label={`Open ${video.channelName}`}
-          >
-            <SmartImage src={video.channelAvatar} alt={video.channelName} className="w-full h-full object-cover" />
-          </button>
-
-          <div className="min-w-0 flex-1">
-            <h3
-              onClick={onClick}
-              className="text-[14px] font-bold leading-snug text-slate-900 dark:text-slate-100 line-clamp-2 cursor-pointer group-hover:text-[#00D2FF] transition-colors"
-            >
-              {video.title}
-            </h3>
-            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap">
-              <button
-                type="button"
-                onClick={onOpenChannel}
-                className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300 hover:text-[#00D2FF]"
+      {/* Below-Frame 3px Progress Line with Soft Subtle Glowing Dot + Duration on Right */}
+      <div className="px-3 pt-2.5 pb-1 flex items-center gap-2.5">
+        <div
+          role="slider"
+          aria-label={`Scrub progress for ${video.title}`}
+          aria-valuemin={0}
+          aria-valuemax={durationSec || 100}
+          aria-valuenow={scrubbedSec}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore unsupported pointer capture
+            }
+            didDragScrubRef.current = false;
+            dragAnchorRef.current = { startX: e.clientX, startRatio: activeRatio };
+            setIsDraggingLine(true);
+          }}
+          onPointerMove={(e) => {
+            if (!dragAnchorRef.current) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const dx = e.clientX - dragAnchorRef.current.startX;
+            if (Math.abs(dx) >= 3) {
+              didDragScrubRef.current = true;
+            }
+            const nextRatio = Math.min(
+              1,
+              Math.max(0, dragAnchorRef.current.startRatio + (dx / rect.width) * SCRUB_DAMPING)
+            );
+            setScrubRatio(nextRatio);
+          }}
+          onPointerUp={(e) => {
+            if (dragAnchorRef.current) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const dx = e.clientX - dragAnchorRef.current.startX;
+              if (!didDragScrubRef.current && rect.width > 0) {
+                const targetRatio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                const nudged = Math.min(
+                  1,
+                  Math.max(0, activeRatio + (targetRatio - activeRatio) * SCRUB_DAMPING)
+                );
+                setScrubRatio(nudged);
+              } else if (rect.width > 0) {
+                const nextRatio = Math.min(
+                  1,
+                  Math.max(0, dragAnchorRef.current.startRatio + (dx / rect.width) * SCRUB_DAMPING)
+                );
+                setScrubRatio(nextRatio);
+              }
+            }
+            dragAnchorRef.current = null;
+            setIsDraggingLine(false);
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // ignore
+            }
+          }}
+          onPointerCancel={() => {
+            dragAnchorRef.current = null;
+            setIsDraggingLine(false);
+          }}
+          onWheel={(e) => {
+            const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+            if (!delta) return;
+            const step = (delta / 360) * SCRUB_DAMPING;
+            setScrubRatio((prev) => {
+              const base = prev !== null ? prev : activeRatio;
+              return Math.min(1, Math.max(0, base + step));
+            });
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+          }}
+          style={{ touchAction: 'none' }}
+          className="flex-1 py-2 -my-2 cursor-pointer touch-none select-none flex items-center"
+        >
+          <div className="relative w-full h-[3px] rounded-full bg-slate-200 dark:bg-white/15">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#00D2FF] via-[#38BDF8] to-[#8B5CF6] transition-[width] duration-75"
+              style={{ width: `${displayPct}%` }}
+            />
+            {isDraggingLine && durationSec > 0 && (
+              <div
+                style={{ left: `${Math.min(92, Math.max(8, displayPct))}%` }}
+                className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[#0B0C10]/90 border border-[#00D2FF]/60 text-[10px] font-mono-tabular font-bold text-white whitespace-nowrap pointer-events-none shadow-md"
               >
-                <span>@{video.channelHandle}</span>
-                {video.channelVerified && <BadgeCheck className="w-3.5 h-3.5 text-[#00D2FF] shrink-0" />}
-              </button>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-tabular">{formatCompactCount(video.views)} {tr.viewsLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span>{formatRelativeTime(video.uploadedAtMs, video.publishedAt)}</span>
-            </div>
+                {formatTimeSec(scrubbedSec)}
+              </div>
+            )}
+            <span
+              aria-hidden="true"
+              style={{ left: `${displayPct}%` }}
+              className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full pointer-events-none transition-all duration-150 bg-[#00D2FF] ring-2 ring-white/90 dark:ring-[#0B0C10] ${
+                isDraggingLine
+                  ? 'w-3 h-3 shadow-[0_0_12px_rgba(0,210,255,0.85)]'
+                  : 'w-2 h-2 shadow-[0_0_8px_rgba(0,210,255,0.65)]'
+              }`}
+            />
           </div>
         </div>
 
-        {/* Clean Horizontal 4-Icon Action Bar on Right Side of Card */}
-        <div className="flex items-center justify-end gap-1 pt-1 border-t border-[#E5E7EB] dark:border-white/5">
-          <button
-            type="button"
-            onClick={onLike}
-            className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
-              isLiked
-                ? 'bg-[#00D2FF]/15 text-[#00D2FF]'
-                : 'text-slate-500 dark:text-slate-300 hover:bg-white/10'
-            }`}
-            aria-label={tr.like}
-            title={tr.like}
-          >
-            <ThumbsUp className={`w-4 h-4 ${isLiked ? 'fill-[#00D2FF]/30' : ''}`} />
-            <span className="font-mono-tabular text-[11px]">{formatCompactCount(video.likes + (isLiked ? 1 : 0))}</span>
-          </button>
+        {video.isLive ? (
+          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold font-mono-tabular tracking-wide shrink-0">
+            LIVE
+          </span>
+        ) : (
+          <span className="text-[11px] font-mono-tabular font-bold text-slate-600 dark:text-slate-300 shrink-0">
+            {isDraggingLine && durationSec > 0 ? `${formatTimeSec(scrubbedSec)} / ${durationText}` : durationText}
+          </span>
+        )}
+      </div>
 
-          <button
-            type="button"
-            onClick={onComment}
-            className="h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-300 hover:bg-white/10 transition-colors"
-            aria-label={tr.comments}
-            title={tr.comment}
-          >
-            <MessageCircle className="w-4 h-4" />
-          </button>
+      {/* Below Line: 2-Line Bold Title + Creator Row (Left: Avatar, @handle, views/time; Right: Like, Comment, Save, ⋮) */}
+      <div className="px-3 pb-3 pt-1 space-y-2">
+        <h3
+          onClick={handleOpenCard}
+          className="text-[14px] font-bold leading-snug text-slate-900 dark:text-slate-100 line-clamp-2 cursor-pointer group-hover:text-[#00D2FF] transition-colors"
+        >
+          {video.title}
+        </h3>
 
-          <button
-            type="button"
-            onClick={onSave}
-            className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
-              isSaved
-                ? 'bg-purple-500/20 text-[#00D2FF]'
-                : 'text-slate-500 dark:text-slate-300 hover:bg-white/10'
-            }`}
-            aria-label={isSaved ? tr.saved : tr.save}
-            title={isSaved ? tr.saved : tr.save}
-          >
-            <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-[#00D2FF]' : ''}`} />
-          </button>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onOpenChannel}
+              className="w-8 h-8 rounded-full overflow-hidden shrink-0 ring-1 ring-cyan-400/40"
+              aria-label={`Open ${video.channelName}`}
+            >
+              <SmartImage src={video.channelAvatar} alt={video.channelName} className="w-full h-full object-cover" />
+            </button>
 
-          <button
-            type="button"
-            onClick={onMore}
-            className="h-8 px-2.5 rounded-full inline-flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-white/10 transition-colors"
-            aria-label={tr.more}
-            title={tr.more}
-          >
-            <MoreVertical className="w-4 h-4" />
-          </button>
+            <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={onOpenChannel}
+                className="inline-flex items-center gap-1 max-w-full text-[12px] font-semibold text-slate-800 dark:text-slate-200 hover:text-[#00D2FF] truncate"
+              >
+                <span className="truncate">@{video.channelHandle}</span>
+                {video.channelVerified && <BadgeCheck className="w-3.5 h-3.5 text-[#00D2FF] shrink-0" />}
+              </button>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                {formatCompactCount(video.views)} {tr.viewsLabel} · {formatRelativeTime(video.uploadedAtMs, video.publishedAt)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onLike}
+              className={`h-8 px-2 rounded-full inline-flex items-center gap-1 text-xs font-semibold transition-colors ${
+                isLiked
+                  ? 'bg-[#00D2FF]/15 text-[#00D2FF]'
+                  : 'text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+              }`}
+              aria-label={tr.like}
+              title={tr.like}
+            >
+              <ThumbsUp className={`w-4 h-4 ${isLiked ? 'fill-[#00D2FF]/30' : ''}`} />
+              <span className="font-mono-tabular text-[11px]">{formatCompactCount(video.likes + (isLiked ? 1 : 0))}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onComment}
+              className="h-8 w-8 rounded-full inline-flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+              aria-label={tr.comments}
+              title={tr.comment}
+            >
+              <MessageCircle className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onSave}
+              className={`h-8 w-8 rounded-full inline-flex items-center justify-center transition-colors ${
+                isSaved
+                  ? 'bg-purple-500/20 text-[#00D2FF]'
+                  : 'text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+              }`}
+              aria-label={isSaved ? tr.saved : tr.save}
+              title={isSaved ? tr.saved : tr.save}
+            >
+              <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-[#00D2FF]' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={onMore}
+              className="h-8 w-8 rounded-full inline-flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+              aria-label={tr.more}
+              title={tr.more}
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </article>
@@ -671,28 +822,19 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   return (
     <div className={`pb-20 mx-auto ${isDesktopMode ? 'max-w-6xl' : 'max-w-[540px]'}`}>
       {toastMsg && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#151932] border border-[#00D2FF]/50 text-xs font-bold text-white shadow-xl">
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#12131A] border border-[#00D2FF]/50 text-xs font-bold text-white shadow-xl">
           {toastMsg}
         </div>
       )}
 
-      {/* Clean Category Filter Strip + Quick Voice Search Trigger */}
-      <div
-        style={{ transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)' }}
-        className={`sticky top-[52px] z-20 bg-[#FFFFFF]/95 dark:bg-[#090D16]/95 backdrop-blur-md border-b border-[#E5E7EB] dark:border-cyan-500/15 px-3 py-2 space-y-2 ${
-          headerHidden && !q ? '-translate-y-[calc(100%+52px)] pointer-events-none' : 'translate-y-0'
-        }`}
-      >
+      {/* Clean Category Filter Strip */}
+        <div
+          style={{ transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)' }}
+          className={`sticky top-[52px] z-20 bg-[#FFFFFF]/95 dark:bg-[#0B0C10]/95 backdrop-blur-md border-b border-[#E5E7EB] dark:border-white/10 px-3 py-2 space-y-2 ${
+            headerHidden && !q ? '-translate-y-[calc(100%+52px)] pointer-events-none' : 'translate-y-0'
+          }`}
+        >
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent('pv-open-voice-search'))}
-            className="w-7 h-7 rounded-full bg-cyan-500/15 border border-[#00D2FF]/35 text-[#0284C7] dark:text-[#00D2FF] flex items-center justify-center shrink-0 hover:bg-cyan-500/25 transition-colors"
-            title="Hands-free Voice Search"
-            aria-label="Hands-free Voice Search"
-          >
-            <Mic className="w-3.5 h-3.5" />
-          </button>
           {CATEGORIES.map((cat) => {
             const active = selectedCategory === cat;
             const activeGlow =
@@ -706,7 +848,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 className={`pv-3d-chip px-3 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 backdrop-blur-md ${
                   active
                     ? `${activeGlow} scale-[1.03] -translate-y-[1px]`
-                    : 'bg-[#F8FAFC]/85 dark:bg-[#151932]/75 text-[#0F0F0F] dark:text-slate-300 border-[#E5E7EB] dark:border-white/10 hover:border-[#00D2FF]'
+                    : 'bg-[#F8FAFC]/85 dark:bg-[#12131A]/75 text-[#0F0F0F] dark:text-slate-300 border-[#E5E7EB] dark:border-white/10 hover:border-[#00D2FF]'
                 }`}
               >
                 {translateCategoryLabel(cat, tr)}
@@ -715,17 +857,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           })}
         </div>
 
-        {/* Search Filter Chips + Voice Search when searching or a filter is active */}
+        {/* Search Filter Chips when searching or a filter is active */}
         {(q || searchFilter !== 'All') && (
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('pv-open-voice-search'))}
-              className="px-2.5 py-1 rounded-full bg-[#090D16] dark:bg-white/10 border border-[#00D2FF]/50 text-[11px] font-bold text-[#00D2FF] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              <Mic className="w-3 h-3" />
-              <span>Voice</span>
-            </button>
             {SEARCH_FILTER_CHIPS.map((chip) => {
               const active = searchFilter === chip;
               return (
@@ -738,7 +872,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       ? chip === '4K'
                         ? 'pv-gradient-bg border-transparent text-white shadow-sm shadow-cyan-500/30'
                         : 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
-                      : 'bg-[#F8FAFC] dark:bg-[#151932] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
+                      : 'bg-[#F8FAFC] dark:bg-[#12131A] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
                   }`}
                 >
                   {getSearchFilterChipLabel(chip, tr)}
@@ -788,7 +922,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 return (
                   <div
                     key={ch.id}
-                    className="rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-3 flex items-center justify-between gap-3"
+                    className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-3 flex items-center justify-between gap-3"
                   >
                     <button
                       type="button"
@@ -842,22 +976,37 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       {/* Main Video & Vibes Feed (Playable Videos and Vibe Shorts Only) */}
       <div className="px-3 pt-3 space-y-6">
         {filteredVideos.length === 0 && filteredVibes.length === 0 && matchingCreators.length === 0 ? (
-          <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] pv-card-border p-8 text-center">
-            <p className="text-sm font-semibold text-[#0F0F0F] dark:text-white mb-1">{tr.noResultsTitle}</p>
-            <p className="text-xs text-slate-400 mb-3">{tr.allLanguages}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchFilter('All');
-                onSelectCategory('All');
-                onSelectLanguage('All');
-                onClearSearch();
-              }}
-              className="px-4 py-2 rounded-full pv-gradient-bg text-xs font-bold text-white"
-            >
-              {tr.showAllContent}
-            </button>
-          </div>
+          safeArray(videos).length === 0 &&
+          safeArray(vibes).length === 0 &&
+          !q &&
+          selectedCategory === 'All' &&
+          searchFilter === 'All' ? (
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-8 text-center space-y-2">
+              <p className="text-sm font-bold text-[#0F0F0F] dark:text-white">
+                No videos uploaded yet
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Real uploads from creators appear here live as soon as they are published.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] pv-card-border p-8 text-center">
+              <p className="text-sm font-semibold text-[#0F0F0F] dark:text-white mb-1">{tr.noResultsTitle}</p>
+              <p className="text-xs text-slate-400 mb-3">{tr.allLanguages}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchFilter('All');
+                  onSelectCategory('All');
+                  onSelectLanguage('All');
+                  onClearSearch();
+                }}
+                className="px-4 py-2 rounded-full pv-gradient-bg text-xs font-bold text-white"
+              >
+                {tr.showAllContent}
+              </button>
+            </div>
+          )
         ) : (
           chunks.map((chunk, chunkIdx) => {
             const shelfStart = chunkIdx * 4;
@@ -896,7 +1045,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       hideFeedBadges={hideFeedBadges}
                       tr={tr}
                       onEnterCenter={setCenteredVideoId}
-                      onClick={() => onOpenVideo(vid)}
+                      onClick={(startAtSec) => onOpenVideo(vid, startAtSec)}
                       onOpenChannel={() => onOpenChannel(vid.channelId, vid.channelHandle)}
                       onLike={() => {
                         if (!onRequireSignIn('like this video')) return;
@@ -916,7 +1065,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
 
                 {/* Recurring 2x2 Vibes 🔥 Short-Video Shelf */}
                 {shelfVibes.length > 0 && (
-                  <section className="rounded-2xl bg-[#FFFFFF]/88 dark:bg-[#151932]/80 backdrop-blur-md pv-card-border p-3.5 shadow-sm">
+                  <section className="rounded-2xl bg-[#FFFFFF]/88 dark:bg-[#12131A]/80 backdrop-blur-md pv-card-border p-3.5 shadow-sm">
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2">
                         <span className="w-7 h-7 rounded-xl pv-fire-grad flex items-center justify-center text-white shadow-md shadow-orange-500/30">
@@ -939,7 +1088,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       {shelfVibes.map((vibe) => (
                         <div
                           key={`${chunkIdx}-${vibe.id}`}
-                          className="pv-3d-short-card relative h-[240px] w-[135px] sm:h-[270px] sm:w-[152px] aspect-[9/16] shrink-0 rounded-xl overflow-hidden bg-[#0D1021] border border-white/15 group"
+                          className="pv-3d-short-card relative h-[240px] w-[135px] sm:h-[270px] sm:w-[152px] aspect-[9/16] shrink-0 rounded-xl overflow-hidden bg-[#0B0C10] border border-white/15 group"
                         >
                           <button
                             type="button"
@@ -1010,13 +1159,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         )}
 
         {filteredVideos.length === 0 && filteredVibes.length > 0 && (
-          <section className="rounded-2xl bg-[#FFFFFF]/88 dark:bg-[#151932]/80 backdrop-blur-md pv-card-border p-3.5 shadow-sm">
+          <section className="rounded-2xl bg-[#FFFFFF]/88 dark:bg-[#12131A]/80 backdrop-blur-md pv-card-border p-3.5 shadow-sm">
             <h2 className="text-sm font-extrabold text-[#0F0F0F] dark:text-white mb-3">{labels.vibesShelf}</h2>
             <div className="flex items-start gap-2.5 overflow-x-auto no-scrollbar pb-1">
               {filteredVibes.map((vibe) => (
                 <div
                   key={vibe.id}
-                  className="pv-3d-short-card relative h-[240px] w-[135px] sm:h-[270px] sm:w-[152px] aspect-[9/16] shrink-0 rounded-xl overflow-hidden bg-[#0D1021] border border-white/15"
+                  className="pv-3d-short-card relative h-[240px] w-[135px] sm:h-[270px] sm:w-[152px] aspect-[9/16] shrink-0 rounded-xl overflow-hidden bg-[#0B0C10] border border-white/15"
                 >
                   <button
                     type="button"

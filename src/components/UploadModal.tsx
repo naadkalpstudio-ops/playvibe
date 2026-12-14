@@ -75,10 +75,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         activeStudioMode === 'short'
           ? 'bg-black'
           : activeStudioMode === 'live'
-          ? 'bg-[#090D16]'
+          ? 'bg-[#0B0C10]'
           : activeStudioMode === 'post'
-          ? 'bg-[#FFFFFF]'
-          : 'bg-[#FFFFFF] dark:bg-[#090D16]'
+          ? 'bg-[#FFFFFF] dark:bg-[#0B0C10]'
+          : 'bg-[#FFFFFF] dark:bg-[#0B0C10]'
       }`}
     >
       {showTopSwitcher && (
@@ -86,8 +86,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           aria-label="Create Studio Mode Switcher"
           className={`shrink-0 px-3 py-2 flex items-center justify-center gap-1.5 border-b ${
             isDarkSurface
-              ? 'bg-[#090D16] border-white/10'
-              : 'bg-[#FFFFFF] dark:bg-[#090D16] border-[#E5E7EB] dark:border-white/10'
+              ? 'bg-[#0B0C10] border-white/10'
+              : 'bg-[#FFFFFF] dark:bg-[#0B0C10] border-[#E5E7EB] dark:border-white/10'
           }`}
         >
           {MODE_OPTIONS.map((item) => {

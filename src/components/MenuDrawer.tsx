@@ -23,7 +23,6 @@ import {
   History,
   Info,
   ListVideo,
-  Loader2,
   LogOut,
   Mail,
   MessageSquare,
@@ -69,27 +68,6 @@ import { BrandLogo } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
 import { SmartImage } from './SmartImage';
 import { YouSection } from './YouTab';
-
-const DrawerGoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
-  <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-    <path
-      fill="#EA4335"
-      d="M12 10.2v3.9h5.4c-.2 1.2-1.5 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.2 14.6 2.3 12 2.3 6.7 2.3 2.4 6.6 2.4 11.9S6.7 21.5 12 21.5c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"
-    />
-    <path
-      fill="#4285F4"
-      d="M21.5 12.9c0-.5-.1-.9-.1-1.3H12v3.9h5.4c-.3 1.4-1.2 2.5-2.4 3.2l3.7 2.9c2.2-2 2.8-5 2.8-8.7z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M6.1 14.3c-.2-.7-.4-1.5-.4-2.4s.2-1.7.4-2.4L2.3 6.6C1.5 8.2 1.1 10 1.1 11.9s.4 3.7 1.2 5.3l3.8-2.9z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.7-2.9c-.9.6-2 1-2.7 1-2.5 0-4.6-1.7-5.4-4L2.8 16c1.6 3.2 4.9 5.5 9.2 5.5z"
-    />
-  </svg>
-);
 
 interface MenuDrawerProps {
   open: boolean;
@@ -414,7 +392,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [feedbackEmail, setFeedbackEmail] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
-  const [googleSigningIn, setGoogleSigningIn] = useState(false);
 
   const effectiveStudioUrl =
     /^https?:\/\/\S+/i.test((liveStudioUrl || '').trim())
@@ -538,12 +515,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   if (activeSubPage) {
     return (
       <div
-        className="fixed inset-0 z-[9994] pointer-events-auto bg-[#FFFFFF] dark:bg-[#090D16] text-[#0F0F0F] dark:text-white flex flex-col"
+        className="fixed inset-0 z-[9994] pointer-events-auto bg-[#FFFFFF] dark:bg-[#0B0C10] text-[#0F0F0F] dark:text-white flex flex-col"
         role="dialog"
         aria-modal="true"
         aria-label={subPageTitle}
       >
-        <header className="sticky top-0 z-10 shrink-0 h-14 px-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#090D16] flex items-center justify-between gap-2">
+        <header className="sticky top-0 z-10 shrink-0 h-14 px-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0B0C10] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -608,7 +585,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     value={langQuery}
                     onChange={(e) => setLangQuery(e.target.value)}
                     placeholder="Search Indian or World language..."
-                    className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/15 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
+                    className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
                   />
                   {langQuery && (
                     <button
@@ -634,7 +611,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-sm font-bold transition-colors ${
                       settings.language === 'All'
                         ? 'bg-cyan-50 dark:bg-[#00D2FF]/15 border-[#00D2FF] text-[#0F0F0F] dark:text-white'
-                        : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/10 hover:border-[#00D2FF]'
+                        : 'bg-[#F8FAFC] dark:bg-[#12131A] border-[#E5E7EB] dark:border-white/10 hover:border-[#00D2FF]'
                     }`}
                   >
                     <span>{tr.allLanguages}</span>
@@ -649,7 +626,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Indian Languages ({indianMatches.length})
                     </h2>
-                    <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 divide-y divide-[#E5E7EB] dark:divide-white/10 overflow-hidden">
+                    <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 divide-y divide-[#E5E7EB] dark:divide-white/10 overflow-hidden">
                       {indianMatches.map((lang) => {
                         const active = settings.language === lang.value;
                         return (
@@ -683,7 +660,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       World Languages ({worldMatches.length})
                     </h2>
-                    <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 divide-y divide-[#E5E7EB] dark:divide-white/10 overflow-hidden">
+                    <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 divide-y divide-[#E5E7EB] dark:divide-white/10 overflow-hidden">
                       {worldMatches.map((lang) => {
                         const active = settings.language === lang.value;
                         return (
@@ -1396,7 +1373,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                             className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-colors ${
                               active
                                 ? 'bg-[#00D2FF] border-[#00D2FF] text-[#090D16] shadow-sm'
-                                : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200 hover:border-[#00D2FF]'
+                                : 'bg-[#F8FAFC] dark:bg-[#12131A] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200 hover:border-[#00D2FF]'
                             }`}
                           >
                             {lang}
@@ -1409,7 +1386,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                       {APP_GUIDE_TRANSLATIONS[guideLang].sections.map((sec) => (
                         <div
                           key={sec.title}
-                          className="rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 p-3.5 space-y-1"
+                          className="rounded-xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 space-y-1"
                         >
                           <p className="text-xs sm:text-sm font-extrabold text-[#0284C7] dark:text-[#00D2FF]">
                             {sec.title}
@@ -1464,7 +1441,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             {/* 8. Help & Support Sub-Page */}
             {activeSubPage === 'help' && (
               <div className="space-y-4">
-                <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 p-4 space-y-2">
+                <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-4 space-y-2">
                   <div className="flex items-center gap-2">
                     <Mail className="w-4 h-4 text-[#06B6D4] shrink-0" />
                     <h2 className="text-sm font-extrabold text-[#0F0F0F] dark:text-white">
@@ -1514,7 +1491,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                           className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-colors ${
                             active
                               ? 'bg-[#00D2FF] border-[#00D2FF] text-[#090D16] shadow-sm'
-                              : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200 hover:border-[#00D2FF]'
+                              : 'bg-[#F8FAFC] dark:bg-[#12131A] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200 hover:border-[#00D2FF]'
                           }`}
                         >
                           {lang}
@@ -1527,7 +1504,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     {APP_GUIDE_TRANSLATIONS[guideLang].sections.map((sec) => (
                       <div
                         key={sec.title}
-                        className="rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/10 p-3.5 space-y-1"
+                        className="rounded-xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 space-y-1"
                       >
                         <p className="text-xs sm:text-sm font-extrabold text-[#0284C7] dark:text-[#00D2FF]">
                           {sec.title}
@@ -1617,7 +1594,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                             className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
                               feedbackTopic === topic
                                 ? 'bg-[#06B6D4] border-[#06B6D4] text-[#090D16]'
-                                : 'bg-[#F8FAFC] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200'
+                                : 'bg-[#F8FAFC] dark:bg-[#12131A] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-200'
                             }`}
                           >
                             {topic}
@@ -1636,7 +1613,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         value={feedbackMessage}
                         onChange={(e) => setFeedbackMessage(e.target.value)}
                         placeholder="Describe what you liked, what felt slow, or any issue you noticed..."
-                        className="w-full rounded-2xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/15 p-3 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#06B6D4]"
+                        className="w-full rounded-2xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 p-3 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#06B6D4]"
                       />
                     </div>
 
@@ -1649,7 +1626,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         value={feedbackEmail}
                         onChange={(e) => setFeedbackEmail(e.target.value)}
                         placeholder="you@example.com"
-                        className="w-full h-11 rounded-xl bg-[#F8FAFC] dark:bg-[#111827] border border-[#E5E7EB] dark:border-white/15 px-3 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#06B6D4]"
+                        className="w-full h-11 rounded-xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 px-3 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#06B6D4]"
                       />
                     </div>
 
@@ -1748,7 +1725,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       aria-label="PlayVibe Navigation Drawer"
     >
       <aside
-        className="pv-drawer-right fixed inset-y-0 right-0 z-[9993] w-[84vw] max-w-[340px] flex flex-col h-[100dvh] bg-[#FFFFFF] dark:bg-[#090D16] border-l border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-white shadow-2xl overflow-hidden"
+        className="pv-drawer-right fixed inset-y-0 right-0 z-[9993] w-[84vw] max-w-[340px] flex flex-col h-[100dvh] bg-[#FFFFFF] dark:bg-[#0B0C10] border-l border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-white shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={(e) => {
           touchStartXRef.current = e.touches[0]?.clientX ?? null;
@@ -1763,7 +1740,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         }}
       >
         {/* Sticky Top Bar */}
-        <header className="sticky top-0 z-10 shrink-0 flex items-center justify-between px-4 py-3 bg-[#FFFFFF] dark:bg-[#090D16] border-b border-[#E5E7EB] dark:border-white/10">
+        <header className="sticky top-0 z-10 shrink-0 flex items-center justify-between px-4 py-3 bg-[#FFFFFF] dark:bg-[#0B0C10] border-b border-[#E5E7EB] dark:border-white/10">
           <BrandLogo size="header" />
           <button
             type="button"
@@ -1776,7 +1753,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </header>
 
         {/* Top Account Section: Continue with Google (signed out) OR Google Profile Card (signed in) */}
-        <div className="shrink-0 px-3.5 py-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#0E1424]">
+        <div className="shrink-0 px-3.5 py-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#12131A]/75">
           {user ? (
             <div className="flex items-center gap-3">
               <button
@@ -1823,31 +1800,60 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              disabled={googleSigningIn}
-              onClick={async () => {
-                if (onGoogleSignIn) {
-                  setGoogleSigningIn(true);
-                  try {
-                    await onGoogleSignIn();
-                  } finally {
-                    setGoogleSigningIn(false);
-                  }
-                } else {
-                  onClose();
-                  onSignIn();
-                }
-              }}
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#151B2E] border border-[#E5E7EB] dark:border-white/15 hover:border-[#00D2FF] shadow-sm flex items-center justify-center gap-2.5 text-sm font-extrabold text-[#0F0F0F] dark:text-white transition-colors disabled:opacity-65"
-            >
-              {googleSigningIn ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#00D2FF]" />
-              ) : (
-                <DrawerGoogleMark className="w-5 h-5 shrink-0" />
-              )}
-              <span>{googleSigningIn ? 'Opening Google...' : 'Continue with Google'}</span>
-            </button>
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 text-left space-y-2.5">
+              <div>
+                <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">
+                  Sign in to PlayVibe
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  Use your Google / Gmail account to upload videos, subscribe, and sync playlists.
+                </p>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onGoogleSignIn) {
+                      void onGoogleSignIn();
+                    } else {
+                      onClose();
+                      onSignIn();
+                    }
+                  }}
+                  className="w-full h-10 px-3 rounded-xl bg-[#0F0F0F] dark:bg-white text-white dark:text-[#0B0C10] text-xs font-extrabold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>Continue with Google (Gmail)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSignIn();
+                  }}
+                  className="w-full h-8 rounded-xl bg-slate-100 dark:bg-white/10 text-[11px] font-bold text-[#0F0F0F] dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/15 transition-colors"
+                >
+                  Other Sign-In &amp; Account Options
+                </button>
+              </div>
+            </div>
           )}
         </div>
 
@@ -2068,7 +2074,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
           {/* Install Guide Card when native prompt is unavailable or on iOS */}
           {installGuideOpen && (
-            <div className="mx-3.5 mt-2 rounded-2xl bg-[#F8FAFC] dark:bg-[#151932] border border-[#06B6D4]/40 p-3.5 space-y-2 shadow-sm">
+            <div className="mx-3.5 mt-2 rounded-2xl bg-[#F8FAFC] dark:bg-[#12131A] border border-[#06B6D4]/40 p-3.5 space-y-2 shadow-sm">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white flex items-center gap-1.5">
                   <Smartphone className="w-4 h-4 text-[#06B6D4]" />
@@ -2098,14 +2104,14 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               onClick={handleOwnerCreditTap}
               className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0F0F0F] dark:hover:text-white select-none px-2 py-0.5 leading-snug"
             >
-              © 2026–2027 PlayVibe Media Technologies · v2.5
+              © 2026–2027 PlayVibe Media Technologies · v3.0
             </button>
           </footer>
         </div>
 
         {/* Sticky Bottom Log Out Action (Only when signed in) */}
         {user && (
-          <div className="mt-auto shrink-0 px-3.5 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#090D16]">
+          <div className="mt-auto shrink-0 px-3.5 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0B0C10]">
             <button
               type="button"
               onClick={() => {

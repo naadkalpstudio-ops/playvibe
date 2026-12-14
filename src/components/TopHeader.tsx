@@ -35,7 +35,7 @@ interface TopHeaderProps {
   onToast?: (msg: string) => void;
 }
 
-const VOICE_SUGGESTIONS = ['PlayVibe Studio', 'Horizon Trails', 'Full Movies', 'Music', 'Tech Hub'];
+const VOICE_SUGGESTIONS = ['Full Movies', 'Odia Songs', 'Music', 'Comedy', 'Vlogs'];
 
 type VoiceLangCode = 'en-US' | 'hi-IN' | 'or-IN';
 
@@ -85,6 +85,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const startVoiceSearchRef = useRef<(overrideLang?: VoiceLangCode) => void>(() => {});
+  const latestTranscriptRef = useRef('');
+  const committedVoiceRef = useRef(false);
   const logoTapRef = useRef(0);
   const logoTapResetRef = useRef<number | null>(null);
 
@@ -131,11 +134,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   useEffect(() => {
     const handleOpenVoice = () => {
       setSearchOpen(true);
-      startVoiceSearch();
+      startVoiceSearchRef.current();
     };
     window.addEventListener('pv-open-voice-search', handleOpenVoice);
     return () => window.removeEventListener('pv-open-voice-search', handleOpenVoice);
-  }, [voiceLang]);
+  }, []);
 
   const commitSearchTerm = (term: string) => {
     const clean = term.trim();
@@ -217,6 +220,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
 
+      latestTranscriptRef.current = '';
+      committedVoiceRef.current = false;
       setListening(true);
       recognition.onresult = (event) => {
         const resultsArr = Array.from(event.results || []);
@@ -224,6 +229,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           .map((res) => res?.[0]?.transcript || '')
           .join(' ')
           .trim();
+        latestTranscriptRef.current = text;
         setTranscriptPreview(text);
         if (text) {
           onSearchChange(text);
@@ -231,6 +237,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         }
         const hasFinal = resultsArr.some((res) => res?.isFinal);
         if (hasFinal && text) {
+          committedVoiceRef.current = true;
           commitSearchTerm(text);
           onSearchChange(text);
           setSearchOpen(true);
@@ -255,6 +262,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       };
       recognition.onend = () => {
         setListening(false);
+        const trailing = latestTranscriptRef.current.trim();
+        if (!committedVoiceRef.current && trailing) {
+          committedVoiceRef.current = true;
+          commitSearchTerm(trailing);
+          onSearchChange(trailing);
+          setSearchOpen(true);
+          setInputFocused(false);
+          setVoiceModalOpen(false);
+        }
       };
       recognition.start();
     } catch {
@@ -265,6 +281,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       onToast?.(msg);
     }
   };
+  startVoiceSearchRef.current = startVoiceSearch;
 
   const visibleHistory = searchQuery.trim()
     ? searchHistory.filter((item) => (item || '').toLowerCase().includes(searchQuery.trim().toLowerCase()))
@@ -276,7 +293,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <>
       <header
         style={{ transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)' }}
-        className={`sticky top-0 z-40 h-[52px] bg-[#FFFFFF]/86 dark:bg-[#090D16]/86 backdrop-blur-xl border-b border-[#E5E7EB]/90 dark:border-cyan-500/20 shadow-[0_6px_18px_-12px_rgba(15,23,42,0.16)] px-3 flex items-center justify-between gap-2 ${
+        className={`sticky top-0 z-40 h-[52px] bg-[#FFFFFF]/88 dark:bg-[#0B0C10]/92 backdrop-blur-xl border-b border-[#E5E7EB]/90 dark:border-white/10 shadow-[0_6px_18px_-12px_rgba(15,23,42,0.16)] px-3 flex items-center justify-between gap-2 ${
           isHeaderHidden ? '-translate-y-full pointer-events-none' : 'translate-y-0'
         }`}
       >
@@ -301,7 +318,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 onFocus={() => setInputFocused(true)}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="w-full h-9 pl-9 pr-9 rounded-full bg-[#F8FAFC] dark:bg-[#151932] border border-[#E5E7EB] dark:border-cyan-400/35 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
+                className="w-full h-9 pl-9 pr-9 rounded-full bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
               />
               {searchQuery && (
                 <button
@@ -346,7 +363,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
             {/* Recent Searches (🕒) Dropdown */}
             {inputFocused && (visibleHistory.length > 0 || incognitoMode) && (
-              <div className="absolute top-[44px] left-0 right-0 z-50 rounded-2xl bg-[#FFFFFF] dark:bg-[#151932] border border-[#E5E7EB] dark:border-cyan-500/35 shadow-2xl overflow-hidden text-[#0F0F0F] dark:text-white">
+              <div className="absolute top-[44px] left-0 right-0 z-50 rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 shadow-2xl overflow-hidden text-[#0F0F0F] dark:text-white">
                 {incognitoMode && (
                   <div className="px-3.5 py-2 bg-purple-500/15 border-b border-purple-400/25 text-[11px] font-bold text-purple-600 dark:text-purple-300 flex items-center gap-1.5">
                     <span>🕵️ Incognito active — search history paused</span>
@@ -412,27 +429,49 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSearchOpen(true)}
-                className="w-9 h-9 flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer pointer-events-auto"
-                aria-label={tr.search}
-                title={tr.search}
-              >
-                <Search className="w-[19px] h-[19px]" />
-              </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="h-9 pl-1.5 pr-1 rounded-full bg-[#F8FAFC] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  className="h-7 px-1.5 sm:px-2.5 flex items-center gap-1.5 rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer pointer-events-auto"
+                  aria-label={tr.search}
+                  title={tr.search}
+                >
+                  <Search className="w-[17px] h-[17px]" />
+                  <span className="hidden sm:inline text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {tr.search}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchOpen(true);
+                    startVoiceSearch();
+                  }}
+                  className={`w-7 h-7 flex items-center justify-center rounded-full transition-colors cursor-pointer pointer-events-auto ${
+                    listening
+                      ? 'bg-rose-500/20 text-rose-500 ring-2 ring-rose-500/50 animate-pulse'
+                      : 'text-[#0284C7] dark:text-[#00D2FF] hover:bg-cyan-500/15'
+                  }`}
+                  aria-label="Voice Search"
+                  title="Voice Search (English, हिन्दी, ଓଡ଼ିଆ)"
+                >
+                  <Mic className="w-[16px] h-[16px]" />
+                </button>
+              </div>
 
               <button
                 type="button"
                 onClick={() => onOpenNotifications()}
-                className="relative w-9 h-9 flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer pointer-events-auto"
+                className="relative w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer pointer-events-auto"
                 aria-label={tr.notifications}
                 title={tr.notifications}
               >
-                <Bell className="w-[19px] h-[19px]" />
+                <Bell className="w-[18px] h-[18px]" />
                 {unreadNotifications > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9.5px] font-extrabold font-mono-tabular flex items-center justify-center shadow">
+                  <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-extrabold font-mono-tabular flex items-center justify-center shadow">
                     {unreadNotifications > 99 ? '99+' : unreadNotifications}
                   </span>
                 )}
@@ -441,7 +480,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenMenu()}
-                className="w-9 h-9 flex items-center justify-center rounded-full text-[#0F0F0F] dark:text-white hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer pointer-events-auto"
+                className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full text-[#0F0F0F] dark:text-white hover:bg-slate-200/60 dark:hover:bg-white/10 transition-colors cursor-pointer pointer-events-auto"
                 aria-label="Open Navigation Menu"
               >
                 <Menu className="w-5 h-5" />
@@ -457,7 +496,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-[#FFFFFF] dark:bg-[#151932] border border-[#E5E7EB] dark:border-cyan-500/35 p-6 text-center text-[#0F0F0F] dark:text-white shadow-2xl">
+          <div className="w-full max-w-sm rounded-3xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/15 p-6 text-center text-[#0F0F0F] dark:text-white shadow-2xl">
             <div className="flex justify-end">
               <button
                 type="button"
