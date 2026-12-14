@@ -871,7 +871,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                     active
                       ? chip === '4K'
                         ? 'pv-gradient-bg border-transparent text-white shadow-sm shadow-cyan-500/30'
-                        : 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16]'
+                        : 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#0B0C10]'
                       : 'bg-[#F8FAFC] dark:bg-[#12131A] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300'
                   }`}
                 >

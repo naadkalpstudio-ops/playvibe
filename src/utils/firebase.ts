@@ -29,9 +29,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  setLogLevel,
   updateDoc,
   where,
 } from 'firebase/firestore';
+
+setLogLevel('silent');
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import bundledConfig from '../../firebase-applet-config.json';
 import { CommentItem, CreatorCategory, UserSession, VibePostItem, VideoItem } from '../types';
@@ -120,8 +123,7 @@ function createFirestoreInstance(appInstance: FirebaseApp, databaseId?: string):
       appInstance,
       isBrowser
         ? {
-            experimentalForceLongPolling: true,
-            experimentalLongPollingOptions: { timeoutSeconds: 8 },
+            experimentalAutoDetectLongPolling: true,
             ignoreUndefinedProperties: true,
           }
         : {
@@ -300,6 +302,20 @@ export function handleFirestoreError(
 let primaryConnectionVerified = false;
 let inFlightConnectionTest: Promise<boolean> | null = null;
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function testConnection(overrideConfigJson?: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   const { firestore, isCustom } = getActiveSyncFirestore(overrideConfigJson);
@@ -309,14 +325,24 @@ export async function testConnection(overrideConfigJson?: string): Promise<boole
   const runCheck = async (): Promise<boolean> => {
     try {
       if (typeof auth.authStateReady === 'function') {
-        await auth.authStateReady();
+        await withTimeout(auth.authStateReady(), 3000, undefined);
       }
     } catch {
       // proceed with connection check even if auth readiness throws
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await getDocFromServer(doc(firestore, 'test', 'connection'));
+      const timedOut = Symbol('timeout');
+      const result = await Promise.race([
+        getDocFromServer(doc(firestore, 'test', 'connection')),
+        new Promise<typeof timedOut>((resolve) => {
+          timer = setTimeout(() => resolve(timedOut), 4500);
+        }),
+      ]);
+      if (result === timedOut) {
+        return false;
+      }
       if (!isCustom) primaryConnectionVerified = true;
       return true;
     } catch (error) {
@@ -333,10 +359,9 @@ export async function testConnection(overrideConfigJson?: string): Promise<boole
         if (!isCustom) primaryConnectionVerified = true;
         return true;
       }
-      if (msg.includes('the client is offline')) {
-        console.warn('Firestore offline check: backend unreachable or client is offline.');
-      }
       return false;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   };
 
@@ -1009,22 +1034,159 @@ function isFeedVisibleVideoItem(raw: Record<string, unknown>, item: VideoItem): 
   return true;
 }
 
+interface FirestoreRestValue {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  booleanValue?: boolean;
+  timestampValue?: string;
+  nullValue?: null;
+  arrayValue?: { values?: FirestoreRestValue[] };
+  mapValue?: { fields?: Record<string, FirestoreRestValue> };
+}
+
+function decodeFirestoreRestValue(val: FirestoreRestValue | undefined): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('doubleValue' in val) return val.doubleValue;
+  if ('integerValue' in val) {
+    const n = Number(val.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('nullValue' in val) return null;
+  if ('arrayValue' in val) {
+    return Array.isArray(val.arrayValue?.values)
+      ? val.arrayValue.values.map((v) => decodeFirestoreRestValue(v))
+      : [];
+  }
+  if ('mapValue' in val) {
+    const out: Record<string, unknown> = {};
+    const fields = val.mapValue?.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = decodeFirestoreRestValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeFirestoreRestFields(
+  fields: Record<string, FirestoreRestValue> | undefined
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = decodeFirestoreRestValue(v);
+  }
+  return out;
+}
+
+async function runFirestoreRestCollectionQuery(
+  collectionId: string,
+  overrideConfigJson?: string,
+  limitCount?: number
+): Promise<Array<{ id: string; data: Record<string, unknown> }> | null> {
+  if (typeof fetch !== 'function') return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  const parsed = parseFirebaseConfigJson(overrideConfigJson);
+  const useCustom = parsed && !isPlaceholderProjectId(parsed.projectId);
+  const projectId = useCustom ? parsed.projectId : primaryConfig.projectId;
+  const databaseId =
+    (useCustom ? parsed.firestoreDatabaseId : primaryConfig.firestoreDatabaseId) || '(default)';
+  const apiKey = useCustom ? parsed.apiKey : primaryConfig.apiKey;
+  if (!projectId) return null;
+
+  const endpoint = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents:runQuery${
+    apiKey ? `?key=${encodeURIComponent(apiKey)}` : ''
+  }`;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const idToken = !useCustom ? await auth.currentUser?.getIdToken?.() : undefined;
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    } catch {
+      // unauthenticated public read
+    }
+
+    const structuredQuery: Record<string, unknown> = {
+      from: [{ collectionId }],
+    };
+    if (typeof limitCount === 'number' && limitCount > 0) {
+      structuredQuery.limit = limitCount;
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ structuredQuery }),
+      signal: controller?.signal,
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{
+      document?: { name?: string; fields?: Record<string, FirestoreRestValue> };
+    }>;
+    if (!Array.isArray(rows)) return null;
+
+    const docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+    for (const row of rows) {
+      const docObj = row?.document;
+      if (!docObj?.name) continue;
+      const parts = docObj.name.split('/');
+      const docId = parts[parts.length - 1] || '';
+      if (!docId) continue;
+      docs.push({
+        id: docId,
+        data: decodeFirestoreRestFields(docObj.fields),
+      });
+    }
+    return docs;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function fetchPublicVideosOnceSDK(
   overrideConfigJson?: string
 ): Promise<VideoItem[]> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const byId = new Map<string, VideoItem>();
+  let sdkSucceeded = false;
+
   try {
-    const snap = await getDocs(collection(firestore, 'videos'));
-    snap.forEach((d) => {
-      const raw = d.data() as Record<string, unknown>;
-      const item = docToVideoItem(raw, d.id);
-      if (item && isFeedVisibleVideoItem(raw, item)) {
-        byId.set(item.id, item);
-      }
-    });
+    const snap = await withTimeout(getDocs(collection(firestore, 'videos')), 4500, null);
+    if (snap) {
+      sdkSucceeded = true;
+      snap.forEach((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const item = docToVideoItem(raw, d.id);
+        if (item && isFeedVisibleVideoItem(raw, item)) {
+          byId.set(item.id, item);
+        }
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'videos', true);
+  }
+
+  if (!sdkSucceeded) {
+    const restDocs = await runFirestoreRestCollectionQuery('videos', overrideConfigJson);
+    if (restDocs) {
+      for (const d of restDocs) {
+        const item = docToVideoItem(d.data, d.id);
+        if (item && isFeedVisibleVideoItem(d.data, item)) {
+          byId.set(item.id, item);
+        }
+      }
+    }
   }
 
   return Array.from(byId.values()).sort((a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0));
@@ -1251,19 +1413,36 @@ export async function fetchCloudPublicPostsOnceSDK(
 ): Promise<VibePostItem[]> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   try {
-    let snap;
+    let snap = null;
     try {
-      snap = await getDocs(
-        query(collection(firestore, 'posts'), orderBy('createdAt', 'desc'), limit(60))
+      snap = await withTimeout(
+        getDocs(query(collection(firestore, 'posts'), orderBy('createdAt', 'desc'), limit(60))),
+        4500,
+        null
       );
     } catch {
-      snap = await getDocs(query(collection(firestore, 'posts'), limit(60)));
+      snap = await withTimeout(
+        getDocs(query(collection(firestore, 'posts'), limit(60))),
+        4500,
+        null
+      );
     }
-    return mapPostDocs(snap);
+    if (snap) {
+      return mapPostDocs(snap);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'posts', true);
-    return [];
   }
+
+  const restDocs = await runFirestoreRestCollectionQuery('posts', overrideConfigJson, 60);
+  if (!restDocs) return [];
+  const items: VibePostItem[] = [];
+  for (const d of restDocs) {
+    const item = docToVibePostItem(d.data, d.id);
+    if (item && isFeedVisiblePostItem(d.data, item)) items.push(item);
+  }
+  items.sort((a, b) => (b.timestampMs || 0) - (a.timestampMs || 0));
+  return items;
 }
 
 export function subscribeCloudPublicPosts(
@@ -1355,12 +1534,25 @@ export async function fetchCloudCommentsOnceSDK(
 ): Promise<Record<string, CommentItem[]>> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   try {
-    const snap = await getDocs(query(collection(firestore, 'comments'), limit(100)));
-    return mapCommentDocs(snap);
+    const snap = await withTimeout(
+      getDocs(query(collection(firestore, 'comments'), limit(100))),
+      4500,
+      null
+    );
+    if (snap) return mapCommentDocs(snap);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'comments', true);
-    return {};
   }
+
+  const restDocs = await runFirestoreRestCollectionQuery('comments', overrideConfigJson, 100);
+  if (!restDocs) return {};
+  return mapCommentDocs({
+    forEach: (cb) => {
+      for (const d of restDocs) {
+        cb({ id: d.id, data: () => d.data });
+      }
+    },
+  });
 }
 
 export function subscribeCloudComments(
@@ -1461,12 +1653,24 @@ export async function fetchCloudCharactersOnceSDK(
 ): Promise<CharacterItem[]> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   try {
-    const snap = await getDocs(query(collection(firestore, 'characters'), limit(50)));
-    return mapCharacterDocs(snap);
+    const snap = await withTimeout(
+      getDocs(query(collection(firestore, 'characters'), limit(50))),
+      4500,
+      null
+    );
+    if (snap) return mapCharacterDocs(snap);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'characters', true);
-    return [];
   }
+  const restDocs = await runFirestoreRestCollectionQuery('characters', overrideConfigJson, 50);
+  if (!restDocs) return [];
+  return mapCharacterDocs({
+    forEach: (cb) => {
+      for (const d of restDocs) {
+        cb({ id: d.id, data: () => d.data });
+      }
+    },
+  });
 }
 
 export function subscribeCloudCharacters(
@@ -1518,12 +1722,24 @@ export async function fetchCloudUsersOnceSDK(
 ): Promise<CloudPublicUser[]> {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   try {
-    const snap = await getDocs(query(collection(firestore, 'users'), limit(60)));
-    return mapCloudUserDocs(snap);
+    const snap = await withTimeout(
+      getDocs(query(collection(firestore, 'users'), limit(60))),
+      4500,
+      null
+    );
+    if (snap) return mapCloudUserDocs(snap);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'users', true);
-    return [];
   }
+  const restDocs = await runFirestoreRestCollectionQuery('users', overrideConfigJson, 60);
+  if (!restDocs) return [];
+  return mapCloudUserDocs({
+    forEach: (cb) => {
+      for (const d of restDocs) {
+        cb({ id: d.id, data: () => d.data });
+      }
+    },
+  });
 }
 
 export function subscribeCloudUsers(

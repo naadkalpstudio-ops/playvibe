@@ -57,9 +57,9 @@ class AppErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#090D16] text-white flex items-center justify-center p-5">
-          <div className="w-full max-w-md rounded-3xl bg-[#151932] border border-cyan-500/35 p-6 text-center space-y-4 shadow-2xl">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-[#00D2FF] to-[#8B5CF6] flex items-center justify-center text-xl font-black text-[#090D16]">
+        <div className="min-h-screen bg-[#0B0C10] text-white flex items-center justify-center p-5">
+          <div className="w-full max-w-md rounded-3xl bg-[#12131A] border border-cyan-500/35 p-6 text-center space-y-4 shadow-2xl">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-[#00D2FF] to-[#8B5CF6] flex items-center justify-center text-xl font-black text-[#0B0C10]">
               !
             </div>
             <div className="space-y-1.5">
@@ -72,7 +72,7 @@ class AppErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="flex-1 h-11 rounded-xl bg-gradient-to-r from-[#00D2FF] to-[#3B82F6] text-[#090D16] text-xs font-extrabold hover:opacity-95"
+                className="flex-1 h-11 rounded-xl bg-gradient-to-r from-[#00D2FF] to-[#3B82F6] text-[#0B0C10] text-xs font-extrabold hover:opacity-95"
               >
                 Reload PlayVibe
               </button>

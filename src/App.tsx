@@ -533,13 +533,8 @@ export default function App() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       inFlight = true;
       try {
-        const reachable = await testConnection(cfg);
-        if (cancelled || !reachable) {
-          if (!cancelled && cfg?.trim()) {
-            await syncCloudVideos(cfg);
-          }
-          return;
-        }
+        await testConnection(cfg);
+        if (cancelled) return;
         lastRefreshAt = Date.now();
         const [vids, posts, cloudMap] = await Promise.all([
           fetchPublicVideosOnceSDK(cfg),
@@ -547,7 +542,14 @@ export default function App() {
           fetchCloudCommentsOnceSDK(cfg),
         ]);
         if (cancelled) return;
-        setCloudVideos(safeArray<VideoItem>(vids));
+        const safeVids = safeArray<VideoItem>(vids);
+        if (safeVids.length > 0) {
+          setCloudVideos(safeVids);
+        } else if (cfg?.trim()) {
+          await syncCloudVideos(cfg);
+        } else {
+          setCloudVideos([]);
+        }
         setCloudPosts(safeArray<VibePostItem>(posts));
         setCommentsMap((prev) => {
           const next: Record<string, CommentItem[]> = { ...(prev || {}) };
@@ -586,7 +588,7 @@ export default function App() {
 
     const onVisibleOrFocus = () => {
       if (document.visibilityState === 'hidden') return;
-      if (Date.now() - lastRefreshAt >= 10_000) {
+      if (Date.now() - lastRefreshAt >= 15_000) {
         void refreshAllCloudData(false);
       }
     };
@@ -594,18 +596,12 @@ export default function App() {
     window.addEventListener('focus', onVisibleOrFocus);
     window.addEventListener('online', onVisibleOrFocus);
     document.addEventListener('visibilitychange', onVisibleOrFocus);
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshAllCloudData(false);
-      }
-    }, 30_000);
 
     return () => {
       cancelled = true;
       window.removeEventListener('focus', onVisibleOrFocus);
       window.removeEventListener('online', onVisibleOrFocus);
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
-      window.clearInterval(intervalId);
     };
   }, [isOnline, firebaseAuthReady, ownerAds.firebaseConfigJson, syncCloudVideos]);
 

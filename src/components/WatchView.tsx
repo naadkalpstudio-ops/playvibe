@@ -666,6 +666,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
       ) {
         await el.requestPictureInPicture();
         setIsSystemPiP(true);
+        if (!userPausedRef.current && el.paused && !el.ended) {
+          el.play().catch(() => {});
+        }
         return true;
       }
       const wkEl = el as HTMLVideoElement & {
@@ -675,6 +678,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (wkEl.webkitSupportsPresentationMode?.('picture-in-picture')) {
         wkEl.webkitSetPresentationMode?.('picture-in-picture');
         setIsSystemPiP(true);
+        if (!userPausedRef.current && el.paused && !el.ended) {
+          el.play().catch(() => {});
+        }
         return true;
       }
     } catch {
@@ -689,7 +695,18 @@ export const WatchView: React.FC<WatchViewProps> = ({
     return false;
   };
 
-  // Continuous Background Audio Playback (when Audio Mode is active) OR Automatic System PiP on app leave (in Video Mode)
+  // Sync HTMLVideoElement.autoPictureInPicture so supported browsers float automatically on Home/tab switch
+  useEffect(() => {
+    const el = videoRef.current as (HTMLVideoElement & { autoPictureInPicture?: boolean }) | null;
+    if (!el || video.youtubeId) return;
+    try {
+      el.autoPictureInPicture = playerMode === 'video' && !bgAudioMode;
+    } catch {
+      // ignore unsupported autoPictureInPicture
+    }
+  }, [playerMode, bgAudioMode, video.youtubeId, video.id]);
+
+  // Continuous Background Audio Playback (when Audio Mode is active) OR Automatic System PiP on Home/app switch (in Video Mode)
   useEffect(() => {
     if (video.youtubeId) return;
     let blurTimer: number | null = null;
@@ -701,9 +718,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
     };
     const handleVisibilityOrLeave = () => {
       const el = videoRef.current;
-      if (!el || userPausedRef.current || el.ended) return;
+      if (!el || el.ended) return;
       const isHidden = document.visibilityState === 'hidden';
       if (playerMode === 'audio' || bgAudioMode) {
+        if (userPausedRef.current) return;
         resumeAudioBoostContext(el);
         if (dubAudioRef.current) resumeAudioBoostContext(dubAudioRef.current);
         if (isHidden && el.paused) {
@@ -714,19 +732,25 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         return;
       }
-      if (isHidden && playerMode === 'video' && !el.paused && document.pictureInPictureElement !== el) {
+      if (
+        isHidden &&
+        !el.paused &&
+        !el.ended &&
+        document.pictureInPictureElement !== el
+      ) {
         void requestSystemPiP(true);
       }
     };
     const handlePageHide = () => {
       const el = videoRef.current;
-      if (!el || userPausedRef.current || el.ended) return;
+      if (!el || el.ended) return;
       if (playerMode === 'audio' || bgAudioMode) {
+        if (userPausedRef.current) return;
         resumeAudioBoostContext(el);
         if (el.paused) el.play().catch(() => {});
         return;
       }
-      if (playerMode === 'video' && !el.paused && document.pictureInPictureElement !== el) {
+      if (!el.paused && !el.ended && document.pictureInPictureElement !== el) {
         void requestSystemPiP(true);
       }
     };
@@ -735,14 +759,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
       blurTimer = window.setTimeout(() => {
         if (document.hasFocus()) return;
         const el = videoRef.current;
-        if (!el || userPausedRef.current || el.ended) return;
+        if (!el || el.ended) return;
         if (playerMode === 'audio' || bgAudioMode) {
+          if (userPausedRef.current) return;
           resumeAudioBoostContext(el);
           if (dubAudioRef.current) resumeAudioBoostContext(dubAudioRef.current);
           if (el.paused) el.play().catch(() => {});
           return;
         }
-        if (playerMode === 'video' && !el.paused && document.pictureInPictureElement !== el) {
+        if (!el.paused && !el.ended && document.pictureInPictureElement !== el) {
           void requestSystemPiP(true);
         }
       }, 120);
@@ -787,6 +812,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
       setIsSystemPiP(false);
       if (document.visibilityState === 'visible' && !el.paused && isMiniModeRef.current) {
         onExpandFromMiniRef.current?.(el.currentTime || 0);
+      } else if (
+        document.visibilityState === 'hidden' &&
+        (playerMode === 'audio' || bgAudioMode) &&
+        !userPausedRef.current &&
+        el.paused &&
+        !el.ended
+      ) {
+        resumeAudioBoostContext(el);
+        el.play().catch(() => {});
       }
     };
     el.addEventListener('enterpictureinpicture', handleEnterPiP);
@@ -795,7 +829,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       el.removeEventListener('enterpictureinpicture', handleEnterPiP);
       el.removeEventListener('leavepictureinpicture', handleLeavePiP);
     };
-  }, [video.id, video.youtubeId, activeVideoSrc]);
+  }, [video.id, video.youtubeId, activeVideoSrc, playerMode, bgAudioMode]);
 
   const [isDraggingProgress, setIsDraggingProgress] = useState(false);
   const [scrubNeonActive, setScrubNeonActive] = useState(false);
@@ -1722,6 +1756,21 @@ export const WatchView: React.FC<WatchViewProps> = ({
           setCurrentTime(clamped);
         }
       });
+      try {
+        navigator.mediaSession.setActionHandler(
+          'enterpictureinpicture' as MediaSessionAction,
+          playerMode === 'video' && !bgAudioMode
+            ? () => {
+                const el = videoRef.current;
+                if (el && !el.paused && !el.ended && document.pictureInPictureElement !== el) {
+                  void requestSystemPiP(true);
+                }
+              }
+            : null
+        );
+      } catch {
+        // Ignore browsers that do not support MediaSession enterpictureinpicture
+      }
     } catch {
       // Ignore browsers that restrict specific MediaSession handlers
     }
@@ -4508,6 +4557,25 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {/* Quick Floating Picture-in-Picture (⧉) Toggle */}
+                          {!video.youtubeId && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void requestSystemPiP(false);
+                              }}
+                              className={`h-8 px-2.5 rounded-full border flex items-center justify-center gap-1 text-xs font-extrabold transition-colors ${
+                                isSystemPiP
+                                  ? 'bg-[#00D2FF] border-[#00D2FF] text-[#0B0C10]'
+                                  : 'bg-black/45 border-white/20 text-white hover:bg-black/75'
+                              }`}
+                              aria-label="Floating Picture-in-Picture"
+                              title="Floating Picture-in-Picture (⧉)"
+                            >
+                              <span aria-hidden="true" className="text-[13px] leading-none">⧉</span>
+                            </button>
+                          )}
                           {/* Single Minimal Options Menu Button (⋮) */}
                           <button
                             type="button"
@@ -4640,16 +4708,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
                                   e.stopPropagation();
                                   void requestSystemPiP(false);
                                 }}
-                                title="Floating Picture-in-Picture (PiP)"
+                                title="Floating Picture-in-Picture (⧉)"
                                 aria-label="Picture-in-Picture"
-                                className={`h-7 px-2 rounded-full flex items-center gap-1 text-[10.5px] font-extrabold transition-colors ${
+                                className={`h-7 px-2.5 rounded-full flex items-center gap-1 text-[10.5px] font-extrabold transition-colors ${
                                   isSystemPiP
-                                    ? 'bg-[#00D2FF] text-[#090D16]'
-                                    : 'bg-black/45 text-white hover:bg-black/75 border border-white/15'
+                                    ? 'bg-[#00D2FF] text-[#0B0C10]'
+                                    : 'bg-black/55 text-white hover:bg-black/80 border border-white/20'
                                 }`}
                               >
-                                <PictureInPicture2 className="w-3.5 h-3.5 shrink-0" />
-                                <span className="hidden sm:inline">PiP</span>
+                                <span aria-hidden="true" className="text-[11px] leading-none">⧉</span>
+                                <span>PiP</span>
                               </button>
                             </>
                           )}
