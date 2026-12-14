@@ -121,6 +121,7 @@ import {
   getVideoSortTimestamp,
   GOOGLE_WEB_CLIENT_ID,
   GoogleGsiGlobal,
+  isFedCmAllowedInDocument,
   pushCloudCommentSDK,
   pushCloudPostSDK,
   pushCloudVideoSDK,
@@ -3030,9 +3031,14 @@ export default function App() {
       }
     };
 
+    const fedCmAllowed = isFedCmAllowedInDocument();
     const win = window as unknown as { google?: GoogleGsiGlobal };
-    const google = win.google?.accounts?.id ? win.google : await ensureGoogleIdentityScript(1800);
-    if (google?.accounts?.id && clientId) {
+    const google = fedCmAllowed
+      ? win.google?.accounts?.id
+        ? win.google
+        : await ensureGoogleIdentityScript(1800)
+      : null;
+    if (fedCmAllowed && google?.accounts?.id && clientId) {
       await new Promise<void>((resolve) => {
         let settled = false;
         let fallbackTriggered = false;
@@ -3088,6 +3094,7 @@ export default function App() {
             },
             auto_select: false,
             use_fedcm_for_prompt: true,
+            use_fedcm_for_button: true,
           });
           google.accounts?.id?.prompt((notification) => {
             if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {

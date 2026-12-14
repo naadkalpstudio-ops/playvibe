@@ -18,6 +18,7 @@ import {
   getDefaultGoogleOAuthClientId,
   GOOGLE_WEB_CLIENT_ID,
   GoogleGsiGlobal,
+  isFedCmAllowedInDocument,
   signInWithGoogleAccessToken,
   signInWithGoogleAccountPicker,
   signInWithGoogleIdCredential,
@@ -207,9 +208,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     }
   }, [open]);
 
-  // Load Google Identity Services & render a native Google Sign-In fallback button
+  // Load Google Identity Services & render a native Google Sign-In fallback button when FedCM is permitted
   useEffect(() => {
-    if (!open || step !== 'main' || !googleClientId) {
+    const fedCmAllowed = isFedCmAllowedInDocument();
+    if (!open || step !== 'main' || !googleClientId || !fedCmAllowed) {
       setGisReady(false);
       return;
     }
@@ -226,6 +228,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           },
           auto_select: false,
           use_fedcm_for_prompt: true,
+          use_fedcm_for_button: true,
         });
         if (gisBtnRef.current && google.accounts.id.renderButton) {
           gisBtnRef.current.innerHTML = '';
@@ -333,6 +336,11 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   };
 
   const triggerGisPromptWithFallback = (google: GoogleGsiGlobal) => {
+    const fedCmAllowed = isFedCmAllowedInDocument();
+    if (!fedCmAllowed) {
+      void runPopupFallback();
+      return;
+    }
     let settled = false;
     const promptTimer = window.setTimeout(() => {
       if (settled) return;
@@ -357,6 +365,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         },
         auto_select: false,
         use_fedcm_for_prompt: true,
+        use_fedcm_for_button: true,
       });
       google.accounts?.id?.prompt((notification) => {
         if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
@@ -379,6 +388,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   const handleContinueWithGoogle = async () => {
     setError('');
     setGoogleLoading(true);
+    if (!isFedCmAllowedInDocument()) {
+      await runPopupFallback();
+      return;
+    }
     const win = window as unknown as { google?: GoogleGsiGlobal };
     if (win.google?.accounts?.id) {
       triggerGisPromptWithFallback(win.google);

@@ -426,6 +426,7 @@ export interface GoogleGsiGlobal {
         auto_select?: boolean;
         cancel_on_tap_outside?: boolean;
         use_fedcm_for_prompt?: boolean;
+        use_fedcm_for_button?: boolean;
       }) => void;
       prompt: (cb?: (notification: GoogleGsiPromptNotification) => void) => void;
       renderButton: (
@@ -453,6 +454,27 @@ export interface GoogleGsiGlobal {
       };
     };
   };
+}
+
+export function isFedCmAllowedInDocument(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    const doc = document as Document & {
+      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+    };
+    const policy = doc.permissionsPolicy || doc.featurePolicy;
+    if (policy && typeof policy.allowsFeature === 'function') {
+      if (!policy.allowsFeature('identity-credentials-get')) {
+        return false;
+      }
+    } else if (window.self !== window.top) {
+      return false;
+    }
+    return 'IdentityCredential' in window;
+  } catch {
+    return false;
+  }
 }
 
 export function decodeGoogleIdTokenJwt(idToken: string): DecodedGoogleIdProfile | null {
