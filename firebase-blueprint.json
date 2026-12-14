@@ -38,6 +38,7 @@
         "fires": { "type": "integer" },
         "publishedAt": { "type": "string", "maxLength": 64 },
         "uploadedAtMs": { "type": "integer" },
+        "timestamp": { "type": "integer" },
         "hashtags": { "type": "array" },
         "tags": { "type": "array" },
         "isAIGenerated": { "type": "boolean" },
@@ -200,12 +201,34 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LiveStream": {
+      "title": "LiveStream",
+      "description": "Public PlayVibe live stream metadata synced globally.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "visibility": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "maxLength": 32 },
+        "isLive": { "type": "boolean" },
+        "timestamp": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title"]
     }
   },
   "firestore": {
     "videos/{videoId}": {
       "schema": { "$ref": "#/entities/Video" },
       "description": "Publicly synced PlayVibe videos, Shorts, and Live Streams, plus private drafts visible only to owner/admin."
+    },
+    "live_streams/{streamId}": {
+      "schema": { "$ref": "#/entities/LiveStream" },
+      "description": "Publicly readable live stream documents."
     },
     "comments/{commentId}": {
       "schema": { "$ref": "#/entities/Comment" },

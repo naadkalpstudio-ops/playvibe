@@ -164,6 +164,8 @@ export interface VideoItem {
   fires: number;
   publishedAt: string;
   uploadedAtMs?: number;
+  timestamp?: number;
+  createdAt?: unknown;
   hashtags: string[];
   tags: string[];
   isAIGenerated: boolean;

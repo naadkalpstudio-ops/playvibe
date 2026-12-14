@@ -118,6 +118,7 @@ import {
   fetchCloudPublicPostsOnceSDK,
   fetchCloudUsersOnceSDK,
   fetchPublicVideosOnceSDK,
+  getVideoSortTimestamp,
   GOOGLE_WEB_CLIENT_ID,
   GoogleGsiGlobal,
   pushCloudCommentSDK,
@@ -126,6 +127,7 @@ import {
   signInWithGoogleAccountPicker,
   signInWithGoogleIdCredential,
   signOutFirebase,
+  subscribeCloudPublicVideos,
   subscribeFirebaseAuthState,
   syncUserProfileToCloud,
   testConnection,
@@ -417,6 +419,7 @@ export default function App() {
         }
       }
 
+      const nowMs = item.timestamp || item.uploadedAtMs || Date.now();
       const enriched: VideoItem = {
         ...item,
         videoUrl: resolvedVideoUrl,
@@ -429,7 +432,8 @@ export default function App() {
         creatorName: user?.name || item.creatorName || item.channelName,
         creatorHandle: user?.handle || item.creatorHandle || item.channelHandle,
         creatorAvatar: user?.avatar || item.creatorAvatar || item.channelAvatar,
-        uploadedAtMs: item.uploadedAtMs || Date.now(),
+        uploadedAtMs: nowMs,
+        timestamp: nowMs,
       };
 
       const ok = await pushCloudVideoSDK(enriched, ownerAds.firebaseConfigJson);
@@ -604,6 +608,21 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibleOrFocus);
     };
   }, [isOnline, firebaseAuthReady, ownerAds.firebaseConfigJson, syncCloudVideos]);
+
+  useEffect(() => {
+    if (!isOnline || !firebaseAuthReady) return;
+    const cfg = ownerAds.firebaseConfigJson;
+    return subscribeCloudPublicVideos((vids, meta) => {
+      if (meta?.fromCache && vids.length === 0) return;
+      const safeVids = safeArray<VideoItem>(vids);
+      setCloudVideos((prev) => {
+        if (safeVids.length === 0 && cfg?.trim() && prev.length > 0) {
+          return prev;
+        }
+        return safeVids;
+      });
+    }, cfg);
+  }, [isOnline, firebaseAuthReady, ownerAds.firebaseConfigJson]);
 
   const syncedVideoRetryIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -1172,19 +1191,24 @@ export default function App() {
 
     const uploadedById = new Map<string, VideoItem>();
     [
-      ...safeArray(resolvedUserVideos).filter((v) => v.type === 'long' && !v.isShort),
-      ...safeArray(cloudVideos).filter((v) => v.type === 'long' && !v.isShort),
+      ...safeArray(cloudVideos).filter((v) => v.type !== 'short' && !v.isShort),
+      ...safeArray(resolvedUserVideos).filter((v) => v.type !== 'short' && !v.isShort),
     ].forEach((v) => {
-      if (!uploadedById.has(v.id) && !removedIds.includes(v.id)) {
+      if (removedIds.includes(v.id)) return;
+      const existing = uploadedById.get(v.id);
+      if (!existing) {
+        uploadedById.set(v.id, decorateLong(v));
+        return;
+      }
+      // Prefer non-blob HTTPS video URL when merging local & cloud versions
+      if (existing.videoUrl.startsWith('blob:') && !v.videoUrl.startsWith('blob:')) {
         uploadedById.set(v.id, decorateLong(v));
       }
     });
 
-    const uploadedSorted = Array.from(uploadedById.values()).sort((a, b) => {
-      const feat = (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0);
-      if (feat !== 0) return feat;
-      return (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0);
-    });
+    const uploadedSorted = Array.from(uploadedById.values()).sort(
+      (a, b) => getVideoSortTimestamp(b) - getVideoSortTimestamp(a)
+    );
 
     const starterShowcase = safeArray(SEED_VIDEOS)
       .filter((v) => !uploadedById.has(v.id) && !removedIds.includes(v.id))
@@ -1209,16 +1233,22 @@ export default function App() {
 
     const uploadedById = new Map<string, VideoItem>();
     [
-      ...safeArray(resolvedUserVideos).filter((v) => v.type === 'short' && v.isShort),
-      ...safeArray(cloudVideos).filter((v) => v.type === 'short' && v.isShort),
+      ...safeArray(cloudVideos).filter((v) => v.type === 'short' || Boolean(v.isShort)),
+      ...safeArray(resolvedUserVideos).filter((v) => v.type === 'short' || Boolean(v.isShort)),
     ].forEach((v) => {
-      if (!uploadedById.has(v.id) && !removedIds.includes(v.id)) {
+      if (removedIds.includes(v.id)) return;
+      const existing = uploadedById.get(v.id);
+      if (!existing) {
+        uploadedById.set(v.id, decorateShort(v));
+        return;
+      }
+      if (existing.videoUrl.startsWith('blob:') && !v.videoUrl.startsWith('blob:')) {
         uploadedById.set(v.id, decorateShort(v));
       }
     });
 
     const uploadedSorted = Array.from(uploadedById.values()).sort(
-      (a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0)
+      (a, b) => getVideoSortTimestamp(b) - getVideoSortTimestamp(a)
     );
 
     const starterShorts = safeArray(SEED_VIBES)

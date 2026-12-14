@@ -1134,8 +1134,10 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         initialVideo?.title ||
         (isShort ? 'New Vibe Reel 🔥' : 'New PlayVibe Video 🎬');
 
+      const isExplicitPrivate = visibility === 'Private 🔒';
       const resolvedVisibility: VisibilityMode =
-        !asDraft && visibility === 'Public 🌐' ? 'public' : visibility;
+        !asDraft && !isExplicitPrivate ? 'public' : visibility;
+      const nowMs = initialVideo?.timestamp || initialVideo?.uploadedAtMs || Date.now();
 
       const resultItem: VideoItem = {
         ...(initialVideo || {}),
@@ -1192,17 +1194,14 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         creatorAvatar: initialVideo?.creatorAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
         ownerEmail: initialVideo?.ownerEmail || user?.email,
         visibility: resolvedVisibility,
-        status: asDraft
-          ? 'draft'
-          : visibility === 'Schedule ⏰'
-          ? 'scheduled'
-          : 'published',
+        status: asDraft ? 'draft' : 'published',
         scheduledAt: visibility === 'Schedule ⏰' ? scheduledAt : undefined,
         views: initialVideo?.views ?? (asDraft ? 0 : 1),
         likes: initialVideo?.likes ?? 0,
         dislikes: initialVideo?.dislikes ?? 0,
         fires: initialVideo?.fires ?? 0,
-        uploadedAtMs: initialVideo?.uploadedAtMs || Date.now(),
+        uploadedAtMs: nowMs,
+        timestamp: nowMs,
         publishedAt: asDraft
           ? 'Draft'
           : visibility === 'Schedule ⏰'

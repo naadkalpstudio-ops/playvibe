@@ -746,6 +746,25 @@ function extractMillis(val: unknown): number | undefined {
   return undefined;
 }
 
+export function getVideoSortTimestamp(
+  v: Pick<VideoItem, 'createdAt' | 'timestamp' | 'uploadedAtMs'>
+): number {
+  const c = v.createdAt as { toMillis?: () => number } | number | string | undefined;
+  if (c && typeof c === 'object' && typeof c.toMillis === 'function') {
+    try {
+      const ms = c.toMillis();
+      if (Number.isFinite(ms)) return ms;
+    } catch {
+      // ignore
+    }
+  }
+  const cMs = extractMillis(c);
+  if (cMs && Number.isFinite(cMs)) return cMs;
+  if (typeof v.timestamp === 'number' && Number.isFinite(v.timestamp)) return v.timestamp;
+  if (typeof v.uploadedAtMs === 'number' && Number.isFinite(v.uploadedAtMs)) return v.uploadedAtMs;
+  return 0;
+}
+
 // ---- Cloud Video Normalization & Write/Delete ----
 function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem | null {
   const videoUrl =
@@ -856,6 +875,8 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     fires: Number.isFinite(Number(raw.fires)) ? Math.max(0, Math.floor(Number(raw.fires))) : 0,
     publishedAt: typeof raw.publishedAt === 'string' && raw.publishedAt ? raw.publishedAt : 'Recently',
     uploadedAtMs,
+    timestamp: extractMillis(raw.timestamp) ?? uploadedAtMs,
+    createdAt: raw.createdAt,
     hashtags: safeArray<string>(raw.hashtags),
     tags: safeArray<string>(raw.tags),
     isAIGenerated: Boolean(raw.isAIGenerated) || raw.contentType === 'ai',
@@ -902,24 +923,22 @@ export async function pushCloudVideoSDK(
       ? video.channelAvatar
       : '';
 
-  const normalizedVisibility =
-    !video.isDraft && (!video.visibility || isPublicVisibilityValue(video.visibility))
-      ? 'public'
-      : video.visibility || 'public';
-  const normalizedStatus = video.isDraft
-    ? 'draft'
-    : video.visibility === 'Schedule ⏰'
-    ? 'scheduled'
-    : 'published';
+  const rawVis = String(video.visibility || '').trim().toLowerCase();
+  const isExplicitPrivate = rawVis === 'private' || rawVis.startsWith('private');
+  const normalizedVisibility = isExplicitPrivate ? 'Private 🔒' : 'public';
+  const normalizedStatus = video.isDraft ? 'draft' : 'published';
+  const nowMs = Math.floor(Number(video.timestamp ?? video.uploadedAtMs) || Date.now());
 
   try {
     let docExists = false;
     let existingOwnerId: string | null = null;
+    let hasCreatedAt = false;
     try {
       const existingSnap = await getDoc(videoDocRef);
       if (existingSnap.exists()) {
         docExists = true;
         const d = existingSnap.data();
+        hasCreatedAt = Boolean(d?.createdAt);
         existingOwnerId =
           typeof d?.ownerId === 'string' && d.ownerId
             ? d.ownerId
@@ -976,7 +995,8 @@ export async function pushCloudVideoSDK(
       dislikes: Math.max(0, Math.floor(Number(video.dislikes) || 0)),
       fires: Math.max(0, Math.floor(Number(video.fires) || 0)),
       publishedAt: clampString(video.publishedAt, 64, 'Just now'),
-      uploadedAtMs: Math.floor(Number(video.uploadedAtMs) || Date.now()),
+      uploadedAtMs: nowMs,
+      timestamp: nowMs,
       hashtags: safeArray<string>(video.hashtags)
         .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
         .slice(0, 20),
@@ -988,19 +1008,24 @@ export async function pushCloudVideoSDK(
       isAgeRestricted: Boolean(video.isAgeRestricted),
       isUserUpload: true,
       isDraft: Boolean(video.isDraft),
+      ...(!hasCreatedAt ? { createdAt: serverTimestamp() } : {}),
       updatedAt: serverTimestamp(),
     };
 
     if (docExists) {
       await updateDoc(videoDocRef, mutablePayload);
     } else {
-      await setDoc(videoDocRef, {
-        ...mutablePayload,
-        id: videoId,
-        ownerId: safeUid,
-        creatorUid: safeUid,
-        createdAt: serverTimestamp(),
-      });
+      await setDoc(
+        videoDocRef,
+        {
+          ...mutablePayload,
+          id: videoId,
+          ownerId: safeUid,
+          creatorUid: safeUid,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
     }
     return true;
   } catch (error) {
@@ -1189,17 +1214,22 @@ export async function fetchPublicVideosOnceSDK(
     }
   }
 
-  return Array.from(byId.values()).sort((a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0));
+  return Array.from(byId.values()).sort(
+    (a, b) => getVideoSortTimestamp(b) - getVideoSortTimestamp(a)
+  );
 }
 
 // ---- Real-Time onSnapshot Ecosystem Listeners ----
 export function subscribeCloudPublicVideos(
-  onVideos: (videos: VideoItem[]) => void,
+  onVideos: (videos: VideoItem[], meta?: { fromCache: boolean }) => void,
   overrideConfigJson?: string
 ): () => void {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
 
-  const parseSnap = (snap: { forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void }) => {
+  const parseSnap = (snap: {
+    metadata?: { fromCache?: boolean };
+    forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void;
+  }) => {
     const byId = new Map<string, VideoItem>();
     snap.forEach((d) => {
       const raw = d.data() as Record<string, unknown>;
@@ -1209,9 +1239,9 @@ export function subscribeCloudPublicVideos(
       }
     });
     const merged = Array.from(byId.values()).sort(
-      (a, b) => (b.uploadedAtMs || 0) - (a.uploadedAtMs || 0)
+      (a, b) => getVideoSortTimestamp(b) - getVideoSortTimestamp(a)
     );
-    onVideos(merged);
+    onVideos(merged, { fromCache: Boolean(snap.metadata?.fromCache) });
   };
 
   return onSnapshot(collection(firestore, 'videos'), parseSnap, (error) => {
