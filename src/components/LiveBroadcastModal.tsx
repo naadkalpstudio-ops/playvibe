@@ -1021,16 +1021,14 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
               </div>
             </div>
 
-            {!embedded && (
-              <button
-                type="button"
-                onClick={handleCloseSetup}
-                aria-label="Close Live Setup"
-                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleCloseSetup}
+              aria-label="Close Live Setup"
+              className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </header>
 
           {/* Responsive 2-Column Setup Grid */}

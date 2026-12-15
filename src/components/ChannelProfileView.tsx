@@ -105,6 +105,7 @@ interface ChannelProfileViewProps {
   onPublishVibePost?: (post: VibePostItem) => void;
   onToggleVibePostFire?: (postId: string) => void;
   onToggleVibePostCheer?: (postId: string) => void;
+  onVoteVibePostPoll?: (postId: string, optionId: string) => void;
   onReplyVibePost?: (postId: string, text: string) => void;
   onShareVibePost?: (post: VibePostItem) => void;
   onDeleteVibePost?: (postId: string) => void;
@@ -215,6 +216,7 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
   onPublishVibePost,
   onToggleVibePostFire,
   onToggleVibePostCheer,
+  onVoteVibePostPoll,
   onReplyVibePost,
   onShareVibePost,
   onDeleteVibePost,
@@ -752,7 +754,10 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
           const f = e.target.files?.[0];
           if (f) {
             setCirclePhotoFile(f);
-            setCirclePhotoPreview(URL.createObjectURL(f));
+            setCirclePhotoPreview((prev) => {
+              if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+              return URL.createObjectURL(f);
+            });
             setPostError('');
           }
           e.target.value = '';
@@ -1563,7 +1568,10 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
                       type="button"
                       onClick={() => {
                         setCirclePhotoFile(null);
-                        setCirclePhotoPreview('');
+                        setCirclePhotoPreview((prev) => {
+                          if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+                          return '';
+                        });
                       }}
                       className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/75 text-white flex items-center justify-center"
                       aria-label="Remove photo"
@@ -1662,11 +1670,13 @@ export const ChannelProfileView: React.FC<ChannelProfileViewProps> = ({
                     post={post}
                     isVibed={(reactions.vibedPostIds || []).includes(post.id)}
                     isCheered={(reactions.cheeredPostIds || []).includes(post.id)}
+                    votedOptionId={reactions.votedPollPosts?.[post.id] || null}
                     canDelete={
                       isOwner || Boolean(currentUser && post.authorId && post.authorId === currentUser.id)
                     }
                     onToggleVibe={(pid) => onToggleVibePostFire?.(pid)}
                     onToggleCheer={(pid) => onToggleVibePostCheer?.(pid)}
+                    onVotePoll={(pid, oid) => onVoteVibePostPoll?.(pid, oid)}
                     onReply={(pid, txt) => {
                       const modCheck = checkCirclePostModeration(txt, circleSettings, isOwner);
                       if (!modCheck.allowed) {

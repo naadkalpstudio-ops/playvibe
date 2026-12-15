@@ -125,6 +125,7 @@ import {
   pushCloudCommentSDK,
   pushCloudPostSDK,
   pushCloudVideoSDK,
+  signInWithGoogleAccessToken,
   signInWithGoogleAccountPicker,
   signInWithGoogleIdCredential,
   signOutFirebase,
@@ -2220,20 +2221,70 @@ export default function App() {
       }
       return next;
     });
-    setUserVideos((prev) => {
-      const current = safeArray(prev);
-      if (!current.some((v) => v.id === videoId)) return current;
-      const next = current.map((v) =>
-        v.id === videoId ? { ...v, hasLocalThumbBlob: true, thumbnailUrl: objUrl } : v
+
+    const applyThumbUpdate = (finalUrl: string, isLocalBlob: boolean) => {
+      let updatedVideo: VideoItem | null = null;
+      setUserVideos((prev) => {
+        const current = safeArray(prev);
+        if (!current.some((v) => v.id === videoId)) return current;
+        const next = current.map((v) => {
+          if (v.id !== videoId) return v;
+          updatedVideo = { ...v, hasLocalThumbBlob: isLocalBlob, thumbnailUrl: finalUrl };
+          return updatedVideo;
+        });
+        saveUserVideos(next, activeUserIdRef.current);
+        return next;
+      });
+      setWatchTarget((prev) =>
+        prev && prev.video.id === videoId
+          ? { ...prev, video: { ...prev.video, thumbnailUrl: finalUrl, hasLocalThumbBlob: isLocalBlob } }
+          : prev
       );
-      saveUserVideos(next, activeUserIdRef.current);
-      return next;
-    });
-    setWatchTarget((prev) =>
-      prev && prev.video.id === videoId
-        ? { ...prev, video: { ...prev.video, thumbnailUrl: objUrl, hasLocalThumbBlob: true } }
-        : prev
-    );
+      return updatedVideo;
+    };
+
+    applyThumbUpdate(objUrl, true);
+    showAppToast('Updating thumbnail...');
+
+    let cloudThumbUrl: string | null = null;
+    if (!isCloudinaryPresetUnavailable()) {
+      try {
+        const uploaded = await uploadFileToCloudinary(file, {
+          fileName: `${videoId}_thumb.jpg`,
+        });
+        if (uploaded.secureUrl) cloudThumbUrl = uploaded.secureUrl;
+      } catch {
+        // fall back to Firebase Storage
+      }
+    }
+    if (!cloudThumbUrl) {
+      cloudThumbUrl = await uploadMediaBlobToCloudStorage(
+        `videos/${videoId}/${videoId}_thumb.jpg`,
+        file
+      ).catch(() => null);
+    }
+
+    if (cloudThumbUrl) {
+      setHydratedUrls((prev) => ({
+        ...prev,
+        [videoId]: { ...(prev[videoId] || {}), thumbUrl: cloudThumbUrl! },
+      }));
+      const updated = applyThumbUpdate(cloudThumbUrl, false);
+      const targetForCloud =
+        updated ||
+        [...safeArray(userVideos), ...safeArray(cloudVideos)].find((v) => v.id === videoId) ||
+        null;
+      if (targetForCloud && isPubliclyVisible(targetForCloud) && !targetForCloud.isDraft) {
+        void publishVideoToCloudWithMedia({
+          ...targetForCloud,
+          thumbnailUrl: cloudThumbUrl,
+          hasLocalThumbBlob: false,
+        });
+      }
+      showAppToast('Thumbnail updated & synced ✓');
+    } else {
+      showAppToast('Thumbnail saved locally ✓');
+    }
   };
 
   const handleDeleteUserVideo = async (videoId: string) => {
@@ -2342,6 +2393,61 @@ export default function App() {
     if (typeof nextCheers === 'number') {
       void updateCloudPostFieldsSDK(postId, { cheersCount: nextCheers }, ownerAds.firebaseConfigJson);
     }
+  };
+
+  const handleVoteVibePostPoll = (postId: string, optionId: string) => {
+    const prevChoice = reactions.votedPollPosts?.[postId];
+    if (prevChoice === optionId) return;
+
+    updateReactions((prev) => ({
+      ...prev,
+      votedPollPosts: {
+        ...(prev.votedPollPosts || {}),
+        [postId]: optionId,
+      },
+    }));
+
+    const computeNextPollOptions = (opts?: VibePostItem['pollOptions']) =>
+      Array.isArray(opts)
+        ? opts.map((opt) => {
+            const base = Math.max(0, Number(opt.votes) || 0);
+            if (opt.id === optionId) return { ...opt, votes: base + 1 };
+            if (prevChoice && opt.id === prevChoice) return { ...opt, votes: Math.max(0, base - 1) };
+            return opt;
+          })
+        : opts;
+
+    const basePost = resolvedVibePosts.find((p) => p.id === postId);
+    const nextCloudPollOptions = basePost ? computeNextPollOptions(basePost.pollOptions) : undefined;
+
+    setVibePosts((prev) => {
+      const current = safeArray(prev);
+      const existsLocally = current.some((p) => p.id === postId);
+      const next = existsLocally
+        ? current.map((p) =>
+            p.id === postId ? { ...p, pollOptions: computeNextPollOptions(p.pollOptions) } : p
+          )
+        : basePost
+        ? [{ ...basePost, pollOptions: nextCloudPollOptions }, ...current]
+        : current;
+      saveVibePosts(next);
+      return next;
+    });
+
+    setCloudPosts((prev) =>
+      safeArray(prev).map((p) =>
+        p.id === postId ? { ...p, pollOptions: computeNextPollOptions(p.pollOptions) } : p
+      )
+    );
+
+    if (Array.isArray(nextCloudPollOptions) && nextCloudPollOptions.length > 0) {
+      void updateCloudPostFieldsSDK(
+        postId,
+        { pollOptions: nextCloudPollOptions },
+        ownerAds.firebaseConfigJson
+      );
+    }
+    showAppToast('Poll vote recorded 📊 ✓');
   };
 
   const handleReplyVibePost = (postId: string, text: string) => {
@@ -3025,7 +3131,88 @@ export default function App() {
             picture: fbUser.photoURL || undefined,
           });
         }
-      } catch {
+      } catch (err: unknown) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: string }).code)
+            : '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          showAppToast('Google sign-in cancelled.');
+          return;
+        }
+        if (code === 'auth/network-request-failed') {
+          showAppToast('Network unavailable. Check connection or sign in manually.');
+          setMenuOpen(false);
+          setSignInModal({ open: true });
+          return;
+        }
+        const oauthWin = window as unknown as {
+          google?: {
+            accounts?: {
+              oauth2?: {
+                initTokenClient: (cfg: {
+                  client_id: string;
+                  scope: string;
+                  callback: (res: { access_token?: string; error?: string }) => void;
+                  error_callback?: () => void;
+                }) => { requestAccessToken: (override?: { prompt?: string }) => void };
+              };
+            };
+          };
+        };
+        if (clientId && oauthWin.google?.accounts?.oauth2) {
+          try {
+            const tokenClient = oauthWin.google.accounts.oauth2.initTokenClient({
+              client_id: clientId,
+              scope: 'openid email profile',
+              callback: (tokenResp) => {
+                if (!tokenResp.access_token || tokenResp.error) {
+                  setMenuOpen(false);
+                  setSignInModal({ open: true });
+                  return;
+                }
+                const accessToken = tokenResp.access_token;
+                void Promise.all([
+                  signInWithGoogleAccessToken(accessToken),
+                  fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                    headers: { Authorization: `Bearer ${accessToken}` },
+                  }).then((res) => (res.ok ? res.json() : {})),
+                ])
+                  .then(
+                    ([fbUser, info]: [
+                      Awaited<ReturnType<typeof signInWithGoogleAccessToken>>,
+                      { sub?: string; email?: string; name?: string; picture?: string }
+                    ]) => {
+                      const cleanEmail = (fbUser?.email || info.email || '').toLowerCase() || undefined;
+                      const cleanName =
+                        fbUser?.displayName ||
+                        info.name ||
+                        (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+                      completeProfile({
+                        uid: fbUser?.uid,
+                        sub: info.sub,
+                        email: cleanEmail,
+                        name: cleanName,
+                        picture: fbUser?.photoURL || info.picture,
+                      });
+                    }
+                  )
+                  .catch(() => {
+                    setMenuOpen(false);
+                    setSignInModal({ open: true });
+                  });
+              },
+              error_callback: () => {
+                setMenuOpen(false);
+                setSignInModal({ open: true });
+              },
+            });
+            tokenClient.requestAccessToken({ prompt: 'select_account' });
+            return;
+          } catch {
+            // fall through to sign-in modal
+          }
+        }
         setMenuOpen(false);
         setSignInModal({ open: true });
       }
@@ -3523,6 +3710,7 @@ export default function App() {
             onPublishVibePost={(post) => handlePublishVibePost(post, true)}
             onToggleVibePostFire={handleToggleVibePostFire}
             onToggleVibePostCheer={handleToggleVibePostCheer}
+            onVoteVibePostPoll={handleVoteVibePostPoll}
             onReplyVibePost={handleReplyVibePost}
             onShareVibePost={handleShareVibePost}
             onDeleteVibePost={handleDeleteVibePost}
@@ -3708,6 +3896,7 @@ export default function App() {
             }}
             onToggleVibePostFire={handleToggleVibePostFire}
             onToggleVibePostCheer={handleToggleVibePostCheer}
+            onVoteVibePostPoll={handleVoteVibePostPoll}
             onReplyVibePost={handleReplyVibePost}
             onShareVibePost={handleShareVibePost}
             onDeleteVibePost={handleDeleteVibePost}
@@ -3782,6 +3971,7 @@ export default function App() {
             }}
             onToggleVibePostFire={handleToggleVibePostFire}
             onToggleVibePostCheer={handleToggleVibePostCheer}
+            onVoteVibePostPoll={handleVoteVibePostPoll}
             onReplyVibePost={handleReplyVibePost}
             onShareVibePost={handleShareVibePost}
             onDeleteVibePost={handleDeleteVibePost}

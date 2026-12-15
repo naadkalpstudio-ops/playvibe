@@ -21,9 +21,11 @@ interface VibePostCardProps {
   post: VibePostItem;
   isVibed: boolean;
   isCheered: boolean;
+  votedOptionId?: string | null;
   canDelete?: boolean;
   onToggleVibe: (postId: string) => void;
   onToggleCheer: (postId: string) => void;
+  onVotePoll?: (postId: string, optionId: string) => void;
   onReply: (postId: string, text: string) => void;
   onShare: (post: VibePostItem) => void;
   onOpenChannel?: (channelId: string, channelHandle: string) => void;
@@ -42,9 +44,11 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
   post,
   isVibed,
   isCheered,
+  votedOptionId: votedOptionIdProp,
   canDelete = false,
   onToggleVibe,
   onToggleCheer,
+  onVotePoll,
   onReply,
   onShare,
   onOpenChannel,
@@ -52,7 +56,7 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
 }) => {
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
-  const [votedOptionId, setVotedOptionId] = useState<string | null>(() => {
+  const [localVotedOptionId, setLocalVotedOptionId] = useState<string | null>(() => {
     try {
       const raw = localStorage.getItem('pv_vibe_poll_votes');
       const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -75,7 +79,7 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
           typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
             ? (parsed as Record<string, string>)
             : {};
-        setVotedOptionId(map[post.id] || null);
+        setLocalVotedOptionId(map[post.id] || null);
       } catch {
         // ignore
       }
@@ -84,8 +88,10 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
     return () => window.removeEventListener('pv-poll-vote-updated', syncVote);
   }, [post.id]);
 
+  const votedOptionId = votedOptionIdProp || localVotedOptionId;
+
   const handleVotePoll = (optionId: string) => {
-    setVotedOptionId(optionId);
+    setLocalVotedOptionId(optionId);
     try {
       const raw = localStorage.getItem('pv_vibe_poll_votes');
       const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -99,6 +105,7 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
     } catch {
       // ignore
     }
+    onVotePoll?.(post.id, optionId);
   };
 
   const handleSubmitReply = (e: React.FormEvent) => {
@@ -199,8 +206,12 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
 
         {Array.isArray(post.pollOptions) && post.pollOptions.length > 0 && (() => {
           const pollList = post.pollOptions!;
+          const hasParentSync = Boolean(onVotePoll);
           const totalVotes = pollList.reduce(
-            (sum, opt) => sum + (Number(opt.votes) || 0) + (votedOptionId === opt.id ? 1 : 0),
+            (sum, opt) =>
+              sum +
+              (Number(opt.votes) || 0) +
+              (!hasParentSync && votedOptionId === opt.id ? 1 : 0),
             0
           );
           return (
@@ -215,7 +226,9 @@ export const VibePostCard: React.FC<VibePostCardProps> = ({
                 </span>
               </div>
               {pollList.map((opt) => {
-                const count = opt.votes + (votedOptionId === opt.id ? 1 : 0);
+                const count =
+                  (Number(opt.votes) || 0) +
+                  (!hasParentSync && votedOptionId === opt.id ? 1 : 0);
                 const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
                 const isSelected = votedOptionId === opt.id;
                 return (

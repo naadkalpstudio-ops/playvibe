@@ -623,7 +623,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onReportVideo,
   onPlayNextInQueue,
   onJoinVipChannel,
-  onOpenTrending: _onOpenTrending,
+  onOpenTrending,
   currentUserId,
   currentUserEmail,
   onEditVideo,
@@ -835,6 +835,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           }`}
         >
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={onOpenTrending}
+            className="pv-3d-chip px-3 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap shrink-0 bg-gradient-to-r from-orange-500/20 to-rose-500/20 border-orange-500/50 text-orange-500 dark:text-orange-300 hover:border-orange-400"
+          >
+            🔥 Trending
+          </button>
           {CATEGORIES.map((cat) => {
             const active = selectedCategory === cat;
             const activeGlow =

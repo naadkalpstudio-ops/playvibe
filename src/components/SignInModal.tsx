@@ -321,8 +321,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   setError('Could not fetch Google profile details.');
                 });
             },
-            error_callback: () =>
-              setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.'),
+            error_callback: () => {
+              setGoogleLoading(false);
+              setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.');
+            },
           });
           tokenClient.requestAccessToken({ prompt: 'select_account' });
           return;

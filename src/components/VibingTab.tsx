@@ -27,6 +27,7 @@ interface VibingTabProps {
   onOpenCreatePost?: () => void;
   onToggleVibePostFire?: (postId: string) => void;
   onToggleVibePostCheer?: (postId: string) => void;
+  onVoteVibePostPoll?: (postId: string, optionId: string) => void;
   onReplyVibePost?: (postId: string, text: string) => void;
   onShareVibePost?: (post: VibePostItem) => void;
   onDeleteVibePost?: (postId: string) => void;
@@ -51,6 +52,7 @@ export const VibingTab: React.FC<VibingTabProps> = ({
   onOpenCreatePost,
   onToggleVibePostFire,
   onToggleVibePostCheer,
+  onVoteVibePostPoll,
   onReplyVibePost,
   onShareVibePost,
   onDeleteVibePost,
@@ -313,9 +315,11 @@ export const VibingTab: React.FC<VibingTabProps> = ({
                     post={post}
                     isVibed={safeArray<string>(reactions?.vibedPostIds).includes(post.id)}
                     isCheered={safeArray<string>(reactions?.cheeredPostIds).includes(post.id)}
+                    votedOptionId={reactions?.votedPollPosts?.[post.id] || null}
                     canDelete={isPostOwner}
                     onToggleVibe={(pid) => onToggleVibePostFire?.(pid)}
                     onToggleCheer={(pid) => onToggleVibePostCheer?.(pid)}
+                    onVotePoll={(pid, oid) => onVoteVibePostPoll?.(pid, oid)}
                     onReply={(pid, txt) => onReplyVibePost?.(pid, txt)}
                     onShare={(p) => onShareVibePost?.(p)}
                     onOpenChannel={onOpenChannel}

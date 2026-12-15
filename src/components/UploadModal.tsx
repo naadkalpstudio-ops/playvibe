@@ -25,9 +25,10 @@ interface UploadModalProps {
   onToast?: (msg: string) => void;
 }
 
-const MODE_OPTIONS: { id: 'video' | 'short' | 'post'; label: string }[] = [
+const MODE_OPTIONS: { id: 'video' | 'short' | 'live' | 'post'; label: string }[] = [
   { id: 'video', label: 'Video' },
   { id: 'short', label: 'Vibe Short' },
+  { id: 'live', label: 'Live 🔴' },
   { id: 'post', label: 'Post' },
 ];
 

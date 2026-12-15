@@ -115,6 +115,7 @@ interface YouTabProps {
   onOpenShareVibePost?: () => void;
   onToggleVibePostFire?: (postId: string) => void;
   onToggleVibePostCheer?: (postId: string) => void;
+  onVoteVibePostPoll?: (postId: string, optionId: string) => void;
   onReplyVibePost?: (postId: string, text: string) => void;
   onShareVibePost?: (post: VibePostItem) => void;
   onDeleteVibePost?: (postId: string) => void;
@@ -177,6 +178,7 @@ export const YouTab: React.FC<YouTabProps> = ({
   onOpenShareVibePost,
   onToggleVibePostFire,
   onToggleVibePostCheer,
+  onVoteVibePostPoll,
   onReplyVibePost,
   onShareVibePost,
   onDeleteVibePost,
@@ -894,9 +896,11 @@ export const YouTab: React.FC<YouTabProps> = ({
                       post={post}
                       isVibed={Boolean(reactions.vibedPostIds?.includes(post.id))}
                       isCheered={Boolean(reactions.cheeredPostIds?.includes(post.id))}
+                      votedOptionId={reactions.votedPollPosts?.[post.id] || null}
                       canDelete
                       onToggleVibe={(id) => onToggleVibePostFire?.(id)}
                       onToggleCheer={(id) => onToggleVibePostCheer?.(id)}
+                      onVotePoll={(id, oid) => onVoteVibePostPoll?.(id, oid)}
                       onReply={(id, txt) => onReplyVibePost?.(id, txt)}
                       onShare={(p) => onShareVibePost?.(p)}
                       onDelete={onDeleteVibePost}
