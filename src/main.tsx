@@ -1,6 +1,5 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
@@ -106,7 +105,7 @@ if (typeof window !== 'undefined') {
             .filter(
               (k) =>
                 k !== 'playvibe-offline-buffer-v1' &&
-                !k.startsWith('playvibe-cache-v30') &&
+                k !== 'playvibe-media-v31' &&
                 (k.startsWith('workbox-') || k.includes('playvibe'))
             )
             .map((k) => caches.delete(k))
@@ -122,24 +121,46 @@ if (typeof window !== 'undefined') {
   try {
     if ('serviceWorker' in navigator) {
       if (import.meta.env.PROD) {
+        let shouldReloadOnControllerChange = Boolean(navigator.serviceWorker.controller);
+
         navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!shouldReloadOnControllerChange) return;
           void triggerCleanReload();
         });
 
-        const updateSW = registerSW({
-          immediate: true,
-          onRegisteredSW(_swUrl, registration) {
+        void navigator.serviceWorker
+          .register('/sw.js', {scope: '/', updateViaCache: 'none'})
+          .then((registration) => {
             swRegistration = registration;
-            if (registration) {
-              window.setInterval(() => {
-                void registration.update().catch(() => {});
-              }, 60 * 1000);
+
+            if (registration.waiting) {
+              shouldReloadOnControllerChange = true;
+              registration.waiting.postMessage({type: 'SKIP_WAITING'});
             }
-          },
-          onNeedRefresh() {
-            void updateSW(true);
-          },
-        });
+
+            registration.addEventListener('updatefound', () => {
+              const installing = registration.installing;
+              if (!installing) return;
+              if (registration.active || navigator.serviceWorker.controller) {
+                shouldReloadOnControllerChange = true;
+              }
+              installing.addEventListener('statechange', () => {
+                if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                  shouldReloadOnControllerChange = true;
+                  installing.postMessage({type: 'SKIP_WAITING'});
+                }
+              });
+            });
+
+            void navigator.serviceWorker.ready.then(() => {
+              shouldReloadOnControllerChange = true;
+            });
+
+            window.setInterval(() => {
+              void registration.update().catch(() => {});
+            }, 60 * 1000);
+          })
+          .catch(() => {});
       } else {
         void navigator.serviceWorker
           .getRegistrations()

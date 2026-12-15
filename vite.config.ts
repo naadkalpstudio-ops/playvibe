@@ -49,7 +49,10 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        strategies: 'injectManifest',
+        srcDir: 'public',
+        filename: 'sw.js',
+        injectRegister: false,
         includeAssets: [
           'favicon.ico',
           'icon.svg',
@@ -59,51 +62,8 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: playvibeManifest,
-        workbox: {
-          cacheId: 'playvibe-cache-v30',
-          skipWaiting: true,
-          clientsClaim: true,
-          cleanupOutdatedCaches: true,
-          importScripts: ['/sw-offline-buffer.js'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/__\//, /^\/api\//],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/version.json', '**/_headers', '**/_redirects'],
-          runtimeCaching: [
-            {
-              urlPattern: /\/version\.json.*/i,
-              handler: 'NetworkOnly',
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
+        injectManifest: {
+          injectionPoint: undefined,
         },
         devOptions: {
           enabled: false,
@@ -115,6 +75,12 @@ export default defineConfig(() => {
         configureServer(server) {
           server.middlewares.use((_req, res, next) => {
             res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+            next();
+          });
+          server.middlewares.use('/sw.js', (_req, res, next) => {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
             next();
           });
           server.middlewares.use('/version.json', (_req, res) => {
