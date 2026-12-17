@@ -13,6 +13,7 @@ import { UserSession } from '../types';
 import { DEFAULT_GOOGLE_OAUTH_CLIENT_ID, maskEmail, safeArray, validateChannelHandle } from '../utils/db';
 import {
   decodeGoogleIdTokenJwt,
+  disableFedCmForSession,
   disableGoogleAutoSelect,
   ensureGoogleIdentityScript,
   getDefaultGoogleOAuthClientId,
@@ -332,6 +333,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           // ignore
         }
       }
+      if (code === 'auth/popup-blocked') {
+        setError('Google popup was blocked by your browser. Please allow popups for this site and tap Continue with Google again.');
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
       setError(msg);
     }
@@ -347,6 +352,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     const promptTimer = window.setTimeout(() => {
       if (settled) return;
       settled = true;
+      disableFedCmForSession();
+      setGisReady(false);
       void runPopupFallback();
     }, 1500);
     const clearPromptTimer = () => {
@@ -372,6 +379,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       google.accounts?.id?.prompt((notification) => {
         if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
           if (clearPromptTimer()) {
+            disableFedCmForSession();
+            setGisReady(false);
             void runPopupFallback();
           }
         } else if (notification.isDismissedMoment?.()) {
@@ -382,6 +391,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       });
     } catch {
       if (clearPromptTimer()) {
+        disableFedCmForSession();
+        setGisReady(false);
         void runPopupFallback();
       }
     }

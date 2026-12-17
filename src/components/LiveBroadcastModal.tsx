@@ -950,7 +950,9 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
     };
 
     postedRef.current = true;
-    onPublishLive(replayItem, { stayInSummary: true });
+    if (finalVideoUrl) {
+      onPublishLive(replayItem, { stayInSummary: true });
+    }
 
     setRecordedUrl(finalVideoUrl);
     setSummaryStats({
@@ -958,11 +960,15 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
       totalViews,
       peakViewers,
       newVibes: newVibesCount,
-      savedItemId: id,
+      savedItemId: finalVideoUrl ? id : '',
     });
     setEndingLive(false);
     setPhase('summary');
-    onToast?.('Live stream ended and VOD replay auto-saved to Your Videos!');
+    onToast?.(
+      finalVideoUrl
+        ? 'Live stream ended and VOD replay auto-saved to Your Videos!'
+        : 'Live stream ended.'
+    );
   };
 
   const handleCloseSetup = () => {
@@ -1559,9 +1565,19 @@ export const LiveBroadcastModal: React.FC<LiveBroadcastModalProps> = ({
             {/* Header */}
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold mb-2">
+                <div
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold mb-2 ${
+                    recordedUrl
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                      : 'bg-slate-500/15 border-slate-400/35 text-slate-300'
+                  }`}
+                >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Auto-saved to Your Videos</span>
+                  <span>
+                    {recordedUrl
+                      ? 'Auto-saved to Your Videos'
+                      : 'Stream ended · No replay captured'}
+                  </span>
                 </div>
                 <h2 className="text-xl font-extrabold text-white tracking-tight">
                   Stream Finished

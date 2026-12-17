@@ -456,9 +456,21 @@ export interface GoogleGsiGlobal {
   };
 }
 
+let fedCmDisabledInSession = false;
+
+export function disableFedCmForSession(): void {
+  fedCmDisabledInSession = true;
+}
+
 export function isFedCmAllowedInDocument(): boolean {
+  if (fedCmDisabledInSession) return false;
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   try {
+    // Embedded iframes frequently omit allow="identity-credentials-get" on the parent frame,
+    // even when response headers allow it—causing FedCM NotAllowedError rejections.
+    if (window.self !== window.top) {
+      return false;
+    }
     const doc = document as Document & {
       permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
       featurePolicy?: { allowsFeature?: (feature: string) => boolean };
@@ -468,8 +480,6 @@ export function isFedCmAllowedInDocument(): boolean {
       if (!policy.allowsFeature('identity-credentials-get')) {
         return false;
       }
-    } else if (window.self !== window.top) {
-      return false;
     }
     return 'IdentityCredential' in window;
   } catch {
@@ -608,8 +618,10 @@ export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | nu
         ? String((err as { code?: string }).code)
         : '';
     if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment') &&
+      typeof window !== 'undefined' &&
+      window.self === window.top
     ) {
       await signInWithRedirect(auth, provider);
       return null;
@@ -671,9 +683,21 @@ export function subscribeFirebaseAuthState(
   return onAuthStateChanged(auth, onUser);
 }
 
+async function waitForAuthUid(timeoutMs = 2500): Promise<string | null> {
+  if (auth.currentUser?.uid) return auth.currentUser.uid;
+  try {
+    if (typeof auth.authStateReady === 'function') {
+      await withTimeout(auth.authStateReady(), timeoutMs, undefined);
+    }
+  } catch {
+    // proceed
+  }
+  return auth.currentUser?.uid || null;
+}
+
 // ---- User Profile & Private PII Split Sync ----
 export async function syncUserProfileToCloud(session: UserSession): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const uid = await waitForAuthUid();
   if (!uid || !session) return;
   const safeId = toValidFirestoreId(uid, 'user');
   const publicPath = `users/${safeId}`;
@@ -1060,7 +1084,8 @@ export async function deleteCloudVideoSDK(
   videoId: string,
   overrideConfigJson?: string
 ): Promise<void> {
-  if (!auth.currentUser?.uid || !videoId) return;
+  const uid = await waitForAuthUid();
+  if (!uid || !videoId) return;
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const safeId = toValidFirestoreId(videoId, 'vid');
   try {
@@ -1407,7 +1432,8 @@ export async function updateCloudPostFieldsSDK(
   patch: Partial<Pick<VibePostItem, 'vibesCount' | 'cheersCount' | 'replies' | 'pollOptions'>>,
   overrideConfigJson?: string
 ): Promise<void> {
-  if (!auth.currentUser?.uid || !postId) return;
+  const uid = await waitForAuthUid();
+  if (!uid || !postId) return;
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const safeId = toValidFirestoreId(postId, 'vpost');
   try {
@@ -1415,8 +1441,8 @@ export async function updateCloudPostFieldsSDK(
       ...patch,
       updatedAt: serverTimestamp(),
     });
-  } catch {
-    // Post may be local-only seed post
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `posts/${safeId}`, true);
   }
 }
 
@@ -1424,7 +1450,8 @@ export async function deleteCloudPostSDK(
   postId: string,
   overrideConfigJson?: string
 ): Promise<void> {
-  if (!auth.currentUser?.uid || !postId) return;
+  const uid = await waitForAuthUid();
+  if (!uid || !postId) return;
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const safeId = toValidFirestoreId(postId, 'vpost');
   try {
@@ -1628,7 +1655,7 @@ export async function pushCloudCommentSDK(
   comment: CommentItem,
   overrideConfigJson?: string
 ): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const uid = await waitForAuthUid();
   if (!uid || !comment.id || !comment.videoId || !comment.text.trim()) return;
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const safeId = toValidFirestoreId(comment.id, 'c');
@@ -1667,7 +1694,8 @@ export async function updateCloudCommentFieldsSDK(
   patch: Partial<Pick<CommentItem, 'likes' | 'replies' | 'creatorHeart' | 'pinned'>>,
   overrideConfigJson?: string
 ): Promise<void> {
-  if (!auth.currentUser?.uid || !commentId) return;
+  const uid = await waitForAuthUid();
+  if (!uid || !commentId) return;
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
   const safeId = toValidFirestoreId(commentId, 'c');
   try {
@@ -1675,8 +1703,8 @@ export async function updateCloudCommentFieldsSDK(
       ...patch,
       updatedAt: serverTimestamp(),
     });
-  } catch {
-    // Comment may be local-only seed comment; skip silent mismatch
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `comments/${safeId}`, true);
   }
 }
 

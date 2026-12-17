@@ -111,6 +111,7 @@ import {
   decodeGoogleIdTokenJwt,
   deleteCloudPostSDK,
   deleteCloudVideoSDK,
+  disableFedCmForSession,
   ensureFirebaseAuthForPublish,
   ensureGoogleIdentityScript,
   fetchCloudCharactersOnceSDK,
@@ -2833,7 +2834,7 @@ export default function App() {
     const unsub = subscribeFirebaseAuthState((fbUser) => {
       if (!active) return;
       setFirebaseAuthReady(true);
-      if (fbUser) syncFbUser(fbUser, false, false);
+      if (fbUser && !fbUser.isAnonymous) syncFbUser(fbUser, false, false);
     });
 
     void consumeGoogleRedirectResult().then((fbUser) => {
@@ -3146,6 +3147,9 @@ export default function App() {
           setSignInModal({ open: true });
           return;
         }
+        if (code === 'auth/popup-blocked') {
+          showAppToast('Allow popups for this site to sign in with Google.');
+        }
         const oauthWin = window as unknown as {
           google?: {
             accounts?: {
@@ -3242,6 +3246,7 @@ export default function App() {
         const triggerPopupFallback = () => {
           if (settled || fallbackTriggered) return;
           fallbackTriggered = true;
+          disableFedCmForSession();
           if (promptTimer !== null) {
             window.clearTimeout(promptTimer);
             promptTimer = null;
