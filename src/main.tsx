@@ -105,7 +105,7 @@ if (typeof window !== 'undefined') {
             .filter(
               (k) =>
                 k !== 'playvibe-offline-buffer-v1' &&
-                k !== 'playvibe-media-v31' &&
+                k !== 'playvibe-media-v32' &&
                 (k.startsWith('workbox-') || k.includes('playvibe'))
             )
             .map((k) => caches.delete(k))
@@ -156,6 +156,7 @@ if (typeof window !== 'undefined') {
               shouldReloadOnControllerChange = true;
             });
 
+            void registration.update().catch(() => {});
             window.setInterval(() => {
               void registration.update().catch(() => {});
             }, 60 * 1000);

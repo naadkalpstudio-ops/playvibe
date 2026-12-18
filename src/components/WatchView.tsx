@@ -542,29 +542,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
   isMiniModeRef.current = isMiniMode;
   const onExpandFromMiniRef = useRef(onExpandFromMini);
   onExpandFromMiniRef.current = onExpandFromMini;
-  const [miniControlsVisible, setMiniControlsVisible] = useState(false);
-  const miniControlsTimerRef = useRef<number | null>(null);
-  const miniLastTapRef = useRef<number>(0);
-
-  const showMiniControlsBriefly = () => {
-    setMiniControlsVisible(true);
-    if (miniControlsTimerRef.current) {
-      window.clearTimeout(miniControlsTimerRef.current);
-    }
-    miniControlsTimerRef.current = window.setTimeout(() => {
-      setMiniControlsVisible(false);
-      miniControlsTimerRef.current = null;
-    }, 2500);
-  };
 
   useEffect(() => {
     setDragOffsetY(0);
     setMiniOffset({ x: 0, y: 0 });
-    setMiniControlsVisible(false);
-    if (miniControlsTimerRef.current) {
-      window.clearTimeout(miniControlsTimerRef.current);
-      miniControlsTimerRef.current = null;
-    }
     didVerticalDragRef.current = false;
     mouseDragCleanupRef.current?.();
     mouseDragCleanupRef.current = null;
@@ -574,9 +555,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
     return () => {
       mouseDragCleanupRef.current?.();
       mouseDragCleanupRef.current = null;
-      if (miniControlsTimerRef.current) {
-        window.clearTimeout(miniControlsTimerRef.current);
-      }
     };
   }, []);
   const lastSavedSecRef = useRef<number>(-1);
@@ -709,14 +687,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   // Continuous Background Audio Playback (when Audio Mode is active) OR Automatic System PiP on Home/app switch (in Video Mode)
   useEffect(() => {
     if (video.youtubeId) return;
-    let blurTimer: number | null = null;
-    const clearBlurTimer = () => {
-      if (blurTimer !== null) {
-        window.clearTimeout(blurTimer);
-        blurTimer = null;
-      }
-    };
-    const handleVisibilityOrLeave = () => {
+    const handleVisibilityChange = () => {
       const el = videoRef.current;
       if (!el || el.ended) return;
       const isHidden = document.visibilityState === 'hidden';
@@ -754,34 +725,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
         void requestSystemPiP(true);
       }
     };
-    const handleWindowBlur = () => {
-      clearBlurTimer();
-      blurTimer = window.setTimeout(() => {
-        if (document.hasFocus()) return;
-        const el = videoRef.current;
-        if (!el || el.ended) return;
-        if (playerMode === 'audio' || bgAudioMode) {
-          if (userPausedRef.current) return;
-          resumeAudioBoostContext(el);
-          if (dubAudioRef.current) resumeAudioBoostContext(dubAudioRef.current);
-          if (el.paused) el.play().catch(() => {});
-          return;
-        }
-        if (!el.paused && !el.ended && document.pictureInPictureElement !== el) {
-          void requestSystemPiP(true);
-        }
-      }, 120);
-    };
-    document.addEventListener('visibilitychange', handleVisibilityOrLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('blur', handleWindowBlur);
-    window.addEventListener('focus', clearBlurTimer);
     return () => {
-      clearBlurTimer();
-      document.removeEventListener('visibilitychange', handleVisibilityOrLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('blur', handleWindowBlur);
-      window.removeEventListener('focus', clearBlurTimer);
     };
   }, [playerMode, bgAudioMode, video.youtubeId]);
 
@@ -803,29 +751,45 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; amount: number; key: number } | null>(null);
   const [activeVideoSrc, setActiveVideoSrc] = useState<string>(video.videoUrl);
 
-  // Sync system Picture-in-Picture state with native DOM events
+  // Sync system Picture-in-Picture state & return seamlessly to full player when user taps back from PiP
   useEffect(() => {
     const el = videoRef.current;
     if (!el || video.youtubeId) return;
+    let leaveTimer: number | null = null;
     const handleEnterPiP = () => setIsSystemPiP(true);
     const handleLeavePiP = () => {
       setIsSystemPiP(false);
-      if (document.visibilityState === 'visible' && !el.paused && isMiniModeRef.current) {
-        onExpandFromMiniRef.current?.(el.currentTime || 0);
-      } else if (
-        document.visibilityState === 'hidden' &&
-        (playerMode === 'audio' || bgAudioMode) &&
-        !userPausedRef.current &&
-        el.paused &&
-        !el.ended
-      ) {
-        resumeAudioBoostContext(el);
-        el.play().catch(() => {});
-      }
+      if (leaveTimer !== null) window.clearTimeout(leaveTimer);
+      leaveTimer = window.setTimeout(() => {
+        leaveTimer = null;
+        const visibleNow =
+          typeof document === 'undefined' || document.visibilityState === 'visible';
+        if (visibleNow && !el.ended) {
+          if (isMiniModeRef.current) {
+            onExpandFromMiniRef.current?.(el.currentTime || 0);
+          }
+          if (!userPausedRef.current && el.paused) {
+            resumeAudioBoostContext(el);
+            el.play().catch(() => {});
+          }
+          return;
+        }
+        if (
+          !visibleNow &&
+          (playerMode === 'audio' || bgAudioMode) &&
+          !userPausedRef.current &&
+          el.paused &&
+          !el.ended
+        ) {
+          resumeAudioBoostContext(el);
+          el.play().catch(() => {});
+        }
+      }, 60);
     };
     el.addEventListener('enterpictureinpicture', handleEnterPiP);
     el.addEventListener('leavepictureinpicture', handleLeavePiP);
     return () => {
+      if (leaveTimer !== null) window.clearTimeout(leaveTimer);
       el.removeEventListener('enterpictureinpicture', handleEnterPiP);
       el.removeEventListener('leavepictureinpicture', handleLeavePiP);
     };
@@ -1759,7 +1723,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       try {
         navigator.mediaSession.setActionHandler(
           'enterpictureinpicture' as MediaSessionAction,
-          playerMode === 'video' && !bgAudioMode
+          playerMode === 'video'
             ? () => {
                 const el = videoRef.current;
                 if (el && !el.paused && !el.ended && document.pictureInPictureElement !== el) {
@@ -3497,7 +3461,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         </div>
       )}
 
-      {/* Exact YouTube 16:9 Video Player OR Modern YouTube Floating PiP Mini-Player Card */}
+      {/* Exact YouTube 16:9 Video Player OR Modern YouTube-Style Mini-Player Bar */}
       <div
         ref={playerWrapperRef}
         onPointerDown={
@@ -3537,7 +3501,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 if (drag.moved) {
                   setMiniOffset({
                     x: drag.baseX + dx,
-                    y: drag.baseY + dy,
+                    y: Math.max(-16, drag.baseY + dy),
                   });
                 }
               }
@@ -3562,23 +3526,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   const dy = e.clientY - drag.startY;
                   const finalX = drag.baseX + dx;
                   const finalY = drag.baseY + dy;
-
-                  const cardW = isShortMini ? 105 : 176;
-                  const cardH = isShortMini ? 175 : 100;
-                  const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
-                  const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
-                  const leftX = Math.min(0, -(vw - cardW - 24));
-                  const rightX = 0;
-                  const topY = Math.min(0, -(vh - cardH - (bottomNavHidden ? 14 : 74) - 64));
-                  const bottomY = 0;
-
                   const elapsed = Math.max(16, Date.now() - drag.startTime);
                   const vx = dx / elapsed;
                   const swipedOff =
-                    finalX > 72 ||
-                    finalX < leftX - 72 ||
-                    finalY > 80 ||
-                    (Math.abs(dx) > 68 && Math.abs(vx) > 0.48 && Math.abs(dx) > Math.abs(dy) * 1.35);
+                    Math.abs(finalX) > 96 ||
+                    finalY > 48 ||
+                    (Math.abs(dx) > 64 && Math.abs(vx) > 0.45 && Math.abs(dx) > Math.abs(dy) * 1.25);
 
                   if (swipedOff) {
                     userPausedRef.current = true;
@@ -3590,9 +3543,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     return;
                   }
 
-                  const snapX = Math.abs(finalX - leftX) < Math.abs(finalX - rightX) ? leftX : rightX;
-                  const snapY = Math.abs(finalY - topY) < Math.abs(finalY - bottomY) ? topY : bottomY;
-                  setMiniOffset({ x: snapX, y: snapY });
+                  setMiniOffset({ x: 0, y: 0 });
                   window.setTimeout(() => {
                     suppressMiniTapRef.current = false;
                   }, 60);
@@ -3614,45 +3565,23 @@ export const WatchView: React.FC<WatchViewProps> = ({
             ? (e) => {
                 if ((e.target as HTMLElement).closest('button')) return;
                 if (suppressMiniTapRef.current) return;
-                const now = Date.now();
-                const isDoubleTap = now - miniLastTapRef.current < 320;
-                miniLastTapRef.current = now;
-                if (miniControlsVisible || isDoubleTap) {
-                  setMiniControlsVisible(false);
-                  if (miniControlsTimerRef.current) {
-                    window.clearTimeout(miniControlsTimerRef.current);
-                    miniControlsTimerRef.current = null;
-                  }
-                  onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
-                } else {
-                  showMiniControlsBriefly();
-                }
+                onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
               }
             : undefined
         }
         style={
           isMiniMode
             ? (() => {
-                const cardW = isShortMini ? 105 : 176;
-                const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
-                const minLeft = Math.min(0, -(vw - cardW - 24));
-                const overEdge =
-                  miniOffset.x > 30
-                    ? miniOffset.x
-                    : miniOffset.x < minLeft - 30
-                    ? Math.abs(miniOffset.x - minLeft)
-                    : miniOffset.y > 40
-                    ? miniOffset.y
-                    : 0;
+                const overEdge = Math.max(Math.abs(miniOffset.x), Math.max(0, miniOffset.y));
                 return {
                   transform:
                     miniOffset.x !== 0 || miniOffset.y !== 0
                       ? `translate3d(${miniOffset.x}px, ${miniOffset.y}px, 0)`
                       : undefined,
-                  opacity: overEdge > 0 ? Math.max(0.25, 1 - overEdge / 140) : 1,
+                  opacity: overEdge > 20 ? Math.max(0.25, 1 - overEdge / 130) : 1,
                   transition: isMiniDragging
                     ? 'none'
-                    : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, bottom 280ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, bottom 280ms cubic-bezier(0.22, 1, 0.36, 1)',
                   touchAction: 'none',
                 };
               })()
@@ -3681,9 +3610,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         className={
           isMiniMode
-            ? `fixed ${bottomNavHidden ? 'bottom-[14px]' : 'bottom-[74px]'} right-3 z-[80] ${
-                isShortMini ? 'w-[105px] h-[175px]' : 'w-[176px] h-[100px]'
-              } rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.48)] border border-white/25 bg-black group overflow-hidden select-none cursor-pointer`
+            ? `fixed inset-x-2 max-w-xl mx-auto ${
+                bottomNavHidden ? 'bottom-[12px]' : 'bottom-[72px]'
+              } z-[80] h-[64px] rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.52)] border border-[#E5E7EB] dark:border-white/15 bg-white/95 dark:bg-[#12131A]/95 backdrop-blur-xl overflow-hidden select-none cursor-pointer`
             : undefined
         }
       >
@@ -3720,7 +3649,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 }
           }
           className={`relative ${
-            !isMiniMode && !isAnyFullscreen && ambientMode ? 'overflow-visible' : ''
+            isMiniMode
+              ? 'flex items-center w-full h-full pr-1.5 gap-2.5'
+              : !isAnyFullscreen && ambientMode
+              ? 'overflow-visible'
+              : ''
           }`}
         >
         {/* Ambient Cinema Glow Halo (projects soft color aura behind & around 16:9 frame) */}
@@ -3752,8 +3685,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
           style={
             isMiniMode
               ? {
-                  width: '100%',
+                  width: isShortMini ? '54px' : '112px',
                   height: '100%',
+                  flexShrink: 0,
                   background: '#000',
                 }
               : isAnyFullscreen
@@ -3768,7 +3702,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
           }
           className={`relative z-10 bg-black overflow-hidden select-none ${
             isMiniMode
-              ? 'w-full h-full'
+              ? 'h-full shrink-0'
               : isAnyFullscreen
               ? 'w-full flex-1 mx-auto'
               : 'w-full md:max-w-5xl mx-auto'
@@ -4873,60 +4807,62 @@ export const WatchView: React.FC<WatchViewProps> = ({
               })()}
             </>
           )}
-          {/* YouTube Floating Mini-Player: Clean by default, single tap reveals Play/Pause & Close (~2.5s auto-hide), tap again/double-tap expands */}
-          {isMiniMode && (
-            <>
-              <div
-                className={`absolute inset-0 z-20 bg-black/40 transition-opacity duration-200 flex items-center justify-center ${
-                  miniControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    userPausedRef.current = true;
-                    videoRef.current?.pause();
-                    if (dubAudioRef.current && !dubAudioRef.current.paused) {
-                      dubAudioRef.current.pause();
-                    }
-                    onCloseWatch();
-                  }}
-                  aria-label="Close mini player"
-                  className={`absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center border border-white/20 shadow transition-transform active:scale-90 ${
-                    miniControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    showMiniControlsBriefly();
-                    togglePlay();
-                  }}
-                  aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
-                  className={`w-9 h-9 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center border border-white/25 shadow-lg transition-transform active:scale-90 ${
-                    miniControlsVisible ? 'pointer-events-auto' : 'pointer-events-none'
-                  }`}
-                >
-                  {isPlaying ? (
-                    <Pause className="w-4 h-4 fill-white" />
-                  ) : (
-                    <Play className="w-4 h-4 fill-white ml-0.5" />
-                  )}
-                </button>
-              </div>
-              <div className="absolute inset-x-0 bottom-0 z-20 h-[2.5px] bg-white/25 pointer-events-none">
-                <div
-                  className="h-full bg-[#FF0033] transition-[width] duration-150"
-                  style={{ width: `${progressRatio}%` }}
-                />
-              </div>
-            </>
-          )}
         </div>
+
+        {/* YouTube-Style Mini-Player Bar: Title, Channel, Play/Pause & Close (X); tapping anywhere else reopens full watch page */}
+        {isMiniMode && (
+          <>
+            <div className="flex-1 min-w-0 py-1 text-left">
+              <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white truncate leading-snug">
+                {video.title}
+              </p>
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                {video.channelName}
+              </p>
+            </div>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePlay();
+              }}
+              aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
+              title={isPlaying ? 'Pause' : 'Play'}
+              className="w-10 h-10 rounded-full flex items-center justify-center text-[#0F0F0F] dark:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 active:scale-90 transition-all shrink-0"
+            >
+              {isPlaying ? (
+                <Pause className="w-5 h-5 fill-current" />
+              ) : (
+                <Play className="w-5 h-5 fill-current ml-0.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                userPausedRef.current = true;
+                videoRef.current?.pause();
+                if (dubAudioRef.current && !dubAudioRef.current.paused) {
+                  dubAudioRef.current.pause();
+                }
+                onCloseWatch();
+              }}
+              aria-label="Close mini player"
+              title="Close"
+              className="w-10 h-10 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-rose-500 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 active:scale-90 transition-all shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="absolute inset-x-0 bottom-0 z-20 h-[2.5px] bg-slate-200 dark:bg-white/15 pointer-events-none">
+              <div
+                className="h-full bg-[#FF0033] transition-[width] duration-150"
+                style={{ width: `${progressRatio}%` }}
+              />
+            </div>
+          </>
+        )}
 
         {isAnyFullscreen && settingsBottomSheet}
         </div>

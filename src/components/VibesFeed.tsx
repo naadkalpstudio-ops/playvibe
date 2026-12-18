@@ -764,9 +764,64 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         videoRefs.current[activeShort.id]?.pause();
         setPausedId(activeShort.id);
       });
+      const activeEl = videoRefs.current[activeShort.id] as
+        | (HTMLVideoElement & { autoPictureInPicture?: boolean })
+        | undefined;
+      if (activeEl) {
+        try {
+          activeEl.autoPictureInPicture = true;
+        } catch {
+          // ignore unsupported autoPictureInPicture
+        }
+      }
+      try {
+        navigator.mediaSession.setActionHandler(
+          'enterpictureinpicture' as MediaSessionAction,
+          () => {
+            const el = videoRefs.current[activeShort.id];
+            if (
+              el &&
+              !el.paused &&
+              !el.ended &&
+              document.pictureInPictureElement !== el &&
+              document.pictureInPictureEnabled &&
+              typeof el.requestPictureInPicture === 'function'
+            ) {
+              el.requestPictureInPicture().catch(() => {});
+            }
+          }
+        );
+      } catch {
+        // ignore unsupported enterpictureinpicture action
+      }
     } catch {
       // Ignore MediaSession errors
     }
+
+    const triggerShortPiP = () => {
+      const el = videoRefs.current[activeShort.id];
+      if (
+        el &&
+        !el.paused &&
+        !el.ended &&
+        document.pictureInPictureElement !== el &&
+        document.pictureInPictureEnabled &&
+        typeof el.requestPictureInPicture === 'function'
+      ) {
+        el.requestPictureInPicture().catch(() => {});
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        triggerShortPiP();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', triggerShortPiP);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', triggerShortPiP);
+    };
   }, [activeVibeId, shortVibes, pausedId]);
 
   useEffect(() => {

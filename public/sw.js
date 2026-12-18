@@ -1,11 +1,11 @@
-const SW_BUILD_ID = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'v31';
+const SW_BUILD_ID = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'v32';
 const APP_SHELL_CACHE = 'playvibe-app-' + SW_BUILD_ID;
-const MEDIA_CACHE = 'playvibe-media-v31';
+const MEDIA_CACHE = 'playvibe-media-v32';
 const OFFLINE_VIDEO_CACHE = 'playvibe-offline-buffer-v1';
 const KEEP_CACHES = new Set([APP_SHELL_CACHE, MEDIA_CACHE, OFFLINE_VIDEO_CACHE]);
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
+self.addEventListener('install', (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
@@ -139,12 +139,16 @@ async function handleNetworkFirstAppAsset(req, urlObj) {
     const networkResponse = await fetch(networkRequest);
 
     if (networkResponse && networkResponse.ok && isSameOrigin) {
-      const cache = await caches.open(APP_SHELL_CACHE);
-      const cacheKey =
-        req.mode === 'navigate' && urlObj.pathname !== '/' && urlObj.pathname !== '/index.html'
-          ? new Request('/index.html')
-          : req;
-      await cache.put(cacheKey, networkResponse.clone()).catch(() => {});
+      const contentType = networkResponse.headers.get('content-type') || '';
+      const isBundle = /\.(js|mjs|css)(\?|$)/i.test(urlObj.pathname);
+      if (!isBundle || !contentType.includes('text/html')) {
+        const cache = await caches.open(APP_SHELL_CACHE);
+        const cacheKey =
+          req.mode === 'navigate' && urlObj.pathname !== '/' && urlObj.pathname !== '/index.html'
+            ? new Request('/index.html')
+            : req;
+        await cache.put(cacheKey, networkResponse.clone()).catch(() => {});
+      }
     }
     return networkResponse;
   } catch (err) {
