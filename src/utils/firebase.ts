@@ -818,6 +818,7 @@ export async function syncUserProfileToCloud(session: UserSession): Promise<void
 
     if (docExists) {
       await updateDoc(userDocRef, {
+        uid: safeId,
         name: clampString(session.name, 120, 'PlayVibe Creator'),
         handle: safeHandle,
         ...(safeAvatar ? { avatar: safeAvatar } : {}),
@@ -830,6 +831,7 @@ export async function syncUserProfileToCloud(session: UserSession): Promise<void
     } else {
       await setDoc(userDocRef, {
         id: safeId,
+        uid: safeId,
         name: clampString(session.name, 120, 'PlayVibe Creator'),
         handle: safeHandle,
         avatar: safeAvatar,
@@ -2050,3 +2052,144 @@ export function subscribeCloudUsers(
     }
   );
 }
+
+// ---- Creator Monetization Stats & Interest Persistence ----
+export interface CreatorMonetizationStats {
+  subscribers: number;
+  publicWatchHours: number;
+  shortsViews: number;
+  uploadsCount: number;
+  monetizationInterest: boolean;
+}
+
+export async function fetchCreatorMonetizationStatsSDK(
+  uid: string
+): Promise<CreatorMonetizationStats> {
+  const empty: CreatorMonetizationStats = {
+    subscribers: 0,
+    publicWatchHours: 0,
+    shortsViews: 0,
+    uploadsCount: 0,
+    monetizationInterest: false,
+  };
+  const safeId = toValidFirestoreId(uid || '', '');
+  if (!safeId) return empty;
+
+  let subscribers = 0;
+  let monetizationInterest = false;
+  try {
+    const userSnap = await withTimeout(getDoc(doc(db, 'users', safeId)), 4500, null);
+    if (userSnap && userSnap.exists()) {
+      const data = userSnap.data() as Record<string, unknown>;
+      subscribers = Math.max(0, Math.floor(Number(data.vibeCount ?? 0) || 0));
+      monetizationInterest = Boolean(data.monetizationInterest);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${safeId}`, true);
+  }
+
+  let publicWatchHours = 0;
+  let shortsViews = 0;
+  const seenIds = new Set<string>();
+
+  const accumulateDocs = (snap: { forEach: (cb: (d: { id: string; data: () => Record<string, unknown> }) => void) => void } | null) => {
+    if (!snap) return;
+    snap.forEach((docSnap) => {
+      if (seenIds.has(docSnap.id)) return;
+      seenIds.add(docSnap.id);
+      const data = docSnap.data() || {};
+      const isDraft = Boolean(data.isDraft) || data.status === 'draft';
+      const visibility = String(data.visibility || 'public').toLowerCase();
+      if (isDraft || visibility === 'private') return;
+
+      const views = Math.max(0, Math.floor(Number(data.views ?? 0) || 0));
+      const isShort = Boolean(data.isShort) || data.type === 'short';
+      if (isShort) {
+        shortsViews += views;
+      } else {
+        const explicitHours = Number(data.watchHours);
+        if (Number.isFinite(explicitHours) && explicitHours > 0) {
+          publicWatchHours += explicitHours;
+        } else {
+          const durationSec = Math.max(0, Number(data.durationSec ?? data.duration ?? 0) || 0);
+          publicWatchHours += (views * durationSec) / 3600;
+        }
+      }
+    });
+  };
+
+  try {
+    const byOwner = await withTimeout(
+      getDocs(query(collection(db, 'videos'), where('ownerId', '==', safeId), limit(100))),
+      5000,
+      null
+    );
+    accumulateDocs(byOwner as unknown as { forEach: (cb: (d: { id: string; data: () => Record<string, unknown> }) => void) => void } | null);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'videos', true);
+  }
+
+  try {
+    const byCreator = await withTimeout(
+      getDocs(query(collection(db, 'videos'), where('creatorUid', '==', safeId), limit(100))),
+      5000,
+      null
+    );
+    accumulateDocs(byCreator as unknown as { forEach: (cb: (d: { id: string; data: () => Record<string, unknown> }) => void) => void } | null);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'videos', true);
+  }
+
+  return {
+    subscribers,
+    publicWatchHours: Math.round(publicWatchHours * 10) / 10,
+    shortsViews,
+    uploadsCount: seenIds.size,
+    monetizationInterest,
+  };
+}
+
+export async function saveMonetizationInterestSDK(
+  uid: string,
+  interested: boolean
+): Promise<boolean> {
+  const safeId = toValidFirestoreId(uid || '', '');
+  if (!safeId || !auth.currentUser) return false;
+  const userDocRef = doc(db, 'users', safeId);
+  try {
+    const snap = await withTimeout(getDoc(userDocRef), 4000, null);
+    if (snap && snap.exists()) {
+      await updateDoc(userDocRef, {
+        monetizationInterest: interested,
+        monetizationInterestAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        userDocRef,
+        {
+          id: safeId,
+          uid: safeId,
+          name: clampString(auth.currentUser.displayName, 120, 'PlayVibe Creator'),
+          handle: clampString(
+            (auth.currentUser.email || 'creator').split('@')[0].replace(/[^a-zA-Z0-9_]/g, ''),
+            32,
+            'creator'
+          ),
+          avatar: clampString(auth.currentUser.photoURL, 2048, ''),
+          verified: false,
+          vibeCount: 0,
+          monetizationInterest: interested,
+          monetizationInterestAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${safeId}`, true);
+    return false;
+  }
+}
+

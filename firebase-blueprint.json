@@ -115,6 +115,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "handle": { "type": "string", "minLength": 3, "maxLength": 32 },
         "avatar": { "type": "string", "maxLength": 2048 },
@@ -123,6 +124,8 @@
         "country": { "type": "string", "maxLength": 64 },
         "verified": { "type": "boolean" },
         "vibeCount": { "type": "integer" },
+        "monetizationInterest": { "type": "boolean" },
+        "monetizationInterestAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "handle", "verified", "vibeCount", "updatedAt"]

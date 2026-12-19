@@ -1429,6 +1429,7 @@ export default function App() {
   };
 
   const handleToggleLike = (videoId: string) => {
+    if (!requireSignIn('like videos')) return;
     updateReactions((prev) => {
       const likedIds = safeArray(prev.likedIds);
       const dislikedIds = safeArray(prev.dislikedIds);
@@ -1466,6 +1467,7 @@ export default function App() {
   };
 
   const handleToggleVibe = (channelId: string) => {
+    if (!requireSignIn('subscribe to channels')) return;
     updateReactions((prev) => {
       const vibingChannels = safeArray(prev.vibingChannels);
       const active = vibingChannels.includes(channelId);
@@ -3925,6 +3927,12 @@ export default function App() {
             onDeleteVibePost={handleDeleteVibePost}
             onSignIn={() => setSignInModal({ open: true })}
             onGoogleSignIn={handleGoogleSignIn}
+            onSignOut={() => {
+              void signOutFirebase();
+              saveUser(null);
+              setUser(null);
+              reloadScopedUserState(undefined);
+            }}
             onToast={showAppToast}
             viewMode={settings.viewMode || 'mobile'}
             tr={tr}
@@ -4188,6 +4196,27 @@ export default function App() {
           saveSettings(next);
           const nextTr = getTranslation(lang);
           showAppToast(`${nextTr.language}: ${lang === 'All' ? nextTr.allLanguages : getLanguageLabel(lang)}`);
+        }}
+        onNavigateHome={() => {
+          if (watchTarget && !isMiniPlayer) {
+            setIsMiniPlayer(true);
+          }
+          setChannelViewTarget(null);
+          setActiveTab('home');
+        }}
+        onNavigateShorts={() => {
+          if (watchTarget && !isMiniPlayer) {
+            setIsMiniPlayer(true);
+          }
+          setChannelViewTarget(null);
+          setActiveTab('vibes');
+        }}
+        onNavigateYou={() => {
+          if (watchTarget && !isMiniPlayer) {
+            setIsMiniPlayer(true);
+          }
+          setChannelViewTarget(null);
+          setActiveTab('you');
         }}
         onOpenMyChannel={() => {
           if (!requireSignIn('view your channel')) return;

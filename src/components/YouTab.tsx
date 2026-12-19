@@ -16,6 +16,7 @@ import {
   History,
   ImagePlus,
   Lock,
+  LogOut,
   MoreVertical,
   Pencil,
   Play,
@@ -121,6 +122,7 @@ interface YouTabProps {
   onDeleteVibePost?: (postId: string) => void;
   onSignIn?: () => void;
   onGoogleSignIn?: () => Promise<void> | void;
+  onSignOut?: () => void;
   onToast?: (msg: string) => void;
   viewMode?: 'mobile' | 'desktop';
   tr?: TranslationMap;
@@ -184,6 +186,7 @@ export const YouTab: React.FC<YouTabProps> = ({
   onDeleteVibePost,
   onSignIn,
   onGoogleSignIn,
+  onSignOut,
   onToast,
   viewMode = 'mobile',
   tr = DEFAULT_TR,
@@ -445,22 +448,33 @@ export const YouTab: React.FC<YouTabProps> = ({
               </div>
             </button>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={onOpenMyChannel}
                 className="h-9 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/15 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-white flex items-center justify-center gap-1.5"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
-                <span>{tr.yourChannel}</span>
+                <ExternalLink className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                <span className="truncate">{tr.yourChannel}</span>
               </button>
               <button
                 type="button"
                 onClick={onEditChannel}
                 className="h-9 rounded-xl bg-[#FFFFFF] dark:bg-white/5 border border-[#E2E8F0] dark:border-white/15 hover:border-[#00D2FF] text-xs font-bold text-[#0F172A] dark:text-white flex items-center justify-center gap-1.5"
               >
-                <UserCog className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                <span>{tr.edit}</span>
+                <UserCog className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                <span className="truncate">{tr.edit}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSignOut?.();
+                  onToast?.('Signed out cleanly');
+                }}
+                className="h-9 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 hover:bg-rose-100 dark:hover:bg-rose-500/20 text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center justify-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Sign Out</span>
               </button>
             </div>
           </div>
@@ -506,7 +520,7 @@ export const YouTab: React.FC<YouTabProps> = ({
                     d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                   />
                 </svg>
-                <span>Continue with Google (Gmail)</span>
+                <span>Continue with Google</span>
               </button>
               <button
                 type="button"
