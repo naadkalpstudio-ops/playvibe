@@ -1768,48 +1768,54 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                 {soundPickerOpen && (
                   <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#090D16] border border-[#E5E7EB] dark:border-white/15 p-2.5 space-y-2">
                     <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                      {TRENDING_SOUNDS.map((snd) => {
-                        const isSel = selectedSoundTitle === snd.title;
-                        const isPlay = previewingSoundId === snd.id;
-                        return (
-                          <div
-                            key={snd.id}
-                            className={`flex items-center justify-between gap-2 p-2 rounded-xl border ${
-                              isSel
-                                ? 'bg-cyan-50 dark:bg-[#00D2FF]/15 border-[#00D2FF]'
-                                : 'bg-[#FFFFFF] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/10'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => toggleSoundPreview(snd.id, snd.url)}
-                              className="w-7 h-7 rounded-full bg-slate-100 dark:bg-white/10 flex items-center justify-center text-[#0284C7] dark:text-[#00D2FF] shrink-0"
+                      {TRENDING_SOUNDS.length === 0 ? (
+                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 text-center py-3 px-2">
+                          No built-in tracks listed yet. Pick any MP3 or audio file from your device below.
+                        </p>
+                      ) : (
+                        TRENDING_SOUNDS.map((snd) => {
+                          const isSel = selectedSoundTitle === snd.title;
+                          const isPlay = previewingSoundId === snd.id;
+                          return (
+                            <div
+                              key={snd.id}
+                              className={`flex items-center justify-between gap-2 p-2 rounded-xl border ${
+                                isSel
+                                  ? 'bg-cyan-50 dark:bg-[#00D2FF]/15 border-[#00D2FF]'
+                                  : 'bg-[#FFFFFF] dark:bg-[#111827] border-[#E5E7EB] dark:border-white/10'
+                              }`}
                             >
-                              {isPlay ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                            </button>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-bold truncate">{snd.title}</p>
-                              <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                                {snd.creator} · {snd.durationLabel}
-                              </p>
+                              <button
+                                type="button"
+                                onClick={() => toggleSoundPreview(snd.id, snd.url)}
+                                className="w-7 h-7 rounded-full bg-slate-100 dark:bg-white/10 flex items-center justify-center text-[#0284C7] dark:text-[#00D2FF] shrink-0"
+                              >
+                                {isPlay ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                              </button>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold truncate">{snd.title}</p>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {snd.creator} · {snd.durationLabel}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundPreviewAudioRef.current?.pause();
+                                  setPreviewingSoundId(null);
+                                  setSelectedSoundTitle(snd.title);
+                                  setSelectedSoundUrl(snd.url);
+                                  setSelectedLocalSoundFile(null);
+                                  setSoundPickerOpen(false);
+                                }}
+                                className="px-2.5 py-1 rounded-full bg-[#0F0F0F] dark:bg-[#00D2FF] text-white dark:text-[#090D16] text-[10px] font-extrabold shrink-0"
+                              >
+                                {isSel ? 'Selected' : 'Use'}
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                soundPreviewAudioRef.current?.pause();
-                                setPreviewingSoundId(null);
-                                setSelectedSoundTitle(snd.title);
-                                setSelectedSoundUrl(snd.url);
-                                setSelectedLocalSoundFile(null);
-                                setSoundPickerOpen(false);
-                              }}
-                              className="px-2.5 py-1 rounded-full bg-[#0F0F0F] dark:bg-[#00D2FF] text-white dark:text-[#090D16] text-[10px] font-extrabold shrink-0"
-                            >
-                              {isSel ? 'Selected' : 'Use'}
-                            </button>
-                          </div>
-                        );
-                      })}
+                          );
+                        })
+                      )}
                     </div>
 
                     <input

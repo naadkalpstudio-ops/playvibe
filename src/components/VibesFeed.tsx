@@ -47,7 +47,14 @@ import {
   saveBoostLevel,
   saveBoostPercent,
 } from '../utils/audioBooster';
-import { getNextBackupMp4 } from '../utils/videoHealing';
+import {
+  getCachedShortBlobUrl,
+  hasCachedShort,
+  isNetworkSlowOrOffline,
+  preloadShortIntoCache,
+  supportsCorsFetch,
+} from '../utils/offlineBuffer';
+import { getNextBackupMp4, resolveHealthyStreamUrl } from '../utils/videoHealing';
 import { CommentsDrawer } from './CommentsDrawer';
 import { ShareSheetModal } from './ShareSheetModal';
 import { SmartImage } from './SmartImage';
@@ -274,6 +281,18 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   const [moreVibe, setMoreVibe] = useState<VideoItem | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const [healedSrcMap, setHealedSrcMap] = useState<Record<string, string>>({});
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  );
+  const [isSlowNetwork, setIsSlowNetwork] = useState<boolean>(() => isNetworkSlowOrOffline());
+  const [readyVideoIds, setReadyVideoIds] = useState<Record<string, boolean>>({});
+  const [offlineShortBlobMap, setOfflineShortBlobMap] = useState<Record<string, string>>({});
+  const [cachedShortUrls, setCachedShortUrls] = useState<Record<string, boolean>>({});
+  const [offlineActiveShortIds, setOfflineActiveShortIds] = useState<Record<string, boolean>>({});
+  const offlineShortBlobMapRef = useRef<Record<string, string>>({});
+  const offlineShortBlobOrderRef = useRef<string[]>([]);
+  const cachedShortUrlsRef = useRef<Record<string, boolean>>({});
+  const shortPrefetchAbortRef = useRef<AbortController | null>(null);
   const [progressMap, setProgressMap] = useState<Record<string, { cur: number; dur: number }>>({});
   const [draggingVibeId, setDraggingVibeId] = useState<string | null>(null);
   const [shortSpeed, setShortSpeed] = useState<number>(1);
@@ -465,10 +484,191 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     setPausedId(null);
   };
 
+  const storeOfflineShortBlob = (vibeId: string, blobUrl: string) => {
+    const existing = offlineShortBlobMapRef.current[vibeId];
+    if (existing && existing !== blobUrl) {
+      try {
+        URL.revokeObjectURL(existing);
+      } catch {
+        // ignore revoke errors
+      }
+    }
+    const nextOrder = offlineShortBlobOrderRef.current.filter((id) => id !== vibeId);
+    nextOrder.push(vibeId);
+    const evictedIds: string[] = [];
+    while (nextOrder.length > 6) {
+      const oldest = nextOrder.shift();
+      if (oldest) evictedIds.push(oldest);
+    }
+    offlineShortBlobOrderRef.current = nextOrder;
+    const nextMap: Record<string, string> = { ...offlineShortBlobMapRef.current, [vibeId]: blobUrl };
+    evictedIds.forEach((eid) => {
+      const oldUrl = nextMap[eid];
+      if (oldUrl) {
+        try {
+          URL.revokeObjectURL(oldUrl);
+        } catch {
+          // ignore
+        }
+      }
+      delete nextMap[eid];
+    });
+    offlineShortBlobMapRef.current = nextMap;
+    setOfflineShortBlobMap(nextMap);
+    setOfflineActiveShortIds((prev) => ({ ...prev, [vibeId]: true }));
+  };
+
+  useEffect(() => {
+    const updateNet = () => {
+      setIsOnline(typeof navigator === 'undefined' ? true : navigator.onLine !== false);
+      setIsSlowNetwork(isNetworkSlowOrOffline());
+    };
+    window.addEventListener('online', updateNet);
+    window.addEventListener('offline', updateNet);
+    const conn = (navigator as Navigator & {
+      connection?: { addEventListener?: (t: string, cb: () => void) => void; removeEventListener?: (t: string, cb: () => void) => void };
+    }).connection;
+    conn?.addEventListener?.('change', updateNet);
+
+    const onShortCached = (e: Event) => {
+      const detail = (e as CustomEvent<{ url?: string }>).detail;
+      if (detail?.url) {
+        cachedShortUrlsRef.current[detail.url] = true;
+        setCachedShortUrls((prev) => (prev[detail.url!] ? prev : { ...prev, [detail.url!]: true }));
+      }
+    };
+    window.addEventListener('pv-short-cached', onShortCached);
+
+    return () => {
+      window.removeEventListener('online', updateNet);
+      window.removeEventListener('offline', updateNet);
+      conn?.removeEventListener?.('change', updateNet);
+      window.removeEventListener('pv-short-cached', onShortCached);
+      if (shortPrefetchAbortRef.current) {
+        shortPrefetchAbortRef.current.abort();
+        shortPrefetchAbortRef.current = null;
+      }
+      Object.values(offlineShortBlobMapRef.current).forEach((blobUrl) => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      });
+      offlineShortBlobMapRef.current = {};
+      offlineShortBlobOrderRef.current = [];
+    };
+  }, []);
+
+  // Instagram Reels-style background preloading: current + next 2–3 upcoming Shorts + previous Short
+  useEffect(() => {
+    if (shortVibes.length === 0) return;
+    if (shortPrefetchAbortRef.current) {
+      shortPrefetchAbortRef.current.abort();
+    }
+    const abortCtrl = new AbortController();
+    shortPrefetchAbortRef.current = abortCtrl;
+
+    const activeIdx = Math.max(0, shortVibes.findIndex((s) => s.id === activeVibeId));
+    const priorityIndices = [activeIdx, activeIdx + 1, activeIdx + 2, activeIdx + 3, activeIdx - 1].filter(
+      (i, pos, arr) => i >= 0 && i < shortVibes.length && arr.indexOf(i) === pos
+    );
+    const targets = priorityIndices
+      .map((i) => shortVibes[i])
+      .filter((v): v is VideoItem => Boolean(v && !v.youtubeId && v.videoUrl));
+
+    // Gently warm browser decoding buffer for upcoming <video preload="auto"> elements
+    targets.forEach((v, pos) => {
+      if (pos === 0) return;
+      const el = videoRefs.current[v.id];
+      if (el && el.readyState === 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        try {
+          el.load();
+        } catch {
+          // ignore
+        }
+      }
+    });
+
+    (async () => {
+      const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+      const slowNow = isNetworkSlowOrOffline();
+
+      // First check which priority Shorts are already cached offline
+      for (const v of targets) {
+        if (abortCtrl.signal.aborted) return;
+        const cleanUrl = resolveHealthyStreamUrl(v.videoUrl);
+        if (!cleanUrl) continue;
+        const cached = await hasCachedShort(cleanUrl);
+        if (abortCtrl.signal.aborted) return;
+        if (cached) {
+          if (!cachedShortUrlsRef.current[cleanUrl]) {
+            cachedShortUrlsRef.current[cleanUrl] = true;
+            setCachedShortUrls((prev) => ({ ...prev, [cleanUrl]: true }));
+          }
+          // When offline (or slow network without active playback), swap to cached Blob immediately
+          const el = videoRefs.current[v.id];
+          const needsBlobSwap =
+            (!onlineNow || (slowNow && (!el || el.readyState < 2))) &&
+            !offlineShortBlobMapRef.current[v.id];
+          if (needsBlobSwap) {
+            const blobUrl = await getCachedShortBlobUrl(cleanUrl);
+            if (!abortCtrl.signal.aborted && blobUrl) {
+              storeOfflineShortBlob(v.id, blobUrl);
+            }
+          }
+        }
+      }
+
+      if (!onlineNow) return;
+
+      // Sequentially preload current + next 2–3 upcoming Shorts into Cache API
+      for (const v of targets) {
+        if (abortCtrl.signal.aborted) return;
+        const cleanUrl = resolveHealthyStreamUrl(v.videoUrl);
+        if (!cleanUrl || !supportsCorsFetch(cleanUrl)) continue;
+        if (cachedShortUrlsRef.current[cleanUrl]) continue;
+        const ok = await preloadShortIntoCache(cleanUrl, abortCtrl.signal);
+        if (!abortCtrl.signal.aborted && ok) {
+          cachedShortUrlsRef.current[cleanUrl] = true;
+          setCachedShortUrls((prev) => ({ ...prev, [cleanUrl]: true }));
+        }
+      }
+    })();
+
+    return () => {
+      abortCtrl.abort();
+    };
+  }, [activeVibeId, shortVibes, isOnline]);
+
   const healVibeSource = (vibe: VideoItem, currentSrc: string) => {
     const attempt = healAttemptRef.current[vibe.id] || 0;
     healAttemptRef.current[vibe.id] = attempt + 1;
-    if (attempt < 3 && !(currentSrc || '').startsWith('blob:')) {
+    if ((currentSrc || '').startsWith('blob:')) return;
+
+    const cleanOriginal = resolveHealthyStreamUrl(vibe.videoUrl);
+    if (cleanOriginal && attempt === 0) {
+      getCachedShortBlobUrl(cleanOriginal)
+        .then((blobUrl) => {
+          if (blobUrl) {
+            storeOfflineShortBlob(vibe.id, blobUrl);
+            return;
+          }
+          const nextMp4 = getNextBackupMp4(currentSrc || '');
+          if (nextMp4 && nextMp4 !== currentSrc) {
+            setHealedSrcMap((prev) => ({ ...prev, [vibe.id]: nextMp4 }));
+          }
+        })
+        .catch(() => {
+          const nextMp4 = getNextBackupMp4(currentSrc || '');
+          if (nextMp4 && nextMp4 !== currentSrc) {
+            setHealedSrcMap((prev) => ({ ...prev, [vibe.id]: nextMp4 }));
+          }
+        });
+      return;
+    }
+
+    if (attempt < 3) {
       const nextMp4 = getNextBackupMp4(currentSrc || '');
       if (nextMp4 && nextMp4 !== currentSrc) {
         setHealedSrcMap((prev) => ({ ...prev, [vibe.id]: nextMp4 }));
@@ -652,7 +852,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
           const vid = (entry.target as HTMLElement).dataset.vibeId;
           if (!vid) return;
           const videoEl = videoRefs.current[vid];
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
             Object.entries(videoRefs.current).forEach(([otherId, otherEl]) => {
               if (otherId !== vid && otherEl && !otherEl.paused) {
                 otherEl.pause();
@@ -668,7 +868,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                   if (pendingResumeRef.current?.id === vid && pendingResumeRef.current.sec > 0) {
                     videoEl.currentTime = pendingResumeRef.current.sec;
                     pendingResumeRef.current = null;
-                  } else {
+                  } else if (videoEl.currentTime > 0.5 && videoEl.ended) {
                     videoEl.currentTime = 0;
                   }
                 } catch {
@@ -677,12 +877,12 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
               }
               playVibeWithAutoMuteFallback(videoEl, vid);
             }
-          } else if (videoEl && entry.intersectionRatio < 0.25) {
+          } else if (videoEl && entry.intersectionRatio < 0.2) {
             videoEl.pause();
           }
         });
       },
-      { root, threshold: [0.15, 0.65] }
+      { root, threshold: [0.15, 0.55] }
     );
 
     Array.from(root.children).forEach((child) => observer.observe(child));
@@ -947,7 +1147,19 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
             const soundLabel = vibe.shortSoundTitle || vibe.audioTitle || `Original Sound · ${vibe.channelName}`;
 
             const activeIdx = Math.max(0, shortVibes.findIndex((s) => s.id === activeVibeId));
-            const shouldAutoPreload = Math.abs(idx - activeIdx) <= 1;
+            const deltaIdx = idx - activeIdx;
+            const shouldAutoPreload = deltaIdx >= -1 && deltaIdx <= 3;
+            const cleanStreamUrl = resolveHealthyStreamUrl(vibe.videoUrl);
+            const activeVideoSrc =
+              offlineShortBlobMap[vibe.id] ||
+              healedSrcMap[vibe.id] ||
+              cleanStreamUrl ||
+              undefined;
+            const isVideoReady = Boolean(readyVideoIds[vibe.id]);
+            const showOfflineBufferPill =
+              activeVibeId === vibe.id &&
+              (Boolean(offlineActiveShortIds[vibe.id]) ||
+                ((!isOnline || isSlowNetwork) && Boolean(cleanStreamUrl && cachedShortUrls[cleanStreamUrl])));
 
             return (
               <section
@@ -957,6 +1169,17 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
               >
                 {/* Full-Screen 100dvh Edge-to-Edge 9:16 Portrait Stage */}
                 <div className="relative h-[100dvh] w-full sm:w-auto sm:aspect-[9/16] max-w-full mx-auto overflow-hidden bg-black">
+                  {/* Instant Thumbnail Backdrop prevents any black flash while swiping between Shorts */}
+                  {!vibe.youtubeId && vibe.thumbnailUrl && (
+                    <SmartImage
+                      src={vibe.thumbnailUrl}
+                      alt=""
+                      aria-hidden="true"
+                      className={`absolute inset-0 h-full object-cover pointer-events-none select-none transition-opacity duration-300 ${
+                        vibe.duetWithHandle && vibe.duetWithVideoUrl ? 'w-1/2 ml-auto' : 'w-full'
+                      } ${isVideoReady ? 'opacity-0' : 'opacity-100'} ${effectFilterClass}`}
+                    />
+                  )}
                   {vibe.youtubeId ? (
                     <iframe
                       key={vibe.id}
@@ -968,11 +1191,11 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                     />
                   ) : (
                     <video
-                      key={`${vibe.id}:${healedSrcMap[vibe.id] || vibe.videoUrl}`}
+                      key={`${vibe.id}:${offlineShortBlobMap[vibe.id] ? 'offline-blob' : healedSrcMap[vibe.id] || vibe.videoUrl}`}
                       ref={(el) => {
                         videoRefs.current[vibe.id] = el;
                       }}
-                      src={healedSrcMap[vibe.id] || vibe.videoUrl || undefined}
+                      src={activeVideoSrc}
                       poster={vibe.thumbnailUrl}
                       preload={shouldAutoPreload ? 'auto' : 'metadata'}
                       loop={true}
@@ -1041,13 +1264,20 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       }}
                       onLoadedData={(e) => {
                         const el = e.currentTarget;
+                        setReadyVideoIds((prev) => (prev[vibe.id] ? prev : { ...prev, [vibe.id]: true }));
                         applyAudioGainPercent(el, soundPercentRef.current);
                         if (activeVibeId === vibe.id && userPausedIdRef.current !== vibe.id) {
                           playVibeWithAutoMuteFallback(el, vibe.id);
                         }
                       }}
+                      onCanPlay={() => {
+                        setReadyVideoIds((prev) => (prev[vibe.id] ? prev : { ...prev, [vibe.id]: true }));
+                      }}
+                      onPlaying={() => {
+                        setReadyVideoIds((prev) => (prev[vibe.id] ? prev : { ...prev, [vibe.id]: true }));
+                      }}
                       onError={() => {
-                        healVibeSource(vibe, healedSrcMap[vibe.id] || vibe.videoUrl);
+                        healVibeSource(vibe, activeVideoSrc || cleanStreamUrl);
                       }}
                       onPlay={(e) => {
                         if (userPausedIdRef.current === vibe.id && !isHoldPauseRef.current) {
@@ -1103,7 +1333,9 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       onPointerLeave={() => releaseHoldPause(vibe.id, true)}
                       onContextMenu={(e) => e.preventDefault()}
                       onClick={(e) => handleReelClick(e, vibe, isLiked)}
-                      className={`h-full object-cover bg-black cursor-pointer select-none touch-pan-y ${
+                      className={`relative z-[1] h-full object-cover cursor-pointer select-none touch-pan-y transition-opacity duration-200 ${
+                        isVideoReady ? 'opacity-100' : 'opacity-0'
+                      } ${
                         vibe.duetWithHandle && vibe.duetWithVideoUrl ? 'w-1/2 ml-auto' : 'w-full'
                       } ${effectFilterClass}`}
                     />
@@ -1113,7 +1345,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                   {!vibe.youtubeId && vibe.duetWithHandle && vibe.duetWithVideoUrl && (
                     <div className="absolute inset-y-0 left-0 w-1/2 border-r border-white/25 bg-black pointer-events-none overflow-hidden">
                       <video
-                        src={vibe.duetWithVideoUrl || undefined}
+                        src={resolveHealthyStreamUrl(vibe.duetWithVideoUrl) || undefined}
                         autoPlay={!isPaused && !isHoldPaused}
                         loop
                         muted
@@ -1183,6 +1415,13 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                           </button>
                         )}
                       </div>
+
+                      {showOfflineBufferPill && (
+                        <div className="px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-md border border-[#00D2FF]/40 text-[10px] font-semibold text-white/95 flex items-center gap-1.5 shadow-lg pointer-events-none">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#00D2FF]" />
+                          <span>Playing from offline buffer</span>
+                        </div>
+                      )}
 
                       <div className="pointer-events-auto">
                         <button
@@ -2035,7 +2274,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
               </button>
               <video
                 ref={soundPreviewRef}
-                src={soundModalVibe.shortSoundUrl || soundModalVibe.videoUrl}
+                src={resolveHealthyStreamUrl(soundModalVibe.shortSoundUrl || soundModalVibe.videoUrl)}
                 playsInline
                 className="hidden"
                 onEnded={() => setSoundPreviewPlaying(false)}

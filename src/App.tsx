@@ -27,6 +27,7 @@ import { YouSection, YouTab } from './components/YouTab';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { getLanguageLabel, getTranslation } from './data/i18n';
 import { SEED_VIBES, SEED_VIDEOS } from './data/seed';
+import { resolveHealthyStreamUrl } from './utils/videoHealing';
 import {
   AlertLevel,
   AppSettings,
@@ -108,10 +109,8 @@ import {
   CharacterItem,
   CloudPublicUser,
   consumeGoogleRedirectResult,
-  decodeGoogleIdTokenJwt,
   deleteCloudPostSDK,
   deleteCloudVideoSDK,
-  disableFedCmForSession,
   ensureFirebaseAuthForPublish,
   ensureGoogleIdentityScript,
   fetchCloudCharactersOnceSDK,
@@ -121,14 +120,11 @@ import {
   fetchPublicVideosOnceSDK,
   getVideoSortTimestamp,
   GOOGLE_WEB_CLIENT_ID,
-  GoogleGsiGlobal,
-  isFedCmAllowedInDocument,
   pushCloudCommentSDK,
   pushCloudPostSDK,
   pushCloudVideoSDK,
   signInWithGoogleAccessToken,
   signInWithGoogleAccountPicker,
-  signInWithGoogleIdCredential,
   signOutFirebase,
   subscribeCloudPublicVideos,
   subscribeFirebaseAuthState,
@@ -1089,7 +1085,7 @@ export default function App() {
   const resolvedUserVideos = useMemo(
     () =>
       safeArray(userVideos).map((v) => {
-        const safeUrl = String(hydratedUrls[v.id]?.videoUrl || v.videoUrl || '');
+        const safeUrl = resolveHealthyStreamUrl(String(hydratedUrls[v.id]?.videoUrl || v.videoUrl || ''));
         const hydratedTrackMap = hydratedAudioTracks[v.id];
         return {
           ...v,
@@ -1097,7 +1093,7 @@ export default function App() {
           isShort: v.type ? v.type === 'short' : Boolean(v.isShort),
           videoUrl: safeUrl,
           thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl,
-          shortSoundUrl: hydratedUrls[v.id]?.soundUrl || v.shortSoundUrl,
+          shortSoundUrl: resolveHealthyStreamUrl(String(hydratedUrls[v.id]?.soundUrl || v.shortSoundUrl || '')) || undefined,
           audioTracks: Array.isArray(v.audioTracks)
             ? v.audioTracks.map((trk) => ({
                 ...trk,
@@ -1186,7 +1182,7 @@ export default function App() {
       type: 'long' as const,
       isShort: false,
       views: v.views + (liveMetrics.viewIncrements[v.id] || 0),
-      videoUrl: hydratedUrls[v.id]?.videoUrl || v.videoUrl,
+      videoUrl: resolveHealthyStreamUrl(hydratedUrls[v.id]?.videoUrl || v.videoUrl),
       thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl,
       isFeatured: featuredIds.includes(v.id) || v.isFeatured,
       channelVerified: verifiedIds.includes(v.channelId) || v.channelVerified,
@@ -1229,7 +1225,7 @@ export default function App() {
       type: 'short' as const,
       isShort: true,
       views: v.views + (liveMetrics.viewIncrements[v.id] || 0),
-      videoUrl: hydratedUrls[v.id]?.videoUrl || v.videoUrl,
+      videoUrl: resolveHealthyStreamUrl(hydratedUrls[v.id]?.videoUrl || v.videoUrl),
       thumbnailUrl: hydratedUrls[v.id]?.thumbUrl || v.thumbnailUrl,
       channelVerified: verifiedIds.includes(v.channelId) || v.channelVerified,
     });
@@ -3164,6 +3160,9 @@ export default function App() {
             };
           };
         };
+        if (clientId && !oauthWin.google?.accounts?.oauth2) {
+          await ensureGoogleIdentityScript(2500);
+        }
         if (clientId && oauthWin.google?.accounts?.oauth2) {
           try {
             const tokenClient = oauthWin.google.accounts.oauth2.initTokenClient({
@@ -3221,86 +3220,6 @@ export default function App() {
         setSignInModal({ open: true });
       }
     };
-
-    const fedCmAllowed = isFedCmAllowedInDocument();
-    const win = window as unknown as { google?: GoogleGsiGlobal };
-    const google = fedCmAllowed
-      ? win.google?.accounts?.id
-        ? win.google
-        : await ensureGoogleIdentityScript(1800)
-      : null;
-    if (fedCmAllowed && google?.accounts?.id && clientId) {
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        let fallbackTriggered = false;
-        let promptTimer: number | null = null;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          if (promptTimer !== null) {
-            window.clearTimeout(promptTimer);
-            promptTimer = null;
-          }
-          resolve();
-        };
-        const triggerPopupFallback = () => {
-          if (settled || fallbackTriggered) return;
-          fallbackTriggered = true;
-          disableFedCmForSession();
-          if (promptTimer !== null) {
-            window.clearTimeout(promptTimer);
-            promptTimer = null;
-          }
-          void runPopupSignIn().finally(finish);
-        };
-        promptTimer = window.setTimeout(triggerPopupFallback, 1500);
-        try {
-          google.accounts?.id?.initialize({
-            client_id: clientId,
-            callback: (res) => {
-              if (fallbackTriggered) return;
-              const decoded = res?.credential ? decodeGoogleIdTokenJwt(res.credential) : null;
-              if (decoded && res.credential) {
-                void signInWithGoogleIdCredential(res.credential)
-                  .then((fbUser) => {
-                    completeProfile({
-                      uid: fbUser?.uid,
-                      sub: decoded.sub,
-                      email: (fbUser?.email || decoded.email || '').toLowerCase() || undefined,
-                      name: fbUser?.displayName || decoded.name,
-                      picture: fbUser?.photoURL || decoded.picture,
-                    });
-                  })
-                  .catch(() => {
-                    completeProfile({
-                      sub: decoded.sub,
-                      email: decoded.email,
-                      name: decoded.name,
-                      picture: decoded.picture,
-                    });
-                  })
-                  .finally(finish);
-              } else {
-                finish();
-              }
-            },
-            auto_select: false,
-            use_fedcm_for_prompt: true,
-            use_fedcm_for_button: true,
-          });
-          google.accounts?.id?.prompt((notification) => {
-            if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
-              triggerPopupFallback();
-            } else if (notification.isDismissedMoment?.()) {
-              finish();
-            }
-          });
-        } catch {
-          triggerPopupFallback();
-        }
-      });
-      return;
-    }
 
     await runPopupSignIn();
   };

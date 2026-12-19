@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -12,17 +12,12 @@ import {
 import { UserSession } from '../types';
 import { DEFAULT_GOOGLE_OAUTH_CLIENT_ID, maskEmail, safeArray, validateChannelHandle } from '../utils/db';
 import {
-  decodeGoogleIdTokenJwt,
-  disableFedCmForSession,
   disableGoogleAutoSelect,
   ensureGoogleIdentityScript,
   getDefaultGoogleOAuthClientId,
   GOOGLE_WEB_CLIENT_ID,
-  GoogleGsiGlobal,
-  isFedCmAllowedInDocument,
   signInWithGoogleAccessToken,
   signInWithGoogleAccountPicker,
-  signInWithGoogleIdCredential,
   syncUserProfileToCloud,
 } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
@@ -111,20 +106,17 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   onAddAccount,
   onSignOut,
 }) => {
-  const gisBtnRef = useRef<HTMLDivElement>(null);
-  const safeSavedAccounts = Array.isArray(savedAccounts) ? savedAccounts : [];
-  const safeHandles = safeArray<string>(existingHandles);
-  const googleClientId = (
-    googleOAuthClientId ||
-    GOOGLE_WEB_CLIENT_ID ||
-    getDefaultGoogleOAuthClientId() ||
-    DEFAULT_GOOGLE_OAUTH_CLIENT_ID
-  ).trim();
-
   const [step, setStep] = useState<'main' | 'accounts'>('main');
   const [error, setError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
-  const [gisReady, setGisReady] = useState(false);
+
+  const safeSavedAccounts = safeArray(savedAccounts);
+  const safeHandles = safeArray(existingHandles);
+  const googleClientId =
+    (googleOAuthClientId || '').trim() ||
+    getDefaultGoogleOAuthClientId() ||
+    GOOGLE_WEB_CLIENT_ID ||
+    DEFAULT_GOOGLE_OAUTH_CLIENT_ID;
 
   const finalizeGoogleSession = (profile: {
     uid?: string;
@@ -172,35 +164,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     return session;
   };
 
-  const handleGisCredentialRef = useRef<(credential: string) => void>(() => {});
-  handleGisCredentialRef.current = (credential: string) => {
-    const decoded = decodeGoogleIdTokenJwt(credential);
-    if (!decoded) {
-      setGoogleLoading(false);
-      setError('Could not read Google profile token. Try again below.');
-      return;
-    }
-    setGoogleLoading(true);
-    void signInWithGoogleIdCredential(credential)
-      .then((fbUser) => {
-        finalizeGoogleSession({
-          uid: fbUser?.uid,
-          sub: decoded.sub,
-          email: (fbUser?.email || decoded.email || '').toLowerCase() || undefined,
-          name: fbUser?.displayName || decoded.name,
-          picture: fbUser?.photoURL || decoded.picture,
-        });
-      })
-      .catch(() => {
-        finalizeGoogleSession({
-          sub: decoded.sub,
-          email: decoded.email,
-          name: decoded.name,
-          picture: decoded.picture,
-        });
-      });
-  };
-
   useEffect(() => {
     if (open) {
       setStep('main');
@@ -208,50 +171,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setGoogleLoading(false);
     }
   }, [open]);
-
-  // Load Google Identity Services & render a native Google Sign-In fallback button when FedCM is permitted
-  useEffect(() => {
-    const fedCmAllowed = isFedCmAllowedInDocument();
-    if (!open || step !== 'main' || !googleClientId || !fedCmAllowed) {
-      setGisReady(false);
-      return;
-    }
-    let active = true;
-    void ensureGoogleIdentityScript(3500).then((google) => {
-      if (!active || !google?.accounts?.id) return;
-      try {
-        google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: (res) => {
-            if (res?.credential) {
-              handleGisCredentialRef.current(res.credential);
-            }
-          },
-          auto_select: false,
-          use_fedcm_for_prompt: true,
-          use_fedcm_for_button: true,
-        });
-        if (gisBtnRef.current && google.accounts.id.renderButton) {
-          gisBtnRef.current.innerHTML = '';
-          const targetWidth = Math.min(340, Math.max(240, gisBtnRef.current.clientWidth || 300));
-          google.accounts.id.renderButton(gisBtnRef.current, {
-            theme: 'outline',
-            size: 'large',
-            type: 'standard',
-            shape: 'pill',
-            text: 'continue_with',
-            width: targetWidth,
-          });
-          setGisReady(true);
-        }
-      } catch {
-        setGisReady(false);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [open, step, googleClientId]);
 
   if (!open) return null;
 
@@ -284,53 +203,58 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         setError('Network unavailable. Connect to internet or use an existing account below.');
         return;
       }
-      const win = window as unknown as { google?: GoogleOAuth2Global };
-      if (googleClientId && win.google?.accounts?.oauth2) {
-        try {
-          const tokenClient = win.google.accounts.oauth2.initTokenClient({
-            client_id: googleClientId,
-            scope: 'openid email profile',
-            callback: (tokenResp) => {
-              if (!tokenResp.access_token || tokenResp.error) {
-                setGoogleLoading(false);
-                setError('Unable to open Google Account picker. Please check browser popup settings.');
-                return;
-              }
-              const accessToken = tokenResp.access_token;
-              Promise.all([
-                signInWithGoogleAccessToken(accessToken),
-                fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                  headers: { Authorization: `Bearer ${accessToken}` },
-                }).then((res) => (res.ok ? res.json() : {})),
-              ])
-                .then(([fbUser, info]: [Awaited<ReturnType<typeof signInWithGoogleAccessToken>>, { sub?: string; email?: string; name?: string; picture?: string }]) => {
-                  const cleanEmail = (fbUser?.email || info.email || '').toLowerCase() || undefined;
-                  const cleanName =
-                    fbUser?.displayName ||
-                    info.name ||
-                    (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-                  finalizeGoogleSession({
-                    uid: fbUser?.uid,
-                    sub: info.sub,
-                    email: cleanEmail,
-                    name: cleanName,
-                    picture: fbUser?.photoURL || info.picture,
-                  });
-                })
-                .catch(() => {
+      if (googleClientId) {
+        const win = window as unknown as { google?: GoogleOAuth2Global };
+        if (!win.google?.accounts?.oauth2) {
+          await ensureGoogleIdentityScript(2500);
+        }
+        if (win.google?.accounts?.oauth2) {
+          try {
+            const tokenClient = win.google.accounts.oauth2.initTokenClient({
+              client_id: googleClientId,
+              scope: 'openid email profile',
+              callback: (tokenResp) => {
+                if (!tokenResp.access_token || tokenResp.error) {
                   setGoogleLoading(false);
-                  setError('Could not fetch Google profile details.');
-                });
-            },
-            error_callback: () => {
-              setGoogleLoading(false);
-              setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.');
-            },
-          });
-          tokenClient.requestAccessToken({ prompt: 'select_account' });
-          return;
-        } catch {
-          // ignore
+                  setError('Unable to open Google Account picker. Please check browser popup settings.');
+                  return;
+                }
+                const accessToken = tokenResp.access_token;
+                Promise.all([
+                  signInWithGoogleAccessToken(accessToken),
+                  fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                    headers: { Authorization: `Bearer ${accessToken}` },
+                  }).then((res) => (res.ok ? res.json() : {})),
+                ])
+                  .then(([fbUser, info]: [Awaited<ReturnType<typeof signInWithGoogleAccessToken>>, { sub?: string; email?: string; name?: string; picture?: string }]) => {
+                    const cleanEmail = (fbUser?.email || info.email || '').toLowerCase() || undefined;
+                    const cleanName =
+                      fbUser?.displayName ||
+                      info.name ||
+                      (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+                    finalizeGoogleSession({
+                      uid: fbUser?.uid,
+                      sub: info.sub,
+                      email: cleanEmail,
+                      name: cleanName,
+                      picture: fbUser?.photoURL || info.picture,
+                    });
+                  })
+                  .catch(() => {
+                    setGoogleLoading(false);
+                    setError('Could not fetch Google profile details.');
+                  });
+              },
+              error_callback: () => {
+                setGoogleLoading(false);
+                setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.');
+              },
+            });
+            tokenClient.requestAccessToken({ prompt: 'select_account' });
+            return;
+          } catch {
+            // ignore
+          }
         }
       }
       if (code === 'auth/popup-blocked') {
@@ -342,85 +266,15 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     }
   };
 
-  const triggerGisPromptWithFallback = (google: GoogleGsiGlobal) => {
-    const fedCmAllowed = isFedCmAllowedInDocument();
-    if (!fedCmAllowed) {
-      void runPopupFallback();
-      return;
-    }
-    let settled = false;
-    const promptTimer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      disableFedCmForSession();
-      setGisReady(false);
-      void runPopupFallback();
-    }, 1500);
-    const clearPromptTimer = () => {
-      if (settled) return false;
-      settled = true;
-      window.clearTimeout(promptTimer);
-      return true;
-    };
-    try {
-      google.accounts?.id?.initialize({
-        client_id: googleClientId,
-        callback: (res) => {
-          window.clearTimeout(promptTimer);
-          settled = true;
-          if (res?.credential) {
-            handleGisCredentialRef.current(res.credential);
-          }
-        },
-        auto_select: false,
-        use_fedcm_for_prompt: true,
-        use_fedcm_for_button: true,
-      });
-      google.accounts?.id?.prompt((notification) => {
-        if (notification.isNotDisplayed?.() || notification.isSkippedMoment?.()) {
-          if (clearPromptTimer()) {
-            disableFedCmForSession();
-            setGisReady(false);
-            void runPopupFallback();
-          }
-        } else if (notification.isDismissedMoment?.()) {
-          window.clearTimeout(promptTimer);
-          settled = true;
-          setGoogleLoading(false);
-        }
-      });
-    } catch {
-      if (clearPromptTimer()) {
-        disableFedCmForSession();
-        setGisReady(false);
-        void runPopupFallback();
-      }
-    }
-  };
-
   const handleContinueWithGoogle = async () => {
     setError('');
     setGoogleLoading(true);
-    if (!isFedCmAllowedInDocument()) {
-      await runPopupFallback();
-      return;
-    }
-    const win = window as unknown as { google?: GoogleGsiGlobal };
-    if (win.google?.accounts?.id) {
-      triggerGisPromptWithFallback(win.google);
-      return;
-    }
-    const loadedGoogle = await ensureGoogleIdentityScript(1800);
-    if (loadedGoogle?.accounts?.id) {
-      triggerGisPromptWithFallback(loadedGoogle);
-      return;
-    }
     await runPopupFallback();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[96] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="signin-modal-title"
@@ -524,11 +378,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   {googleLoading ? 'Opening Google Account Picker...' : 'Continue with Google'}
                 </span>
               </button>
-
-              <div
-                ref={gisBtnRef}
-                className={gisReady ? 'flex justify-center min-h-[44px]' : 'hidden'}
-              />
 
               {safeSavedAccounts.length > 0 && (
                 <button

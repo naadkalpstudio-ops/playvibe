@@ -63,11 +63,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         <>
           <div
             onClick={() => setCreateMenuOpen(false)}
-            className="fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[84] bg-black/55 backdrop-blur-[2px]"
             aria-hidden="true"
           />
           <div
-            className="fixed bottom-[68px] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,360px)] pv-create-menu-spring"
+            className="fixed bottom-[68px] left-1/2 -translate-x-1/2 z-[86] w-[min(92vw,360px)] pv-create-menu-spring"
             role="dialog"
             aria-label="Create on PlayVibe"
           >
@@ -172,7 +172,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
       <nav
         style={{ transition: 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)' }}
-        className={`fixed bottom-0 left-0 right-0 z-40 h-[58px] bg-[#FFFFFF]/92 dark:bg-[#0B0C10]/94 backdrop-blur-xl border-t border-[#E5E7EB]/90 dark:border-white/10 px-1.5 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] ${
+        className={`fixed bottom-0 left-0 right-0 ${
+          createMenuOpen ? 'z-[86]' : 'z-40'
+        } h-[58px] bg-[#FFFFFF]/92 dark:bg-[#0B0C10]/94 backdrop-blur-xl border-t border-[#E5E7EB]/90 dark:border-white/10 px-1.5 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] ${
           hidden ? 'translate-y-full pointer-events-none' : 'translate-y-0'
         }`}
         aria-label="Primary Bottom Navigation"

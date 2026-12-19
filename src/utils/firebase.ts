@@ -38,6 +38,7 @@ setLogLevel('silent');
 import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import bundledConfig from '../../firebase-applet-config.json';
 import { CommentItem, CreatorCategory, UserSession, VibePostItem, VideoItem } from '../types';
+import { resolveHealthyStreamUrl } from './videoHealing';
 import {
   clearExplicitSignOutFlag,
   normalizeCreatorCategory,
@@ -456,35 +457,18 @@ export interface GoogleGsiGlobal {
   };
 }
 
-let fedCmDisabledInSession = false;
+let fedCmDisabledInSession = true;
 
 export function disableFedCmForSession(): void {
   fedCmDisabledInSession = true;
 }
 
 export function isFedCmAllowedInDocument(): boolean {
+  // Always use standard Firebase OAuth2 popup / GSI token-client account picker
+  // rather than FedCM One Tap so embedded iframes, WebViews, PWAs, and browsers
+  // with identity-credentials-get disabled never emit FedCM NotAllowedError.
   if (fedCmDisabledInSession) return false;
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  try {
-    // Embedded iframes frequently omit allow="identity-credentials-get" on the parent frame,
-    // even when response headers allow it—causing FedCM NotAllowedError rejections.
-    if (window.self !== window.top) {
-      return false;
-    }
-    const doc = document as Document & {
-      permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
-      featurePolicy?: { allowsFeature?: (feature: string) => boolean };
-    };
-    const policy = doc.permissionsPolicy || doc.featurePolicy;
-    if (policy && typeof policy.allowsFeature === 'function') {
-      if (!policy.allowsFeature('identity-credentials-get')) {
-        return false;
-      }
-    }
-    return 'IdentityCredential' in window;
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export function decodeGoogleIdTokenJwt(idToken: string): DecodedGoogleIdProfile | null {
@@ -866,7 +850,7 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     id: typeof raw.id === 'string' && raw.id ? raw.id : docId,
     title: typeof raw.title === 'string' && raw.title ? raw.title : 'Untitled Video',
     description: typeof raw.description === 'string' ? raw.description : '',
-    videoUrl,
+    videoUrl: resolveHealthyStreamUrl(videoUrl),
     youtubeId: typeof raw.youtubeId === 'string' ? raw.youtubeId : undefined,
     thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl : '',
     durationSec: Number.isFinite(Number(raw.durationSec)) && Number(raw.durationSec) > 0 ? Number(raw.durationSec) : 18,
@@ -878,7 +862,8 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     isFeatured: Boolean(raw.isFeatured),
     audioTitle: typeof raw.audioTitle === 'string' ? raw.audioTitle : undefined,
     shortSoundTitle: typeof raw.shortSoundTitle === 'string' ? raw.shortSoundTitle : undefined,
-    shortSoundUrl: typeof raw.shortSoundUrl === 'string' ? raw.shortSoundUrl : undefined,
+    shortSoundUrl:
+      typeof raw.shortSoundUrl === 'string' ? resolveHealthyStreamUrl(raw.shortSoundUrl) : undefined,
     category,
     language: typeof raw.language === 'string' && raw.language ? raw.language : 'English',
     channelId:

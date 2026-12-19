@@ -107,9 +107,11 @@ import {
 import {
   getOfflineBufferedVideoBlobUrl,
   hasOfflineVideoBuffer,
+  isNetworkSlowOrOffline,
+  OFFLINE_BUFFER_TARGET_SECONDS,
   preloadLongVideoOfflineBuffer,
 } from '../utils/offlineBuffer';
-import { createInMemoryWebmVideo, getNextBackupMp4 } from '../utils/videoHealing';
+import { createInMemoryWebmVideo, getNextBackupMp4, resolveHealthyStreamUrl } from '../utils/videoHealing';
 import { AdSlotContainer } from './AdSlotContainer';
 import { CommentsDrawer } from './CommentsDrawer';
 import { DurationPill } from './DurationPill';
@@ -749,7 +751,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [overlayBadge, setOverlayBadge] = useState<{ label: string; key: number } | null>(null);
   const overlayBadgeTimerRef = useRef<number | null>(null);
   const [seekFeedback, setSeekFeedback] = useState<{ side: 'left' | 'right'; amount: number; key: number } | null>(null);
-  const [activeVideoSrc, setActiveVideoSrc] = useState<string>(video.videoUrl);
+  const [activeVideoSrc, setActiveVideoSrc] = useState<string>(() => resolveHealthyStreamUrl(video.videoUrl));
 
   // Sync system Picture-in-Picture state & return seamlessly to full player when user taps back from PiP
   useEffect(() => {
@@ -808,8 +810,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false
   );
+  const [isSlowNetwork, setIsSlowNetwork] = useState<boolean>(() => isNetworkSlowOrOffline());
   const [offlineBufferReady, setOfflineBufferReady] = useState(false);
+  const [playingFromOfflineBlob, setPlayingFromOfflineBlob] = useState(false);
+  const [bufferedAheadSec, setBufferedAheadSec] = useState(0);
+  const [bufferedEndRatio, setBufferedEndRatio] = useState(0);
+  const [isStalledWithBuffer, setIsStalledWithBuffer] = useState(false);
   const offlineBlobUrlRef = useRef<string | null>(null);
+  const lastRollingPrefetchSecRef = useRef<number>(-1);
+  const bufferAbortRef = useRef<AbortController | null>(null);
 
   const [descOpen, setDescOpen] = useState(false);
   const [descTab, setDescTab] = useState<'desc' | 'chapters' | 'lyrics'>('desc');
@@ -1297,13 +1306,14 @@ export const WatchView: React.FC<WatchViewProps> = ({
     const attempt = healAttemptRef.current;
     healAttemptRef.current += 1;
 
+    const resolvedBaseUrl = resolveHealthyStreamUrl(video.videoUrl);
     if (
       !video.isShort &&
       video.type === 'long' &&
-      video.videoUrl &&
+      resolvedBaseUrl &&
       !(activeVideoSrc || '').startsWith('blob:')
     ) {
-      const bufferedBlob = await getOfflineBufferedVideoBlobUrl(video.videoUrl);
+      const bufferedBlob = await getOfflineBufferedVideoBlobUrl(resolvedBaseUrl);
       if (bufferedBlob) {
         capturePlaybackForSrcSwap();
         if (offlineBlobUrlRef.current && offlineBlobUrlRef.current !== bufferedBlob) {
@@ -1311,6 +1321,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         offlineBlobUrlRef.current = bufferedBlob;
         setOfflineBufferReady(true);
+        setPlayingFromOfflineBlob(true);
         setActiveVideoSrc(bufferedBlob);
         return;
       }
@@ -1337,15 +1348,45 @@ export const WatchView: React.FC<WatchViewProps> = ({
     }
   };
 
-  // Prefetch first ~2 minutes (~18 MB) of long videos for instant offline playback resilience
+  const syncVideoBufferedRanges = (el: HTMLVideoElement | null) => {
+    if (!el || !el.buffered || el.buffered.length === 0) return;
+    const t = el.currentTime || 0;
+    const dur = el.duration && isFinite(el.duration) && el.duration > 0 ? el.duration : duration || 0;
+    let end = 0;
+    for (let i = 0; i < el.buffered.length; i += 1) {
+      const s = el.buffered.start(i);
+      const e = el.buffered.end(i);
+      if (s <= t + 0.5 && e >= end) {
+        end = e;
+      } else if (e > end && s === 0) {
+        end = e;
+      }
+    }
+    const ahead = Math.max(0, end - t);
+    setBufferedAheadSec(ahead);
+    if (dur > 0) {
+      setBufferedEndRatio(Math.min(100, Math.max(0, (end / dur) * 100)));
+    }
+  };
+
+  // Prefetch & rollingly cache up to the next 2 minutes (120 seconds) of long videos safely
   useEffect(() => {
     setOfflineBufferReady(false);
+    setPlayingFromOfflineBlob(false);
+    setBufferedAheadSec(0);
+    setBufferedEndRatio(0);
+    setIsStalledWithBuffer(false);
+    lastRollingPrefetchSecRef.current = -1;
+    if (bufferAbortRef.current) {
+      bufferAbortRef.current.abort();
+      bufferAbortRef.current = null;
+    }
     if (offlineBlobUrlRef.current) {
       URL.revokeObjectURL(offlineBlobUrlRef.current);
       offlineBlobUrlRef.current = null;
     }
 
-    const cleanUrl = (video.videoUrl || '').trim();
+    const cleanUrl = resolveHealthyStreamUrl(video.videoUrl || '');
     const isCacheableLong =
       !video.isShort &&
       video.type === 'long' &&
@@ -1356,6 +1397,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
     if (!isCacheableLong) return;
 
     let cancelled = false;
+    const abortCtrl = new AbortController();
+    bufferAbortRef.current = abortCtrl;
+
     const handleBufferReady = (ev: Event) => {
       const detail = (ev as CustomEvent<{ url?: string }>).detail;
       if (!cancelled && detail?.url === cleanUrl) {
@@ -1377,6 +1421,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
           if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
           capturePlaybackForSrcSwap();
           offlineBlobUrlRef.current = blobUrl;
+          setPlayingFromOfflineBlob(true);
           setActiveVideoSrc(blobUrl);
         } else if (blobUrl) {
           URL.revokeObjectURL(blobUrl);
@@ -1385,7 +1430,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
       }
 
       if (!alreadyBuffered) {
-        const ok = await preloadLongVideoOfflineBuffer(cleanUrl);
+        const ok = await preloadLongVideoOfflineBuffer(cleanUrl, {
+          currentTimeSec: startAtSec || 0,
+          durationSec: video.durationSec,
+          signal: abortCtrl.signal,
+        });
         if (!cancelled && ok) {
           setOfflineBufferReady(true);
         }
@@ -1396,6 +1445,8 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
     const handleOfflineSwitch = () => {
       setIsOnline(false);
+      setIsSlowNetwork(true);
+      syncVideoBufferedRanges(videoRef.current);
       void (async () => {
         const el = videoRef.current;
         if (!el || (el.src && el.src.startsWith('blob:'))) return;
@@ -1405,6 +1456,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
           capturePlaybackForSrcSwap();
           offlineBlobUrlRef.current = blobUrl;
           setOfflineBufferReady(true);
+          setPlayingFromOfflineBlob(true);
           setActiveVideoSrc(blobUrl);
         } else if (blobUrl) {
           URL.revokeObjectURL(blobUrl);
@@ -1413,21 +1465,33 @@ export const WatchView: React.FC<WatchViewProps> = ({
     };
     const handleOnlineRecover = () => {
       setIsOnline(true);
+      setIsSlowNetwork(isNetworkSlowOrOffline());
+      setIsStalledWithBuffer(false);
+    };
+    const conn = (navigator as Navigator & {
+      connection?: EventTarget;
+    }).connection;
+    const handleConnChange = () => {
+      setIsSlowNetwork(isNetworkSlowOrOffline());
     };
     window.addEventListener('offline', handleOfflineSwitch);
     window.addEventListener('online', handleOnlineRecover);
+    conn?.addEventListener?.('change', handleConnChange);
 
     return () => {
       cancelled = true;
+      abortCtrl.abort();
+      if (bufferAbortRef.current === abortCtrl) bufferAbortRef.current = null;
       window.removeEventListener('pv-offline-buffer-ready', handleBufferReady);
       window.removeEventListener('offline', handleOfflineSwitch);
       window.removeEventListener('online', handleOnlineRecover);
+      conn?.removeEventListener?.('change', handleConnChange);
       if (offlineBlobUrlRef.current) {
         URL.revokeObjectURL(offlineBlobUrlRef.current);
         offlineBlobUrlRef.current = null;
       }
     };
-  }, [video.id, video.videoUrl, video.isShort, video.type, video.youtubeId, isAudioOnlyMedia]);
+  }, [video.id, video.videoUrl, video.isShort, video.type, video.youtubeId, video.durationSec, isAudioOnlyMedia]);
 
   // Start native HTML5 video playback immediately on video switch
   useEffect(() => {
@@ -1442,7 +1506,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
     userPausedRef.current = Boolean(initialPaused);
     setDownloadProgress(null);
     setUpNextState(null);
-    setActiveVideoSrc(video.videoUrl);
+    setActiveVideoSrc(resolveHealthyStreamUrl(video.videoUrl));
     setControlsVisible(false);
     setSeekFeedback(null);
     seekChainRef.current = { side: null, amount: 0, time: 0, key: 0 };
@@ -3772,10 +3836,27 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       onWatchSecond?.(video.id, wholeSec);
                     }
                   }
+                  syncVideoBufferedRanges(e.currentTarget);
                   const sec = Math.floor(t);
                   if (sec > 0 && sec % 3 === 0 && lastSavedSecRef.current !== sec) {
                     lastSavedSecRef.current = sec;
                     onSaveProgress(video.id, t, d);
+                    // Periodically extend the rolling 2-minute (120s) offline buffer ahead of playback
+                    if (
+                      !video.isShort &&
+                      video.type === 'long' &&
+                      !video.youtubeId &&
+                      isOnline &&
+                      sec - lastRollingPrefetchSecRef.current >= 30
+                    ) {
+                      lastRollingPrefetchSecRef.current = sec;
+                      const cleanBufUrl = resolveHealthyStreamUrl(video.videoUrl || '');
+                      void preloadLongVideoOfflineBuffer(cleanBufUrl, {
+                        currentTimeSec: t,
+                        durationSec: d,
+                        signal: bufferAbortRef.current?.signal,
+                      });
+                    }
                     if (
                       typeof navigator !== 'undefined' &&
                       'mediaSession' in navigator &&
@@ -3793,6 +3874,21 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         // ignore unsupported MediaSession position state
                       }
                     }
+                  }
+                }}
+                onProgress={(e) => {
+                  syncVideoBufferedRanges(e.currentTarget);
+                }}
+                onWaiting={(e) => {
+                  syncVideoBufferedRanges(e.currentTarget);
+                  if (bufferedAheadSec >= 1 || playingFromOfflineBlob) {
+                    setIsStalledWithBuffer(true);
+                  }
+                }}
+                onStalled={(e) => {
+                  syncVideoBufferedRanges(e.currentTarget);
+                  if (bufferedAheadSec >= 1 || playingFromOfflineBlob) {
+                    setIsStalledWithBuffer(true);
                   }
                 }}
                 onSeeking={(e) => {
@@ -3846,6 +3942,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 }}
                   onCanPlay={(e) => {
                     if (stallGuardRef.current) window.clearTimeout(stallGuardRef.current);
+                    syncVideoBufferedRanges(e.currentTarget);
+                    if (isOnline && !isSlowNetwork) {
+                      setIsStalledWithBuffer(false);
+                    }
                     const el = e.currentTarget;
                     applyAudioGainPercent(el, soundPercent, eqPreset);
                     if (activeDubTrackUrlRef.current) {
@@ -4344,15 +4444,43 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </div>
               )}
 
-              {/* Subtle Offline Buffer Active Status Pill for Cached Long Videos */}
-              {!isMiniMode && offlineBufferReady && !video.isShort && playerMode !== 'audio' && (!isOnline || !controlsVisible) && (
-                <div
-                  className="absolute top-3 left-3 z-25 pointer-events-none px-2.5 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-emerald-400/45 text-[10px] font-bold text-emerald-300 flex items-center gap-1 shadow"
-                  aria-label="Offline Buffer Active"
-                >
-                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                  <span>Offline Buffer Active</span>
-                </div>
+              {/* Subtle "Playing from offline buffer" indicator on slow/offline connections or cached Blob playback */}
+              {!isMiniMode && !video.isShort && playerMode !== 'audio' && (
+                (() => {
+                  const usingOfflineBuffer =
+                    playingFromOfflineBlob ||
+                    ((!isOnline || isSlowNetwork || isStalledWithBuffer) &&
+                      (offlineBufferReady || bufferedAheadSec >= 1));
+                  if (usingOfflineBuffer) {
+                    return (
+                      <div
+                        className="absolute top-3 left-3 z-25 pointer-events-none px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-emerald-400/45 text-[10px] font-bold text-emerald-300 flex items-center gap-1.5 shadow-lg"
+                        aria-label="Playing from offline buffer"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                        <span>Playing from offline buffer</span>
+                      </div>
+                    );
+                  }
+                  if (offlineBufferReady && controlsVisible) {
+                    const displaySec = Math.min(
+                      OFFLINE_BUFFER_TARGET_SECONDS,
+                      Math.round(bufferedAheadSec > 0 ? bufferedAheadSec : OFFLINE_BUFFER_TARGET_SECONDS)
+                    );
+                    const bufLabel =
+                      displaySec >= 60 ? `${Math.round(displaySec / 60)}m buffered` : `${displaySec}s buffered`;
+                    return (
+                      <div
+                        className="absolute top-3 left-3 z-25 pointer-events-none px-2.5 py-0.5 rounded-full bg-black/65 backdrop-blur-sm border border-cyan-400/35 text-[10px] font-semibold text-cyan-200 flex items-center gap-1 shadow"
+                        aria-label="Offline Buffer Ready"
+                      >
+                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                        <span>{bufLabel}</span>
+                      </div>
+                    );
+                  }
+                  return null;
+                })()
               )}
 
               {/* Floating "Tap for Sound 🔊" Pill ONLY when browser autoplay forced mute */}
@@ -4755,8 +4883,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       style={{ height: isDraggingProgress ? '6px' : neonHot ? '4px' : '3px' }}
                       className="relative w-full bg-white/25 transition-[height] duration-150"
                     >
+                      {/* Subtle 2-minute buffered range bar */}
+                      {bufferedEndRatio > progressRatio && (
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-y-0 left-0 bg-white/35 transition-[width] duration-300 pointer-events-none"
+                          style={{ width: `${bufferedEndRatio}%` }}
+                        />
+                      )}
                       <div
-                        className={`h-full transition-[box-shadow,filter] duration-200 ${
+                        className={`relative z-[1] h-full transition-[box-shadow,filter] duration-200 ${
                           neonHot
                             ? 'pv-rainbow-neon-beam'
                             : 'bg-gradient-to-r from-[#FF0033] via-[#FF2A55] to-[#EC4899]'
@@ -4877,7 +5013,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
           {/* Hidden Pre-Roll Ad Slot (Auto-hidden in VIP/Ad-Free mode) */}
           <AdSlotContainer slotId="ad-slot-pre-roll" ownerAds={ownerAds} label="Pre-Roll Ad" isAdFree={isAdFreeVip} />
 
-          {/* Clean Video Title + Single Compact Views/Date Summary */}
+          {/* Clean Video Title */}
           <div>
             <h1 className="text-base sm:text-xl font-extrabold leading-snug text-slate-900 dark:text-white text-balance">
               {video.title}
@@ -4895,21 +5031,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   18+
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setDescTab('desc');
-                  setDescOpen((o) => !o);
-                }}
-                className="flex items-center gap-1.5 flex-wrap text-left hover:text-[#00D2FF] transition-colors"
-              >
-                <span className="font-mono-tabular">{formatCompactCount(video.views)} {tr.viewsLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span>{formatRelativeTime(video.uploadedAtMs, video.publishedAt)}</span>
-                <span className="font-bold text-slate-900 dark:text-white ml-1">
-                  {descOpen ? tr.showLess : tr.moreDot}
-                </span>
-              </button>
+              <span className="font-mono-tabular">{formatCompactCount(video.views)} {tr.viewsLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatRelativeTime(video.uploadedAtMs, video.publishedAt)}</span>
               {activeChapter && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -4942,276 +5066,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </>
               )}
             </div>
-
-            {/* Clean Downward-Expanding Description, Upload Date/Time, Views, Plays & Click Rate Card */}
-            {descOpen && (
-              <div className="mt-3 rounded-2xl bg-[#F8FAFC] dark:bg-[#151932] border border-cyan-500/30 p-3.5 sm:p-4 space-y-3.5 text-slate-900 dark:text-white shadow-sm">
-                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-white/10">
-                  <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => setDescTab('desc')}
-                      className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-colors ${
-                        descTab === 'desc'
-                          ? 'bg-[#06B6D4] text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      {tr.description}
-                    </button>
-                    {extractedChapters.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setDescTab('chapters')}
-                        className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-colors ${
-                          descTab === 'chapters'
-                            ? 'bg-[#06B6D4] text-white'
-                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                        }`}
-                      >
-                        {tr.chaptersLabel} ({extractedChapters.length})
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setDescTab('lyrics')}
-                      className={`px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-colors ${
-                        descTab === 'lyrics'
-                          ? 'bg-[#06B6D4] text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      <Music2 className="w-3.5 h-3.5" />
-                      <span>{tr.lyricsLabel}</span>
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDescOpen(false)}
-                    className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-200 dark:hover:bg-white/10 shrink-0"
-                    aria-label="Collapse description"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {descTab === 'chapters' ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-extrabold">Video Chapters</p>
-                      <span className="text-[11px] text-[#0284C7] dark:text-[#00D2FF] font-semibold">
-                        Tap to jump ⏱️
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                      {extractedChapters.map((ch) => {
-                        const isActive = activeChapter?.time === ch.time;
-                        return (
-                          <button
-                            key={`inline-ch-${ch.time}-${ch.title}`}
-                            type="button"
-                            onClick={() => seekToChapterSec(ch.time)}
-                            className={`w-full rounded-xl p-2.5 border text-left flex items-center justify-between gap-3 transition-colors ${
-                              isActive
-                                ? 'bg-[#00D2FF]/15 border-[#00D2FF]'
-                                : 'bg-white dark:bg-[#0D1021] border-slate-200 dark:border-white/10 hover:border-[#00D2FF]/50'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="px-2 py-0.5 rounded-lg bg-[#00D2FF]/15 font-mono-tabular text-[11px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] shrink-0">
-                                {formatTimeSec(ch.time)}
-                              </span>
-                              <span className="text-xs font-bold truncate">{ch.title}</span>
-                            </div>
-                            {isActive && (
-                              <span className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] shrink-0">
-                                Playing
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : descTab === 'lyrics' ? (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold truncate">{video.title}</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {video.channelName} · {actionLanguage}
-                        </p>
-                      </div>
-                      {Array.isArray(video.lyrics) && video.lyrics.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const text = (video.lyrics || []).map((l) => l.line).join('\n');
-                            navigator.clipboard?.writeText(text).catch(() => {});
-                            setLyricsCopied(true);
-                            showToast('Lyrics copied! 🎵');
-                            window.setTimeout(() => setLyricsCopied(false), 2000);
-                          }}
-                          className="h-8 px-3 rounded-full bg-white dark:bg-[#0D1021] border border-[#00D2FF]/45 text-[11px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] inline-flex items-center gap-1 shrink-0"
-                        >
-                          {lyricsCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          <span>{lyricsCopied ? 'Copied' : 'Copy Lyrics'}</span>
-                        </button>
-                      )}
-                    </div>
-                    {Array.isArray(video.lyrics) && video.lyrics.length > 0 ? (
-                      <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-cyan-500/20 p-3 space-y-1.5 max-h-60 overflow-y-auto">
-                        {video.lyrics.map((item, idx) => {
-                          const nextTime = video.lyrics?.[idx + 1]?.time ?? Infinity;
-                          const isActiveLine = currentTime >= item.time && currentTime < nextTime;
-                          return (
-                            <button
-                              key={`${item.time}-${idx}`}
-                              type="button"
-                              onClick={() => seekToChapterSec(item.time)}
-                              className={`w-full text-left rounded-lg px-2.5 py-1.5 transition-colors flex items-start gap-2 ${
-                                isActiveLine
-                                  ? 'bg-[#00D2FF]/15 border border-[#00D2FF]/50 text-slate-900 dark:text-white'
-                                  : 'hover:bg-slate-50 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300'
-                              }`}
-                            >
-                              <span className="text-[11px] font-mono-tabular font-bold text-[#0284C7] dark:text-[#00D2FF] pt-0.5 shrink-0">
-                                {formatTimeSec(item.time)}
-                              </span>
-                              <span className="text-xs sm:text-sm font-semibold leading-relaxed">
-                                {item.line}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10 p-4 text-center space-y-1">
-                        <Music2 className="w-6 h-6 text-slate-400 mx-auto" />
-                        <p className="text-xs font-bold">No lyrics added yet</p>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    {/* Exact Upload Date & Time, Total Views, Plays, Click Rate & Likes */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10 p-2.5">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          {tr.uploadDateLabel}
-                        </p>
-                        <p className="text-xs font-extrabold mt-0.5 text-slate-900 dark:text-white">
-                          {formatExactUploadDateTime(video.uploadedAtMs, video.publishedAt)}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10 p-2.5">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          {tr.totalViewsLabel}
-                        </p>
-                        <p className="text-xs font-extrabold font-mono-tabular mt-0.5 text-[#06B6D4]">
-                          {video.views.toLocaleString()}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10 p-2.5">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          {tr.playsLabel}
-                        </p>
-                        <p className="text-xs font-extrabold font-mono-tabular mt-0.5 text-slate-900 dark:text-white">
-                          {(video.plays ?? Math.round(video.views * 1.18)).toLocaleString()}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10 p-2.5">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          {tr.clickRateLabel}
-                        </p>
-                        <p className="text-xs font-extrabold font-mono-tabular mt-0.5 text-emerald-600 dark:text-emerald-400">
-                          {video.clickRate ?? '7.4%'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
-                        {likeCount.toLocaleString()} Likes
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
-                        {video.isAIGenerated ? 'Made with AI 🤖' : 'Real Video 🎥'}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
-                        {video.category}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
-                        {actionLanguage}
-                      </span>
-                    </div>
-
-                    {extractedChapters.length > 0 && (
-                      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                        {extractedChapters.map((ch) => {
-                          const isActive = activeChapter?.time === ch.time;
-                          return (
-                            <button
-                              key={`inline-strip-${ch.time}-${ch.title}`}
-                              type="button"
-                              onClick={() => seekToChapterSec(ch.time)}
-                              className={`shrink-0 rounded-xl px-2.5 py-1.5 border text-left max-w-[180px] ${
-                                isActive
-                                  ? 'bg-[#00D2FF]/15 border-[#00D2FF]'
-                                  : 'bg-white dark:bg-[#0D1021] border-slate-200 dark:border-white/10'
-                              }`}
-                            >
-                              <p className="text-[10px] font-mono-tabular font-extrabold text-[#0284C7] dark:text-[#00D2FF]">
-                                {formatTimeSec(ch.time)}
-                              </p>
-                              <p className="text-[11px] font-bold truncate">{ch.title}</p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="rounded-xl bg-white dark:bg-[#0D1021] border border-slate-200 dark:border-white/10 p-3 whitespace-pre-wrap leading-relaxed text-xs sm:text-sm text-slate-700 dark:text-slate-200">
-                      {video.description
-                        ? video.description
-                            .split(/(\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)/g)
-                            .map((part, idx) =>
-                              /^(?:\d{1,2}:)?\d{1,2}:\d{2}$/.test(part) ? (
-                                <button
-                                  key={`ts-${idx}-${part}`}
-                                  type="button"
-                                  onClick={() => seekToChapterSec(parseTimestampToSeconds(part))}
-                                  className="inline-flex items-center font-mono-tabular font-extrabold text-[#0284C7] dark:text-[#00D2FF] hover:underline bg-[#00D2FF]/10 px-1.5 py-0.5 rounded mx-0.5"
-                                >
-                                  {part}
-                                </button>
-                              ) : (
-                                <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>
-                              )
-                            )
-                        : 'No description added yet.'}
-                    </div>
-
-                    {safeArray<string>(video.hashtags).length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {safeArray<string>(video.hashtags).map((h) => (
-                          <button
-                            key={h}
-                            type="button"
-                            onClick={() => {
-                              setDescOpen(false);
-                              onSearchHashtag(h);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-[#00D2FF]/10 border border-[#00D2FF]/30 text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF]"
-                          >
-                            {h}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
           </div>
 
           {/* Clean Channel Bar: Avatar, Name, Subscribers count, Bell & Subscribe */}
@@ -5271,6 +5125,359 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 onChangeAlert={onChangeAlert}
                 onToast={showToast}
               />
+            </div>
+          </div>
+
+          {/* YouTube-Style 2-Line Preview & Smooth Expandable Dark Description Card */}
+          <div
+            className={`rounded-2xl border transition-all duration-300 ease-out overflow-hidden ${
+              descOpen
+                ? 'bg-[#F8FAFC] dark:bg-[#12131A] border-cyan-500/35 shadow-[0_10px_28px_rgba(0,0,0,0.32)]'
+                : 'bg-slate-100/95 hover:bg-slate-200/80 dark:bg-[#12131A] dark:hover:bg-[#171924] border-slate-200 dark:border-white/10'
+            }`}
+          >
+            {!descOpen ? (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  setDescTab('desc');
+                  setDescOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setDescTab('desc');
+                    setDescOpen(true);
+                  }
+                }}
+                className="w-full px-3.5 py-2.5 text-left cursor-pointer space-y-1"
+                aria-label="Expand video description"
+              >
+                <div className="flex items-center gap-1.5 flex-wrap text-xs font-bold text-slate-800 dark:text-slate-100">
+                  <span className="font-mono-tabular">
+                    {formatCompactCount(video.views)} {tr.viewsLabel}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-400">·</span>
+                  <span>{formatRelativeTime(video.uploadedAtMs, video.publishedAt)}</span>
+                  {safeArray<string>(video.hashtags).slice(0, 2).map((h) => (
+                    <span
+                      key={`preview-tag-${h}`}
+                      className="text-[#0284C7] dark:text-[#00D2FF] font-semibold"
+                    >
+                      {h}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex items-end justify-between gap-2">
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-2 flex-1 min-w-0">
+                    {video.description?.trim() || `${video.category} · ${actionLanguage}`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDescTab('desc');
+                      setDescOpen(true);
+                    }}
+                    className="text-xs font-extrabold text-slate-900 dark:text-white hover:text-[#00D2FF] transition-colors shrink-0 pb-[1px]"
+                  >
+                    {tr.moreDot || '...more'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                descOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+              }`}
+              aria-hidden={!descOpen}
+            >
+              <div className="overflow-hidden">
+                <div className="p-3.5 sm:p-4 space-y-3.5 text-slate-900 dark:text-white">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-white/10">
+                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setDescTab('desc')}
+                        className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-colors ${
+                          descTab === 'desc'
+                            ? 'bg-[#06B6D4] text-[#0B0C10]'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {tr.description}
+                      </button>
+                      {extractedChapters.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setDescTab('chapters')}
+                          className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-colors ${
+                            descTab === 'chapters'
+                              ? 'bg-[#06B6D4] text-[#0B0C10]'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {tr.chaptersLabel} ({extractedChapters.length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setDescTab('lyrics')}
+                        className={`px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-colors ${
+                          descTab === 'lyrics'
+                            ? 'bg-[#06B6D4] text-[#0B0C10]'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Music2 className="w-3.5 h-3.5" />
+                        <span>{tr.lyricsLabel}</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDescOpen(false)}
+                      className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-200 dark:hover:bg-white/10 shrink-0"
+                      aria-label="Collapse description"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {descTab === 'chapters' ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-extrabold">Video Chapters</p>
+                        <span className="text-[11px] text-[#0284C7] dark:text-[#00D2FF] font-semibold">
+                          Tap to jump ⏱️
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                        {extractedChapters.map((ch) => {
+                          const isActive = activeChapter?.time === ch.time;
+                          return (
+                            <button
+                              key={`inline-ch-${ch.time}-${ch.title}`}
+                              type="button"
+                              onClick={() => seekToChapterSec(ch.time)}
+                              className={`w-full rounded-xl p-2.5 border text-left flex items-center justify-between gap-3 transition-colors ${
+                                isActive
+                                  ? 'bg-[#00D2FF]/15 border-[#00D2FF]'
+                                  : 'bg-white dark:bg-[#0B0C10] border-slate-200 dark:border-white/10 hover:border-[#00D2FF]/50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="px-2 py-0.5 rounded-lg bg-[#00D2FF]/15 font-mono-tabular text-[11px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] shrink-0">
+                                  {formatTimeSec(ch.time)}
+                                </span>
+                                <span className="text-xs font-bold truncate">{ch.title}</span>
+                              </div>
+                              {isActive && (
+                                <span className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] shrink-0">
+                                  Playing
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : descTab === 'lyrics' ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold truncate">{video.title}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {video.channelName} · {actionLanguage}
+                          </p>
+                        </div>
+                        {Array.isArray(video.lyrics) && video.lyrics.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const text = (video.lyrics || []).map((l) => l.line).join('\n');
+                              navigator.clipboard?.writeText(text).catch(() => {});
+                              setLyricsCopied(true);
+                              showToast('Lyrics copied! 🎵');
+                              window.setTimeout(() => setLyricsCopied(false), 2000);
+                            }}
+                            className="h-8 px-3 rounded-full bg-white dark:bg-[#0B0C10] border border-[#00D2FF]/45 text-[11px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] inline-flex items-center gap-1 shrink-0"
+                          >
+                            {lyricsCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{lyricsCopied ? 'Copied' : 'Copy Lyrics'}</span>
+                          </button>
+                        )}
+                      </div>
+                      {Array.isArray(video.lyrics) && video.lyrics.length > 0 ? (
+                        <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-cyan-500/20 p-3 space-y-1.5 max-h-60 overflow-y-auto">
+                          {video.lyrics.map((item, idx) => {
+                            const nextTime = video.lyrics?.[idx + 1]?.time ?? Infinity;
+                            const isActiveLine = currentTime >= item.time && currentTime < nextTime;
+                            return (
+                              <button
+                                key={`${item.time}-${idx}`}
+                                type="button"
+                                onClick={() => seekToChapterSec(item.time)}
+                                className={`w-full text-left rounded-lg px-2.5 py-1.5 transition-colors flex items-start gap-2 ${
+                                  isActiveLine
+                                    ? 'bg-[#00D2FF]/15 border border-[#00D2FF]/50 text-slate-900 dark:text-white'
+                                    : 'hover:bg-slate-50 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                <span className="text-[11px] font-mono-tabular font-bold text-[#0284C7] dark:text-[#00D2FF] pt-0.5 shrink-0">
+                                  {formatTimeSec(item.time)}
+                                </span>
+                                <span className="text-xs sm:text-sm font-semibold leading-relaxed">
+                                  {item.line}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10 p-4 text-center space-y-1">
+                          <Music2 className="w-6 h-6 text-slate-400 mx-auto" />
+                          <p className="text-xs font-bold">No lyrics added yet</p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {/* Exact Upload Date & Time, Total Views, Plays & Click Rate */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10 p-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {tr.uploadDateLabel}
+                          </p>
+                          <p className="text-xs font-extrabold mt-0.5 text-slate-900 dark:text-white">
+                            {formatExactUploadDateTime(video.uploadedAtMs, video.publishedAt)}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10 p-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {tr.totalViewsLabel}
+                          </p>
+                          <p className="text-xs font-extrabold font-mono-tabular mt-0.5 text-[#06B6D4]">
+                            {video.views.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10 p-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {tr.playsLabel}
+                          </p>
+                          <p className="text-xs font-extrabold font-mono-tabular mt-0.5 text-slate-900 dark:text-white">
+                            {(video.plays ?? Math.round(video.views * 1.18)).toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10 p-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {tr.clickRateLabel}
+                          </p>
+                          <p className="text-xs font-extrabold font-mono-tabular mt-0.5 text-emerald-600 dark:text-emerald-400">
+                            {video.clickRate ?? '7.4%'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
+                          {likeCount.toLocaleString()} Likes
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
+                          {video.isAIGenerated ? 'Made with AI 🤖' : 'Real Video 🎥'}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
+                          {video.category}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 font-semibold">
+                          {actionLanguage}
+                        </span>
+                      </div>
+
+                      {extractedChapters.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {tr.chaptersLabel}
+                          </p>
+                          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                            {extractedChapters.map((ch) => {
+                              const isActive = activeChapter?.time === ch.time;
+                              return (
+                                <button
+                                  key={`inline-strip-${ch.time}-${ch.title}`}
+                                  type="button"
+                                  onClick={() => seekToChapterSec(ch.time)}
+                                  className={`shrink-0 rounded-xl px-2.5 py-1.5 border text-left max-w-[180px] ${
+                                    isActive
+                                      ? 'bg-[#00D2FF]/15 border-[#00D2FF]'
+                                      : 'bg-white dark:bg-[#0B0C10] border-slate-200 dark:border-white/10'
+                                  }`}
+                                >
+                                  <p className="text-[10px] font-mono-tabular font-extrabold text-[#0284C7] dark:text-[#00D2FF]">
+                                    {formatTimeSec(ch.time)}
+                                  </p>
+                                  <p className="text-[11px] font-bold truncate">{ch.title}</p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="rounded-xl bg-white dark:bg-[#0B0C10] border border-slate-200 dark:border-white/10 p-3 whitespace-pre-wrap leading-relaxed text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                        {video.description
+                          ? video.description
+                              .split(/(\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)/g)
+                              .map((part, idx) =>
+                                /^(?:\d{1,2}:)?\d{1,2}:\d{2}$/.test(part) ? (
+                                  <button
+                                    key={`ts-${idx}-${part}`}
+                                    type="button"
+                                    onClick={() => seekToChapterSec(parseTimestampToSeconds(part))}
+                                    className="inline-flex items-center font-mono-tabular font-extrabold text-[#0284C7] dark:text-[#00D2FF] hover:underline bg-[#00D2FF]/10 px-1.5 py-0.5 rounded mx-0.5"
+                                  >
+                                    {part}
+                                  </button>
+                                ) : (
+                                  <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>
+                                )
+                              )
+                          : 'No description added yet.'}
+                      </div>
+
+                      {safeArray<string>(video.hashtags).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {safeArray<string>(video.hashtags).map((h) => (
+                            <button
+                              key={h}
+                              type="button"
+                              onClick={() => {
+                                setDescOpen(false);
+                                onSearchHashtag(h);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#00D2FF]/10 border border-[#00D2FF]/30 text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF]"
+                            >
+                              {h}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <div className="pt-1 flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setDescOpen(false)}
+                      className="px-3 py-1 rounded-full bg-slate-200/80 hover:bg-slate-300/80 dark:bg-white/10 dark:hover:bg-white/15 text-xs font-extrabold text-slate-900 dark:text-white transition-colors"
+                    >
+                      {tr.showLess || 'Show less'}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 

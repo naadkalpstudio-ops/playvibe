@@ -5,7 +5,39 @@ export const BACKUP_MP4_STREAMS = [
   'https://media.w3.org/2010/05/sintel/trailer.mp4',
   'https://media.w3.org/2010/05/bunny/trailer.mp4',
   'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+  'https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4',
+  'https://vjs.zencdn.net/v/oceans.mp4',
+  'https://media.w3.org/2010/05/bunny/movie.mp4',
 ];
+
+const DEAD_LEGACY_STREAM_MAP: Record<string, string> = {
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4':
+    'https://media.w3.org/2010/05/bunny/movie.mp4',
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4':
+    'https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4',
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4':
+    'https://cdn.plyr.io/static/demo/View_From_A_Blue_Moon_Trailer-720p.mp4',
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4':
+    'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4':
+    'https://media.w3.org/2010/05/bunny/trailer.mp4',
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4':
+    'https://media.w3.org/2010/05/sintel/trailer.mp4',
+  'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4':
+    'https://vjs.zencdn.net/v/oceans.mp4',
+};
+
+export function resolveHealthyStreamUrl(url: string): string {
+  const clean = (url || '').trim();
+  if (!clean) return '';
+  if (DEAD_LEGACY_STREAM_MAP[clean]) {
+    return DEAD_LEGACY_STREAM_MAP[clean];
+  }
+  if (clean.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/')) {
+    return BACKUP_MP4_STREAMS[0];
+  }
+  return clean;
+}
 
 const webmBlobCache = new Map<string, Promise<string>>();
 

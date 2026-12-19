@@ -1,8 +1,9 @@
-const SW_BUILD_ID = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'v32';
+const SW_BUILD_ID = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'v33';
 const APP_SHELL_CACHE = 'playvibe-app-' + SW_BUILD_ID;
-const MEDIA_CACHE = 'playvibe-media-v32';
+const MEDIA_CACHE = 'playvibe-media-v33';
 const OFFLINE_VIDEO_CACHE = 'playvibe-offline-buffer-v1';
-const KEEP_CACHES = new Set([APP_SHELL_CACHE, MEDIA_CACHE, OFFLINE_VIDEO_CACHE]);
+const SHORTS_CACHE = 'playvibe-shorts-cache-v1';
+const KEEP_CACHES = new Set([APP_SHELL_CACHE, MEDIA_CACHE, OFFLINE_VIDEO_CACHE, SHORTS_CACHE]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -87,8 +88,13 @@ async function handleVideoWithOfflineFallback(req) {
   try {
     return await fetch(req);
   } catch (err) {
-    const cache = await caches.open(OFFLINE_VIDEO_CACHE);
-    const cached = await cache.match(new Request(req.url));
+    const reqKey = new Request(req.url);
+    const longCache = await caches.open(OFFLINE_VIDEO_CACHE);
+    let cached = await longCache.match(reqKey);
+    if (!cached) {
+      const shortsCache = await caches.open(SHORTS_CACHE);
+      cached = await shortsCache.match(reqKey);
+    }
     if (!cached) {
       throw err;
     }

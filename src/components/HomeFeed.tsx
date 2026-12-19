@@ -26,6 +26,7 @@ import {
   VideoItem,
 } from '../types';
 import { formatCompactCount, formatRelativeTime, formatTimeSec, safeArray } from '../utils/db';
+import { resolveHealthyStreamUrl } from '../utils/videoHealing';
 import { AdSlotContainer } from './AdSlotContainer';
 import { SmartImage } from './SmartImage';
 import { VibeButtonWithSheet } from './VibeButtonWithSheet';
@@ -342,7 +343,7 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
         {previewPlaying && (
           <video
             key={video.id}
-            src={video.videoUrl}
+            src={resolveHealthyStreamUrl(video.videoUrl)}
             preload="auto"
             muted
             playsInline
