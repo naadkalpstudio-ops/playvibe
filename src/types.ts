@@ -59,7 +59,7 @@ export type FeedPlaybackMode = 'always' | 'wifi' | 'off';
 export type DownloadQualityOption = '1080p' | '720p' | '360p' | '144p';
 export type CaptionSize = 'Small' | 'Normal' | 'Large' | 'Extra Large';
 export type CaptionStyle = 'White on Black' | 'Yellow on Black' | 'Clean Outline';
-export type CaptionLanguage = 'Off' | 'Odia' | 'Hindi' | 'Kannada' | 'English';
+export type CaptionLanguage = 'Off' | string;
 
 export const STUDIO_AUDIO_LANGUAGES = [
   { slug: 'odia', label: 'Odia (ଓଡ଼ିଆ)', short: 'Odia' },

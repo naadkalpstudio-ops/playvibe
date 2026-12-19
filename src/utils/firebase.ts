@@ -545,6 +545,8 @@ export function ensureGoogleIdentityScript(timeoutMs = 3500): Promise<GoogleGsiG
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
+    script.crossOrigin = 'anonymous';
+    script.referrerPolicy = 'strict-origin-when-cross-origin';
     script.onload = () => done(win.google?.accounts?.id ? win.google : null);
     script.onerror = () => done(null);
     document.head.appendChild(script);
@@ -601,11 +603,16 @@ export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | nu
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: string }).code)
         : '';
+    let isTopWindow = false;
+    try {
+      isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+    } catch {
+      isTopWindow = false;
+    }
     if (
       (code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment') &&
-      typeof window !== 'undefined' &&
-      window.self === window.top
+      isTopWindow
     ) {
       await signInWithRedirect(auth, provider);
       return null;

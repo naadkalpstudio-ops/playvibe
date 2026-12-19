@@ -26,6 +26,8 @@ import {
   VideoItem,
 } from '../types';
 import { formatCompactCount, formatRelativeTime, formatTimeSec, safeArray } from '../utils/db';
+import { CaptionLanguage, CaptionSize, CaptionStyle } from '../types';
+import { normalizeCaptionLang, resolveLiveCaptionLines } from '../utils/captions';
 import { resolveHealthyStreamUrl } from '../utils/videoHealing';
 import { AdSlotContainer } from './AdSlotContainer';
 import { SmartImage } from './SmartImage';
@@ -178,6 +180,9 @@ interface VideoCardProps {
   onSave: () => void;
   onMore: () => void;
   progressSec?: number;
+  captionLang?: CaptionLanguage;
+  captionSize?: CaptionSize;
+  captionStyle?: CaptionStyle;
 }
 
 function resolveCompactFeedBadge(video: VideoItem): {
@@ -227,11 +232,15 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
   onSave,
   onMore,
   progressSec,
+  captionLang = 'Off',
+  captionSize = 'Normal',
+  captionStyle = 'White on Black',
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const dragAnchorRef = useRef<{ startX: number; startRatio: number } | null>(null);
   const didDragScrubRef = useRef(false);
   const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewTimeSec, setPreviewTimeSec] = useState(0);
   const [scrubRatio, setScrubRatio] = useState<number | null>(null);
   const [isDraggingLine, setIsDraggingLine] = useState(false);
   const [scrollAmbientRatio, setScrollAmbientRatio] = useState(0);
@@ -256,11 +265,13 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
   useEffect(() => {
     if (!isPreviewActive || dataSaver || video.youtubeId) {
       setPreviewPlaying(false);
+      setPreviewTimeSec(0);
       return;
     }
     setPreviewPlaying(true);
     const timer = window.setTimeout(() => {
       setPreviewPlaying(false);
+      setPreviewTimeSec(0);
     }, 3000);
     return () => window.clearTimeout(timer);
   }, [isPreviewActive, dataSaver, video.youtubeId]);
@@ -350,11 +361,40 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
             playsInline
             webkit-playsinline="true"
             autoPlay
+            onTimeUpdate={(e) => setPreviewTimeSec(e.currentTarget.currentTime || 0)}
+            onPause={() => setPreviewPlaying(false)}
+            onEnded={() => setPreviewPlaying(false)}
             onError={() => setPreviewPlaying(false)}
             style={{ transform: 'scale(1)' }}
             className="absolute inset-0 w-full h-full object-cover"
           />
         )}
+
+        {previewPlaying && normalizeCaptionLang(captionLang) !== 'Off' && (() => {
+          const cap = resolveLiveCaptionLines(video, previewTimeSec, captionLang);
+          return (
+            <div
+              data-testid="home-preview-caption"
+              className={`absolute bottom-2 left-1/2 -translate-x-1/2 z-10 max-w-[92%] px-2.5 py-0.5 rounded-md font-medium text-center pointer-events-none pv-caption-font truncate ${
+                captionSize === 'Small'
+                  ? 'text-[9.5px]'
+                  : captionSize === 'Large'
+                  ? 'text-[11.5px]'
+                  : captionSize === 'Extra Large'
+                  ? 'text-[12.5px]'
+                  : 'text-[10.5px]'
+              } ${
+                captionStyle === 'Yellow on Black'
+                  ? 'bg-black/70 backdrop-blur-sm text-yellow-300'
+                  : captionStyle === 'Clean Outline'
+                  ? 'bg-transparent text-white [text-shadow:_0_1px_4px_rgba(0,0,0,0.95)]'
+                  : 'bg-black/62 backdrop-blur-sm text-white/95 border border-white/10'
+              }`}
+            >
+              {cap.primary}
+            </div>
+          );
+        })()}
 
         {video.location && !previewPlaying && (
           <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/75 text-[10px] font-semibold text-white max-w-[65%] truncate">
@@ -1068,6 +1108,9 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       }}
                       onMore={() => setMoreVideo(vid)}
                       progressSec={progressMap.get(vid.id)}
+                      captionLang={settings.captionLang || 'Off'}
+                      captionSize={settings.captionSize || 'Normal'}
+                      captionStyle={settings.captionStyle || 'White on Black'}
                     />
                     );
                   })}

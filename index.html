@@ -21,7 +21,7 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Arabic:wght@500;700&family=Noto+Sans+Bengali:wght@500;700&family=Noto+Sans+Devanagari:wght@500;700&family=Noto+Sans+Gujarati:wght@500;700&family=Noto+Sans+Gurmukhi:wght@500;700&family=Noto+Sans+JP:wght@500;700&family=Noto+Sans+Kannada:wght@500;700&family=Noto+Sans+KR:wght@500;700&family=Noto+Sans+Malayalam:wght@500;700&family=Noto+Sans+Oriya:wght@500;700&family=Noto+Sans+Tamil:wght@500;700&family=Noto+Sans+Telugu:wght@500;700&family=Noto+Sans+Thai:wght@500;700&family=Noto+Sans:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
     <style>
       iframe[src*="netlify" i],
       iframe[title*="netlify" i],
@@ -139,22 +139,26 @@
         };
 
         var observer = new MutationObserver(function (mutations) {
-          for (var i = 0; i < mutations.length; i++) {
-            var added = mutations[i].addedNodes;
-            for (var j = 0; j < added.length; j++) {
-              purgeInjected(added[j]);
+          try {
+            for (var i = 0; i < mutations.length; i++) {
+              var added = mutations[i].addedNodes;
+              for (var j = 0; j < added.length; j++) {
+                purgeInjected(added[j]);
+              }
             }
-          }
+          } catch (e) {}
         });
 
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-        if (document.readyState === 'loading') {
-          document.addEventListener('DOMContentLoaded', function () {
+        try {
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () {
+              try { purgeInjected(document.body); } catch (e) {}
+            });
+          } else {
             purgeInjected(document.body);
-          });
-        } else {
-          purgeInjected(document.body);
-        }
+          }
+        } catch (e) {}
       })();
     </script>
   </head>

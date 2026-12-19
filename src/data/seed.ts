@@ -46,6 +46,30 @@ const avatarSvg = (initials: string, c1: string, c2: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="96" height="96" rx="48" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif" font-weight="800" font-size="32">${initials}</text></svg>`
   )}`;
 
+const BIG_BUCK_BUNNY_CAPTIONS: { time: number; line: string }[] = [
+  { time: 0, line: 'A sunny morning begins in the peaceful green forest.' },
+  { time: 0, line: 'एक सुंदर सुबह शांत हरे जंगल में शुरू होती है।' },
+  { time: 0, line: 'ଶାନ୍ତ ସବୁଜ ଜଙ୍ଗଲରେ ଏକ ସୁନ୍ଦର ସକାଳ ଆରମ୍ଭ ହୁଏ।' },
+  { time: 5, line: 'Big Buck Bunny wakes up and smiles at the butterflies.' },
+  { time: 5, line: 'बिग बक बन्नी जागता है और तितलियों को देखकर मुस्कुराता है।' },
+  { time: 5, line: 'ବିଗ୍ ବକ୍ ବନି ଉଠି ପ୍ରଜାପତିମାନଙ୍କୁ ଦେଖି ହସିଥାଏ।' },
+  { time: 11, line: 'The woodland birds are singing happily in the trees.' },
+  { time: 11, line: 'जंगल के पक्षी पेड़ों पर खुशी से गा रहे हैं।' },
+  { time: 11, line: 'ଜଙ୍ଗଲର ପକ୍ଷୀମାନେ ଗଛ ଉପରେ ଖୁସିରେ ଗୀତ ଗାଉଛନ୍ତି।' },
+  { time: 18, line: 'Three playful squirrels spot him from the branches.' },
+  { time: 18, line: 'तीन शरारती गिलहरियाँ उसे डालियों से देखती हैं।' },
+  { time: 18, line: 'ତିନୋଟି ଚଞ୍ଚଳ ଗୁଣ୍ଡୁଚିମୂଷା ଡାଳ ଉପରୁ ତାକୁ ଦେଖୁଛନ୍ତି।' },
+  { time: 26, line: 'They start planning a funny forest prank.' },
+  { time: 26, line: 'वे जंगल में एक मज़ेदार शरारत की योजना बनाते हैं।' },
+  { time: 26, line: 'ସେମାନେ ଜଙ୍ଗଲରେ ଏକ ମଜାଳିଆ ଖେଳର ଯୋଜନା କରନ୍ତି।' },
+  { time: 35, line: 'Big Buck Bunny calmly steps outside for a walk.' },
+  { time: 35, line: 'बिग बक बन्नी आराम से टहलने के लिए बाहर निकलता है।' },
+  { time: 35, line: 'ବିଗ୍ ବକ୍ ବନି ଶାନ୍ତିରେ ବୁଲିବାକୁ ବାହାରକୁ ଆସେ।' },
+  { time: 45, line: 'Get ready for laughter, surprises, and adventure!' },
+  { time: 45, line: 'हँसी, सरप्राइज़ और मज़ेदार रोमांच के लिए तैयार हो जाइए!' },
+  { time: 45, line: 'ହସ, ଆଶ୍ଚର୍ଯ୍ୟ ଓ ମଜାଳିଆ ଅଭିଯାନ ପାଇଁ ପ୍ରସ୍ତୁତ ହୁଅନ୍ତୁ!' },
+];
+
 export const SEED_VIDEOS: VideoItem[] = [
   {
     id: 'starter-bhalu-bunny',
@@ -80,6 +104,7 @@ export const SEED_VIDEOS: VideoItem[] = [
     uploadedAtMs: Date.UTC(2025, 0, 12),
     hashtags: ['#bhalucartoon', '#3danimation', '#kids'],
     tags: ['cartoon', 'bear', 'bhalu', 'kids', 'animation', 'comedy', '4k'],
+    lyrics: BIG_BUCK_BUNNY_CAPTIONS,
     isUserUpload: false,
   },
   {
@@ -288,6 +313,7 @@ export const SEED_VIDEOS: VideoItem[] = [
     uploadedAtMs: Date.UTC(2025, 0, 12) + 3600_000,
     hashtags: ['#bigbuckbunny', '#comedy', '#adventure', '#cartoon'],
     tags: ['big buck bunny', 'comedy', 'adventure', 'bunny', 'bear', 'kids', 'cartoon'],
+    lyrics: BIG_BUCK_BUNNY_CAPTIONS,
     isUserUpload: false,
   },
 ];

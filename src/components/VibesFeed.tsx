@@ -32,6 +32,9 @@ import {
 import { DEFAULT_TR, TranslationMap } from '../data/i18n';
 import {
   AlertLevel,
+  CaptionLanguage,
+  CaptionSize,
+  CaptionStyle,
   CommentItem,
   QualityLevel,
   ReactionsState,
@@ -39,6 +42,13 @@ import {
   VibeEffect,
   VideoItem,
 } from '../types';
+import {
+  APP_CAPTION_LANG_OPTIONS,
+  getCaptionLangLabel,
+  getCaptionLangTag,
+  normalizeCaptionLang,
+  resolveLiveCaptionLines,
+} from '../utils/captions';
 import { formatCompactCount, formatRelativeTime, formatTimeSec, safeArray } from '../utils/db';
 import {
   applyAudioGainPercent,
@@ -194,6 +204,10 @@ interface VibesFeedProps {
   onMinimizeVibe?: (vibe: VideoItem, currentTimeSec: number, isPaused: boolean) => void;
   onStartAudioMode?: (vibe: VideoItem, currentTimeSec: number) => void;
   onActiveVibeChange?: (info: { vibe: VideoItem; getTime: () => number; isPaused: boolean } | null) => void;
+  captionLang?: CaptionLanguage;
+  captionSize?: CaptionSize;
+  captionStyle?: CaptionStyle;
+  onChangeCaptionLang?: (lang: CaptionLanguage) => void;
   tr?: TranslationMap;
 }
 
@@ -230,6 +244,10 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   onMinimizeVibe,
   onStartAudioMode,
   onActiveVibeChange,
+  captionLang = 'Off',
+  captionSize = 'Normal',
+  captionStyle = 'White on Black',
+  onChangeCaptionLang,
   tr = DEFAULT_TR,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -265,11 +283,53 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
   const [activeEffect, setActiveEffect] = useState<VibeEffect>('Normal');
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [pureView, setPureView] = useState(false);
-  const [captionsOn, setCaptionsOn] = useState(false);
+  const [localCaptionLang, setLocalCaptionLang] = useState<CaptionLanguage>(() =>
+    normalizeCaptionLang(captionLang)
+  );
+  const [captionsOn, setCaptionsOn] = useState(() => normalizeCaptionLang(captionLang) !== 'Off');
+  const [ccSheetOpen, setCcSheetOpen] = useState(false);
+  const [ccLangQuery, setCcLangQuery] = useState('');
+  const [ccPillVisible, setCcPillVisible] = useState(true);
+  const ccHideTimerRef = useRef<number | null>(null);
   const [streamClarity, setStreamClarity] = useState<QualityLevel>('Auto');
+
+  const revealCcPillWithAutoHide = () => {
+    setCcPillVisible(true);
+    if (ccHideTimerRef.current) window.clearTimeout(ccHideTimerRef.current);
+    ccHideTimerRef.current = window.setTimeout(() => {
+      setCcPillVisible(false);
+    }, 2500);
+  };
+
+  useEffect(() => {
+    const normalized = normalizeCaptionLang(captionLang);
+    setLocalCaptionLang(normalized);
+    if (normalized !== 'Off') {
+      setCaptionsOn(true);
+    }
+  }, [captionLang]);
+
+  const filteredCcOptions = useMemo(() => {
+    const q = ccLangQuery.trim().toLowerCase();
+    if (!q) return APP_CAPTION_LANG_OPTIONS;
+    return APP_CAPTION_LANG_OPTIONS.filter(
+      (o) =>
+        o.group === 'off' ||
+        o.label.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q) ||
+        o.searchTerms.toLowerCase().includes(q)
+    );
+  }, [ccLangQuery]);
   const [muted, setMuted] = useState(false);
   const [pausedId, setPausedId] = useState<string | null>(null);
   const [activeVibeId, setActiveVibeId] = useState<string>(initialVibeId || shortVibes[0]?.id || '');
+
+  useEffect(() => {
+    revealCcPillWithAutoHide();
+    return () => {
+      if (ccHideTimerRef.current) window.clearTimeout(ccHideTimerRef.current);
+    };
+  }, [activeVibeId]);
   const [expandedDescId, setExpandedDescId] = useState<string | null>(null);
   const [descDragY, setDescDragY] = useState(0);
   const descTouchStartYRef = useRef<number | null>(null);
@@ -795,6 +855,7 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     }
     singleTapTimerRef.current = window.setTimeout(() => {
       singleTapTimerRef.current = null;
+      revealCcPillWithAutoHide();
       toggleShortMuteWithIndicator(vibe.id);
     }, 230);
   };
@@ -934,22 +995,124 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
     };
   }, []);
 
-  // Register MediaSession for the active Vibe Short
+  // Register MediaSession & Automatic Vertical 9:16 PiP for the active Vibe Short
   useEffect(() => {
-    const activeShort = shortVibes.find((v) => v.id === activeVibeId);
+    const activeIndex = shortVibes.findIndex((v) => v.id === activeVibeId);
+    const activeShort = activeIndex >= 0 ? shortVibes[activeIndex] : undefined;
     if (!activeShort || activeShort.youtubeId || typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
     }
+
+    const requestShortPiP = (el: HTMLVideoElement | null | undefined) => {
+      if (!el || el.paused || el.ended) return;
+      try {
+        el.disablePictureInPicture = false;
+      } catch {
+        // ignore readonly disablePictureInPicture
+      }
+      try {
+        if (
+          document.pictureInPictureElement !== el &&
+          document.pictureInPictureEnabled &&
+          typeof el.requestPictureInPicture === 'function'
+        ) {
+          const res = el.requestPictureInPicture();
+          if (res && typeof res.catch === 'function') res.catch(() => {});
+          return;
+        }
+        const wkEl = el as HTMLVideoElement & {
+          webkitSupportsPresentationMode?: (mode: string) => boolean;
+          webkitSetPresentationMode?: (mode: string) => void;
+        };
+        if (wkEl.webkitSupportsPresentationMode?.('picture-in-picture')) {
+          wkEl.webkitSetPresentationMode?.('picture-in-picture');
+        }
+      } catch {
+        // ignore PiP restriction errors
+      }
+    };
+
+    const exitShortPiPIfActive = (el: HTMLVideoElement | null | undefined) => {
+      if (!el) return;
+      try {
+        if (
+          document.pictureInPictureElement === el &&
+          typeof document.exitPictureInPicture === 'function'
+        ) {
+          void document.exitPictureInPicture().catch(() => {});
+        } else {
+          const wkEl = el as HTMLVideoElement & {
+            webkitPresentationMode?: string;
+            webkitSetPresentationMode?: (mode: string) => void;
+          };
+          if (wkEl.webkitPresentationMode === 'picture-in-picture') {
+            wkEl.webkitSetPresentationMode?.('inline');
+          }
+        }
+      } catch {
+        // ignore PiP exit errors
+      }
+      if (userPausedIdRef.current !== activeShort.id && el.paused && !el.ended) {
+        applyShortRate(el, getEffectiveShortRate());
+        el.play().catch(() => {});
+      }
+    };
+
+    // Enable autoPictureInPicture strictly on the active Short so OS keeps 9:16 vertical PiP
+    Object.entries(videoRefs.current).forEach(([id, el]) => {
+      if (!el) return;
+      const pipEl = el as HTMLVideoElement & { autoPictureInPicture?: boolean };
+      try {
+        pipEl.disablePictureInPicture = false;
+        pipEl.autoPictureInPicture = id === activeShort.id;
+      } catch {
+        // ignore unsupported autoPictureInPicture
+      }
+    });
+
     try {
+      const rawThumb = String(activeShort.thumbnailUrl || '').trim();
+      const safeArtworkSrc =
+        rawThumb &&
+        (rawThumb.startsWith('https://') ||
+          rawThumb.startsWith('http://') ||
+          rawThumb.startsWith('data:'))
+          ? rawThumb
+          : typeof window !== 'undefined'
+          ? `${window.location.origin}/pwa-512x512.png`
+          : '';
+      const artworkType =
+        safeArtworkSrc.startsWith('data:image/png') || safeArtworkSrc.toLowerCase().includes('.png')
+          ? 'image/png'
+          : safeArtworkSrc.startsWith('data:image/webp') ||
+            safeArtworkSrc.toLowerCase().includes('.webp')
+          ? 'image/webp'
+          : 'image/jpeg';
+
       navigator.mediaSession.metadata = new MediaMetadata({
         title: activeShort.title,
         artist: activeShort.channelName,
         album: 'PlayVibe Vibes',
-        artwork: activeShort.thumbnailUrl
-          ? [{ src: activeShort.thumbnailUrl, sizes: '512x512', type: 'image/jpeg' }]
+        artwork: safeArtworkSrc
+          ? [{ src: safeArtworkSrc, sizes: '512x512', type: artworkType }]
           : [],
       });
       navigator.mediaSession.playbackState = pausedId === activeShort.id ? 'paused' : 'playing';
+
+      const activeEl = videoRefs.current[activeShort.id];
+      if (
+        activeEl &&
+        typeof navigator.mediaSession.setPositionState === 'function' &&
+        isFinite(activeEl.duration) &&
+        activeEl.duration > 0
+      ) {
+        navigator.mediaSession.setPositionState({
+          duration: activeEl.duration,
+          playbackRate: activeEl.playbackRate || 1,
+          position: Math.max(0, Math.min(activeEl.duration, activeEl.currentTime || 0)),
+        });
+      }
+
       navigator.mediaSession.setActionHandler('play', () => {
         userPausedIdRef.current = null;
         const el = videoRefs.current[activeShort.id];
@@ -964,31 +1127,52 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         videoRefs.current[activeShort.id]?.pause();
         setPausedId(activeShort.id);
       });
-      const activeEl = videoRefs.current[activeShort.id] as
-        | (HTMLVideoElement & { autoPictureInPicture?: boolean })
-        | undefined;
-      if (activeEl) {
-        try {
-          activeEl.autoPictureInPicture = true;
-        } catch {
-          // ignore unsupported autoPictureInPicture
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        const el = videoRefs.current[activeShort.id];
+        if (!el) return;
+        const offset =
+          typeof details?.seekOffset === 'number' && details.seekOffset > 0
+            ? details.seekOffset
+            : 5;
+        el.currentTime = Math.max(0, (el.currentTime || 0) - offset);
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        const el = videoRefs.current[activeShort.id];
+        if (!el) return;
+        const offset =
+          typeof details?.seekOffset === 'number' && details.seekOffset > 0
+            ? details.seekOffset
+            : 5;
+        const dur = isFinite(el.duration) && el.duration > 0 ? el.duration : activeShort.durationSec || 15;
+        el.currentTime = Math.min(dur, (el.currentTime || 0) + offset);
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        const el = videoRefs.current[activeShort.id];
+        if (!el || typeof details?.seekTime !== 'number' || !isFinite(details.seekTime)) return;
+        const dur = isFinite(el.duration) && el.duration > 0 ? el.duration : activeShort.durationSec || 15;
+        el.currentTime = Math.max(0, Math.min(dur, details.seekTime));
+      });
+      navigator.mediaSession.setActionHandler('nexttrack', () => {
+        if (shortVibes.length > 1) {
+          skipToNextShort(activeIndex);
         }
-      }
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => {
+        const el = videoRefs.current[activeShort.id];
+        if (el && el.currentTime > 2) {
+          el.currentTime = 0;
+        } else if (activeIndex > 0) {
+          const prevNode = containerRef.current?.children[activeIndex - 1] as
+            | HTMLElement
+            | undefined;
+          prevNode?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
       try {
         navigator.mediaSession.setActionHandler(
           'enterpictureinpicture' as MediaSessionAction,
           () => {
-            const el = videoRefs.current[activeShort.id];
-            if (
-              el &&
-              !el.paused &&
-              !el.ended &&
-              document.pictureInPictureElement !== el &&
-              document.pictureInPictureEnabled &&
-              typeof el.requestPictureInPicture === 'function'
-            ) {
-              el.requestPictureInPicture().catch(() => {});
-            }
+            requestShortPiP(videoRefs.current[activeShort.id]);
           }
         );
       } catch {
@@ -998,29 +1182,32 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
       // Ignore MediaSession errors
     }
 
-    const triggerShortPiP = () => {
-      const el = videoRefs.current[activeShort.id];
-      if (
-        el &&
-        !el.paused &&
-        !el.ended &&
-        document.pictureInPictureElement !== el &&
-        document.pictureInPictureEnabled &&
-        typeof el.requestPictureInPicture === 'function'
-      ) {
-        el.requestPictureInPicture().catch(() => {});
+    const activeVideoEl = videoRefs.current[activeShort.id];
+    const handleLeaveShortPiP = () => {
+      if (document.visibilityState === 'visible' && activeVideoEl && !activeVideoEl.ended) {
+        if (userPausedIdRef.current !== activeShort.id && activeVideoEl.paused) {
+          applyShortRate(activeVideoEl, getEffectiveShortRate());
+          activeVideoEl.play().catch(() => {});
+        }
       }
+    };
+    const onPageHide = () => {
+      requestShortPiP(videoRefs.current[activeShort.id]);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        triggerShortPiP();
+        requestShortPiP(videoRefs.current[activeShort.id]);
+      } else if (document.visibilityState === 'visible') {
+        exitShortPiPIfActive(videoRefs.current[activeShort.id]);
       }
     };
+    activeVideoEl?.addEventListener('leavepictureinpicture', handleLeaveShortPiP);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', triggerShortPiP);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
+      activeVideoEl?.removeEventListener('leavepictureinpicture', handleLeaveShortPiP);
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', triggerShortPiP);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [activeVibeId, shortVibes, pausedId]);
 
@@ -1451,12 +1638,78 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                     </button>
                   )}
 
-                  {/* Subtitles [CC] Strip */}
-                  {captionsOn && !overlaysHidden && (
-                    <div className="absolute bottom-[148px] left-1/2 -translate-x-1/2 z-20 max-w-[85%] px-3 py-1.5 rounded-lg bg-black/80 text-white text-xs font-medium text-center pointer-events-none">
-                      {vibe.title} · {soundLabel}
-                    </div>
+                  {/* Auto-hiding compact CC / Language button (fades out after 2.5s when playing) */}
+                  {!pureView && !overlaysHidden && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (ccHideTimerRef.current) window.clearTimeout(ccHideTimerRef.current);
+                        setCcPillVisible(false);
+                        setCcSheetOpen(true);
+                      }}
+                      tabIndex={ccPillVisible ? 0 : -1}
+                      aria-label="Captions and language"
+                      title={
+                        captionsOn && localCaptionLang !== 'Off'
+                          ? `Captions: ${getCaptionLangLabel(localCaptionLang)}`
+                          : 'Live Captions (CC)'
+                      }
+                      className={`absolute top-14 right-3 z-25 h-7 px-2 rounded-full backdrop-blur-sm border text-[10.5px] font-extrabold inline-flex items-center gap-1 transition-opacity duration-[250ms] ease-out pv-caption-font ${
+                        captionsOn && localCaptionLang !== 'Off'
+                          ? 'bg-[#00D2FF]/90 border-[#00D2FF] text-[#090D16]'
+                          : 'bg-black/50 border-white/20 text-white hover:bg-black/75'
+                      } ${
+                        ccPillVisible || isPaused
+                          ? 'opacity-100 pointer-events-auto'
+                          : 'opacity-0 pointer-events-none'
+                      }`}
+                    >
+                      <Captions className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate max-w-[56px]">
+                        {captionsOn && localCaptionLang !== 'Off'
+                          ? getCaptionLangTag(localCaptionLang)
+                          : 'CC'}
+                      </span>
+                    </button>
                   )}
+
+                  {/* Live Captions (CC) Compact Translucent Overlay Bar (active playing Short only) */}
+                  {activeVibeId === vibe.id && !isPaused && captionsOn && localCaptionLang !== 'Off' && !overlaysHidden && (() => {
+                    const shortProg = progressMap[vibe.id];
+                    const shortCap = resolveLiveCaptionLines(
+                      vibe,
+                      shortProg?.cur || 0,
+                      localCaptionLang
+                    );
+                    return (
+                      <div
+                        data-testid="vibe-live-caption-bar"
+                        className={`absolute bottom-[148px] left-1/2 -translate-x-1/2 z-20 max-w-[88%] px-3 py-1 rounded-lg font-medium text-center pointer-events-none pv-caption-font ${
+                          captionSize === 'Small'
+                            ? 'text-[10.5px]'
+                            : captionSize === 'Large'
+                            ? 'text-[13px]'
+                            : captionSize === 'Extra Large'
+                            ? 'text-[15px]'
+                            : 'text-[11.5px]'
+                        } ${
+                          captionStyle === 'Yellow on Black'
+                            ? 'bg-black/70 backdrop-blur-sm text-yellow-300 border border-yellow-300/15'
+                            : captionStyle === 'Clean Outline'
+                            ? 'bg-transparent text-white [text-shadow:_0_1px_4px_rgba(0,0,0,0.95)]'
+                            : 'bg-black/62 backdrop-blur-sm text-white/95 border border-white/10'
+                        }`}
+                      >
+                        <p className="leading-snug">{shortCap.primary}</p>
+                        {shortCap.secondary && (
+                          <p className="text-[10px] opacity-80 mt-0.5 leading-snug">
+                            {shortCap.secondary}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {activeEffect === 'Sparkles ✨' && (
                     <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
@@ -2099,13 +2352,14 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                 type="button"
                 onClick={() => {
                   setMoreVibe(null);
-                  setCaptionsOn((c) => !c);
-                  showToast(!captionsOn ? 'Captions ON' : 'Captions OFF');
+                  setCcSheetOpen(true);
                 }}
-                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold"
+                className="h-10 px-3 rounded-xl bg-[#0D1021] border border-white/10 flex items-center gap-2 text-xs font-bold pv-caption-font"
               >
                 <Captions className="w-3.5 h-3.5 text-purple-400" />
-                <span>Captions {captionsOn ? 'ON' : 'OFF'}</span>
+                <span className="truncate">
+                  CC: {captionsOn && localCaptionLang !== 'Off' ? getCaptionLangTag(localCaptionLang) : 'Off'}
+                </span>
               </button>
 
               <button
@@ -2414,6 +2668,124 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
         onTogglePinComment={onTogglePinComment}
         onClose={() => setCommentDrawerId(null)}
       />
+
+      {/* All-Languages Live Captions (CC) Selector Sheet */}
+      <AnimatedVibeSheet
+        open={ccSheetOpen}
+        onClose={() => {
+          setCcLangQuery('');
+          setCcSheetOpen(false);
+        }}
+        zIndexClass="z-[75]"
+      >
+        <div className="w-full max-w-md rounded-t-3xl bg-[#12131A] border-t border-white/15 text-white max-h-[72vh] flex flex-col overflow-hidden">
+          <div className="px-4 pt-3 pb-2.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold truncate">Live Captions (CC)</p>
+              <p className="text-[10.5px] text-slate-400 truncate">
+                All {APP_CAPTION_LANG_OPTIONS.length - 1} app languages
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCcLangQuery('');
+                setCcSheetOpen(false);
+              }}
+              aria-label="Close captions menu"
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="px-4 py-2 border-b border-white/10 shrink-0">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={ccLangQuery}
+                onChange={(e) => setCcLangQuery(e.target.value)}
+                placeholder="Search language (Odia, Hindi, Tamil...)"
+                className="w-full h-9 pl-8 pr-8 rounded-xl bg-white/10 text-xs font-medium text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#00D2FF]/60 pv-caption-font"
+              />
+              {ccLangQuery && (
+                <button
+                  type="button"
+                  onClick={() => setCcLangQuery('')}
+                  aria-label="Clear language search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div
+            style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
+            className="flex-1 min-h-0 overflow-y-auto px-2 py-2 pb-6 space-y-0.5"
+          >
+            {(['off', 'indian', 'world'] as const).map((groupKey) => {
+              const items = filteredCcOptions.filter((o) => o.group === groupKey);
+              if (items.length === 0) return null;
+              return (
+                <React.Fragment key={groupKey}>
+                  {groupKey !== 'off' && (
+                    <p className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {groupKey === 'indian' ? 'Indian Languages' : 'World Languages'}
+                    </p>
+                  )}
+                  {items.map((opt) => {
+                    const isSelected =
+                      opt.value === 'Off'
+                        ? !captionsOn || localCaptionLang === 'Off'
+                        : captionsOn && normalizeCaptionLang(localCaptionLang) === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          setLocalCaptionLang(opt.value);
+                          onChangeCaptionLang?.(opt.value);
+                          const turnOn = opt.value !== 'Off';
+                          setCaptionsOn(turnOn);
+                          setCcLangQuery('');
+                          setCcSheetOpen(false);
+                          revealCcPillWithAutoHide();
+                          showToast(
+                            turnOn
+                              ? `Live Captions: ${getCaptionLangLabel(opt.value)} ✓`
+                              : 'Captions OFF'
+                          );
+                        }}
+                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-3 text-left transition-colors pv-caption-font ${
+                          isSelected ? 'bg-white/10 font-bold' : 'hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="flex items-center gap-3 min-w-0">
+                          <span className="w-5 flex items-center justify-center shrink-0">
+                            {isSelected && <Check className="w-4 h-4 text-[#00D2FF]" />}
+                          </span>
+                          <span className="text-sm font-semibold truncate">{opt.label}</span>
+                        </span>
+                        {opt.value !== 'Off' && (
+                          <span className="text-[10.5px] font-semibold text-slate-400 shrink-0">
+                            {opt.shortTag}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
+            {filteredCcOptions.length <= 1 && ccLangQuery.trim() && (
+              <p className="px-3 py-4 text-center text-xs text-slate-400">
+                No matching language found
+              </p>
+            )}
+          </div>
+        </div>
+      </AnimatedVibeSheet>
     </div>
   );
 };

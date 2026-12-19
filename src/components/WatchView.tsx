@@ -30,6 +30,7 @@ import {
   Music2,
   Pause,
   Pencil,
+  PictureInPicture2,
   Play,
   Radio,
   Repeat,
@@ -37,6 +38,7 @@ import {
   RotateCw,
   Scan,
   Scissors,
+  Search,
   Send,
   Share2,
   ShieldCheck,
@@ -110,6 +112,14 @@ import {
   OFFLINE_BUFFER_TARGET_SECONDS,
   preloadLongVideoOfflineBuffer,
 } from '../utils/offlineBuffer';
+import {
+  APP_CAPTION_LANG_OPTIONS,
+  getCaptionLangLabel,
+  getCaptionLangTag,
+  mapTrackLabelToCaptionLang,
+  normalizeCaptionLang,
+  resolveLiveCaptionLines,
+} from '../utils/captions';
 import { createInMemoryWebmVideo, getNextBackupMp4, resolveHealthyStreamUrl } from '../utils/videoHealing';
 import { AdSlotContainer } from './AdSlotContainer';
 import { CommentsDrawer } from './CommentsDrawer';
@@ -251,31 +261,6 @@ function getShortLanguageName(raw: string): string {
   );
   if (matched) return matched.short;
   return clean.replace(/\s*\([^)]*\)\s*/g, '').trim() || clean;
-}
-
-const CAPTION_LANG_OPTIONS: { value: CaptionLanguage; label: string; tag: string }[] = [
-  { value: 'Off', label: 'Off', tag: 'Off' },
-  { value: 'Odia', label: 'Odia (ଓଡ଼ିଆ)', tag: 'ଓଡ଼ିଆ' },
-  { value: 'Hindi', label: 'Hindi (हिन्दी)', tag: 'हिन्दी' },
-  { value: 'Kannada', label: 'Kannada (ಕನ್ನಡ)', tag: 'ಕನ್ನಡ' },
-  { value: 'English', label: 'English', tag: 'EN' },
-];
-
-function matchScriptForCaptionLang(line: string, lang: CaptionLanguage): boolean {
-  if (!line) return false;
-  if (lang === 'Odia') return /[\u0B00-\u0B7F]/.test(line);
-  if (lang === 'Hindi') return /[\u0900-\u097F]/.test(line);
-  if (lang === 'Kannada') return /[\u0C80-\u0CFF]/.test(line);
-  if (lang === 'English') return /[A-Za-z]/.test(line) && !/[\u0B00-\u0B7F\u0900-\u097F\u0C80-\u0CFF]/.test(line);
-  return false;
-}
-
-function mapTrackLabelToCaptionLang(langLabel: string): CaptionLanguage {
-  const low = (langLabel || '').toLowerCase();
-  if (low.includes('odia') || low.includes('ଓଡ଼ିଆ')) return 'Odia';
-  if (low.includes('hindi') || low.includes('हिन्दी')) return 'Hindi';
-  if (low.includes('kannada') || low.includes('ಕನ್ನಡ')) return 'Kannada';
-  return 'English';
 }
 
 function findMatchingStudioTrack(
@@ -608,13 +593,17 @@ export const WatchView: React.FC<WatchViewProps> = ({
     setQuality(defaultQuality);
   }, [defaultQuality]);
   const [isHold2x, setIsHold2x] = useState(false);
-  const [localCaptionLang, setLocalCaptionLang] = useState<CaptionLanguage>(captionLang);
-  const [captionsOn, setCaptionsOn] = useState(captionLang !== 'Off');
+  const [localCaptionLang, setLocalCaptionLang] = useState<CaptionLanguage>(() =>
+    normalizeCaptionLang(captionLang)
+  );
+  const [captionsOn, setCaptionsOn] = useState(() => normalizeCaptionLang(captionLang) !== 'Off');
+  const [captionLangQuery, setCaptionLangQuery] = useState('');
   const [autoplayNext, setAutoplayNext] = useState<boolean>(defaultAutoplay);
 
   useEffect(() => {
-    setLocalCaptionLang(captionLang);
-    if (captionLang !== 'Off') {
+    const normalized = normalizeCaptionLang(captionLang);
+    setLocalCaptionLang(normalized);
+    if (normalized !== 'Off') {
       setCaptionsOn(true);
     }
   }, [captionLang]);
@@ -655,6 +644,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
     const el = videoRef.current;
     if (!el) return false;
     try {
+      el.disablePictureInPicture = false;
+    } catch {
+      // ignore readonly disablePictureInPicture
+    }
+    try {
       if (typeof document !== 'undefined' && document.pictureInPictureElement === el) {
         if (!silent && document.exitPictureInPicture) {
           await document.exitPictureInPicture();
@@ -665,7 +659,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (
         typeof document !== 'undefined' &&
         document.pictureInPictureEnabled &&
-        !el.disablePictureInPicture &&
         typeof el.requestPictureInPicture === 'function'
       ) {
         await el.requestPictureInPicture();
@@ -704,6 +697,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
     const el = videoRef.current as (HTMLVideoElement & { autoPictureInPicture?: boolean }) | null;
     if (!el || video.youtubeId) return;
     try {
+      el.disablePictureInPicture = false;
       el.autoPictureInPicture = playerMode === 'video' && !bgAudioMode;
     } catch {
       // ignore unsupported autoPictureInPicture
@@ -717,6 +711,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       const el = videoRef.current;
       if (!el || el.ended) return;
       const isHidden = document.visibilityState === 'hidden';
+      const isVisible = document.visibilityState === 'visible';
       if (playerMode === 'audio' || bgAudioMode) {
         if (userPausedRef.current) return;
         resumeAudioBoostContext(el);
@@ -726,6 +721,33 @@ export const WatchView: React.FC<WatchViewProps> = ({
         }
         if (isHidden && activeDubTrackUrlRef.current && dubAudioRef.current?.paused) {
           dubAudioRef.current.play().catch(() => {});
+        }
+        return;
+      }
+      if (isVisible) {
+        const wasInPiP =
+          (typeof document !== 'undefined' && document.pictureInPictureElement === el) ||
+          ((el as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode ===
+            'picture-in-picture');
+        if (wasInPiP) {
+          try {
+            if (document.pictureInPictureElement === el && typeof document.exitPictureInPicture === 'function') {
+              void document.exitPictureInPicture().catch(() => {});
+            } else {
+              const wkEl = el as HTMLVideoElement & { webkitSetPresentationMode?: (mode: string) => void };
+              wkEl.webkitSetPresentationMode?.('inline');
+            }
+          } catch {
+            // ignore PiP exit restriction
+          }
+          setIsSystemPiP(false);
+          if (isMiniModeRef.current) {
+            onExpandFromMiniRef.current?.(el.currentTime || 0);
+          }
+          if (!userPausedRef.current && el.paused && !el.ended) {
+            resumeAudioBoostContext(el);
+            el.play().catch(() => {});
+          }
         }
         return;
       }
@@ -1250,13 +1272,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
     };
   }, [ambientMode, isMiniMode, video.id, video.youtubeId]);
 
-  // Auto-hide player controls & bottom seek bar after ~2.8s of inactivity (paused while Settings bottom sheet or scrubbing is active)
+  // Auto-hide player controls & CC/Language button after 2.5s of inactivity while playing
   const resetHideTimer = () => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     if (settingsSheetView !== null) return;
     hideTimerRef.current = window.setTimeout(() => {
       setControlsVisible(false);
-    }, 2800);
+    }, 2500);
   };
 
   const triggerScrubNeonStart = () => {
@@ -1303,7 +1325,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (next) {
         hideTimerRef.current = window.setTimeout(() => {
           setControlsVisible(false);
-        }, 2800);
+        }, 2500);
       }
       return next;
     });
@@ -1738,12 +1760,17 @@ export const WatchView: React.FC<WatchViewProps> = ({
           : typeof window !== 'undefined'
           ? `${window.location.origin}/pwa-512x512.png`
           : '';
+      const artworkType = safeArtworkSrc.startsWith('data:image/png') || safeArtworkSrc.toLowerCase().includes('.png')
+        ? 'image/png'
+        : safeArtworkSrc.startsWith('data:image/webp') || safeArtworkSrc.toLowerCase().includes('.webp')
+        ? 'image/webp'
+        : 'image/jpeg';
       navigator.mediaSession.metadata = new MediaMetadata({
         title: video.title,
         artist: video.channelName,
         album: playerMode === 'audio' ? 'PlayVibe Audio' : 'PlayVibe',
         artwork: safeArtworkSrc
-          ? [{ src: safeArtworkSrc, sizes: '512x512', type: safeArtworkSrc.endsWith('.png') ? 'image/png' : 'image/jpeg' }]
+          ? [{ src: safeArtworkSrc, sizes: '512x512', type: artworkType }]
           : [],
       });
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
@@ -2697,44 +2724,27 @@ export const WatchView: React.FC<WatchViewProps> = ({
       : nextVideo;
   navTrackRef.current = { prev: miniPrevVideo, next: miniNextVideo };
 
-  const dualCaption = useMemo(() => {
-    const lyricsList = safeArray<{ time: number; line: string }>(video.lyrics);
-    const timedLine =
-      lyricsList.slice().reverse().find((l) => currentTime >= l.time)?.line ||
-      lyricsList[0]?.line ||
-      video.title;
-    if (!localCaptionLang || localCaptionLang === 'Off') {
-      return { primary: timedLine, secondary: null as string | null };
-    }
-    if (customCaptionTag) {
-      const matchingLines = lyricsList.filter((l) =>
-        matchScriptForCaptionLang(l.line, localCaptionLang)
-      );
-      const langTimed =
-        matchingLines.slice().reverse().find((l) => currentTime >= l.time)?.line ||
-        matchingLines[0]?.line;
-      if (
-        langTimed &&
-        langTimed !== timedLine &&
-        ['ଓଡ଼ିଆ', 'हिन्दी', 'ಕನ್ನಡ', 'EN'].includes(customCaptionTag)
-      ) {
-        return { primary: langTimed, secondary: timedLine };
-      }
-      return { primary: `[${customCaptionTag}] ${timedLine}`, secondary: null as string | null };
-    }
-    const matchingLines = lyricsList.filter((l) =>
-      matchScriptForCaptionLang(l.line, localCaptionLang)
+  const dualCaption = useMemo(
+    () => resolveLiveCaptionLines(video, currentTime, localCaptionLang, customCaptionTag),
+    [video, currentTime, localCaptionLang, customCaptionTag]
+  );
+
+  const activeCaptionTag = useMemo(
+    () => (captionsOn && localCaptionLang !== 'Off' ? getCaptionLangTag(localCaptionLang) : ''),
+    [captionsOn, localCaptionLang]
+  );
+
+  const filteredCaptionOptions = useMemo(() => {
+    const q = captionLangQuery.trim().toLowerCase();
+    if (!q) return APP_CAPTION_LANG_OPTIONS;
+    return APP_CAPTION_LANG_OPTIONS.filter(
+      (o) =>
+        o.group === 'off' ||
+        o.label.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q) ||
+        o.searchTerms.toLowerCase().includes(q)
     );
-    const langTimed =
-      matchingLines.slice().reverse().find((l) => currentTime >= l.time)?.line ||
-      matchingLines[0]?.line;
-    if (langTimed && langTimed !== timedLine) {
-      return { primary: langTimed, secondary: timedLine };
-    }
-    const tag =
-      CAPTION_LANG_OPTIONS.find((c) => c.value === localCaptionLang)?.tag || localCaptionLang;
-    return { primary: `[${tag}] ${timedLine}`, secondary: null as string | null };
-  }, [video.lyrics, video.title, currentTime, localCaptionLang, customCaptionTag]);
+  }, [captionLangQuery]);
 
   // Strict 0%-start progress calculation
   const progressRatio =
@@ -3365,50 +3375,109 @@ export const WatchView: React.FC<WatchViewProps> = ({
               <div className="px-3 py-2 border-b border-slate-200 dark:border-white/10 flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSettingsSheetView('main')}
+                  onClick={() => {
+                    setCaptionLangQuery('');
+                    setSettingsSheetView('main');
+                  }}
                   className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/10"
                   aria-label="Back to settings"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <p className="text-sm font-extrabold">Dual-Language Captions (CC)</p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-extrabold truncate">Live Captions (CC)</p>
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                    All {APP_CAPTION_LANG_OPTIONS.length - 1} app languages
+                  </p>
+                </div>
+              </div>
+              <div className="px-3 py-2 border-b border-slate-200/70 dark:border-white/10 shrink-0">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={captionLangQuery}
+                    onChange={(e) => setCaptionLangQuery(e.target.value)}
+                    placeholder="Search language (Odia, Hindi, Tamil...)"
+                    className="w-full h-9 pl-8 pr-8 rounded-xl bg-slate-100 dark:bg-white/10 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#00D2FF]/60 pv-caption-font"
+                  />
+                  {captionLangQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setCaptionLangQuery('')}
+                      aria-label="Clear language search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
               <div className={`overflow-y-auto px-2 py-1.5 ${isAnyFullscreen ? 'pb-4' : 'pb-6'} space-y-0.5`}>
-                {CAPTION_LANG_OPTIONS.map((opt) => {
-                  const isSelected =
-                    opt.value === 'Off'
-                      ? !captionsOn || localCaptionLang === 'Off'
-                      : captionsOn && localCaptionLang === opt.value;
+                {(['off', 'indian', 'world'] as const).map((groupKey) => {
+                  const groupItems = filteredCaptionOptions.filter((o) => o.group === groupKey);
+                  if (groupItems.length === 0) return null;
                   return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => {
-                        setLocalCaptionLang(opt.value);
-                        onChangeCaptionLang?.(opt.value);
-                        const turnOn = opt.value !== 'Off';
-                        setCaptionsOn(turnOn);
-                        setSettingsSheetView(null);
-                        showToast(turnOn ? `Dual Captions: ${opt.label} ✓` : 'Captions OFF');
-                      }}
-                      className={`w-full min-h-[46px] px-3 rounded-xl flex items-center justify-between gap-3 text-left transition-colors ${
-                        isSelected
-                          ? 'bg-slate-100 dark:bg-white/10 font-bold'
-                          : 'hover:bg-slate-50 dark:hover:bg-white/5'
-                      }`}
-                    >
-                      <span className="flex items-center gap-3">
-                        <span className="w-5 flex items-center justify-center shrink-0">
-                          {isSelected && <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />}
-                        </span>
-                        <span className="text-sm font-semibold">{opt.label}</span>
-                      </span>
-                      {opt.value !== 'Off' && (
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">Dual Sync</span>
+                    <React.Fragment key={groupKey}>
+                      {groupKey !== 'off' && (
+                        <p className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          {groupKey === 'indian' ? 'Indian Languages' : 'World Languages'}
+                        </p>
                       )}
-                    </button>
+                      {groupItems.map((opt) => {
+                        const isSelected =
+                          opt.value === 'Off'
+                            ? !captionsOn || localCaptionLang === 'Off'
+                            : captionsOn && normalizeCaptionLang(localCaptionLang) === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setLocalCaptionLang(opt.value);
+                              setCustomCaptionTag(null);
+                              onChangeCaptionLang?.(opt.value);
+                              const turnOn = opt.value !== 'Off';
+                              setCaptionsOn(turnOn);
+                              setCaptionLangQuery('');
+                              setSettingsSheetView(null);
+                              resetHideTimer();
+                              showToast(
+                                turnOn
+                                  ? `Live Captions: ${getCaptionLangLabel(opt.value)} ✓`
+                                  : 'Captions OFF'
+                              );
+                            }}
+                            className={`w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-3 text-left transition-colors pv-caption-font ${
+                              isSelected
+                                ? 'bg-slate-100 dark:bg-white/10 font-bold'
+                                : 'hover:bg-slate-50 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            <span className="flex items-center gap-3 min-w-0">
+                              <span className="w-5 flex items-center justify-center shrink-0">
+                                {isSelected && (
+                                  <Check className="w-4 h-4 text-[#0284C7] dark:text-[#00D2FF]" />
+                                )}
+                              </span>
+                              <span className="text-sm font-semibold truncate">{opt.label}</span>
+                            </span>
+                            {opt.value !== 'Off' && (
+                              <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                                {opt.shortTag}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </React.Fragment>
                   );
                 })}
+                {filteredCaptionOptions.length <= 1 && captionLangQuery.trim() && (
+                  <p className="px-3 py-4 text-center text-xs text-slate-400">
+                    No matching language found
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -4005,6 +4074,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       applyAudioGainPercent(e.currentTarget, soundPercent, eqPreset);
                     }
                     setIsPlaying(true);
+                    resetHideTimer();
                   }}
                   onPlaying={(e) => {
                     userPausedRef.current = false;
@@ -4016,6 +4086,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                       if (dubAudioRef.current.paused) dubAudioRef.current.play().catch(() => {});
                     }
                     setIsPlaying(true);
+                    resetHideTimer();
                   }}
                   onPause={(e) => {
                     const el = e.currentTarget;
@@ -4381,28 +4452,31 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </div>
               )}
 
-              {/* Live Dual-Language Captions (CC) Strip */}
-              {!isMiniMode && captionsOn && (
+              {/* Live Captions (CC) Compact Translucent Overlay Bar */}
+              {!isMiniMode && captionsOn && localCaptionLang !== 'Off' && (
                 <div
-                  className={`absolute bottom-11 left-1/2 -translate-x-1/2 z-20 max-w-[90%] px-3 py-1 rounded-lg font-medium text-center pointer-events-none ${
+                  data-testid="live-caption-bar"
+                  className={`absolute left-1/2 -translate-x-1/2 z-20 max-w-[92%] px-3 py-1 rounded-lg font-medium text-center pointer-events-none transition-all duration-[250ms] ease-out pv-caption-font ${
+                    controlsVisible ? 'bottom-12' : 'bottom-3'
+                  } ${
                     captionSize === 'Small'
-                      ? 'text-[11px]'
+                      ? 'text-[10.5px]'
                       : captionSize === 'Large'
-                      ? 'text-sm'
+                      ? 'text-[13px]'
                       : captionSize === 'Extra Large'
-                      ? 'text-base'
-                      : 'text-xs'
+                      ? 'text-[15px]'
+                      : 'text-[11.5px]'
                   } ${
                     captionStyle === 'Yellow on Black'
-                      ? 'bg-black/85 text-yellow-300'
+                      ? 'bg-black/70 backdrop-blur-sm text-yellow-300 border border-yellow-300/15'
                       : captionStyle === 'Clean Outline'
                       ? 'bg-transparent text-white [text-shadow:_0_1px_4px_rgba(0,0,0,0.95)]'
-                      : 'bg-black/80 text-white'
+                      : 'bg-black/62 backdrop-blur-sm text-white/95 border border-white/10'
                   }`}
                 >
-                  <p>{dualCaption.primary}</p>
+                  <p className="leading-snug">{dualCaption.primary}</p>
                   {dualCaption.secondary && (
-                    <p className="text-[10px] opacity-80 mt-0.5">{dualCaption.secondary}</p>
+                    <p className="text-[10px] opacity-80 mt-0.5 leading-snug">{dualCaption.secondary}</p>
                   )}
                 </div>
               )}
@@ -4596,9 +4670,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </div>
               )}
 
-              {/* Auto-Hide Controls Overlay (3s timeout) */}
-              {!isMiniMode && controlsVisible && (
-                <div className="absolute inset-0 z-30 bg-black/40 flex flex-col justify-between pointer-events-none transition-opacity duration-200">
+              {/* Auto-Hide Controls Overlay (2.5s smooth fade-out while playing) */}
+              {!isMiniMode && (
+                <div
+                  aria-hidden={!controlsVisible}
+                  className={`absolute inset-0 z-30 bg-black/40 flex flex-col justify-between transition-opacity duration-[250ms] ease-out ${
+                    controlsVisible
+                      ? 'opacity-100 pointer-events-none'
+                      : 'opacity-0 pointer-events-none'
+                  }`}
+                >
                   {touchLocked ? (
                     <div className="flex-1 flex items-center justify-center">
                       <button
@@ -4609,7 +4690,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                           setTouchLocked(false);
                           resetHideTimer();
                         }}
-                        className="pointer-events-auto px-4 py-2 rounded-full bg-black/80 border border-[#00D2FF]/40 text-xs font-bold text-white flex items-center gap-2"
+                        className={`${controlsVisible ? 'pointer-events-auto' : 'pointer-events-none'} px-4 py-2 rounded-full bg-black/80 border border-[#00D2FF]/40 text-xs font-bold text-white flex items-center gap-2`}
                       >
                         <Unlock className="w-4 h-4 text-[#00D2FF]" />
                         <span>Screen Locked · Tap to Unlock</span>
@@ -4619,7 +4700,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     <>
                       {/* Sleek Top Gradient Overlay Bar (Supports Touch & Mouse Drag-Down to Minimize) */}
                       <div
-                        className="pt-2 pb-4 px-2.5 flex items-center justify-between gap-2 pointer-events-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent"
+                        className={`pt-2 pb-4 px-2.5 flex items-center justify-between gap-2 ${controlsVisible ? 'pointer-events-auto' : 'pointer-events-none'} bg-gradient-to-b from-black/85 via-black/45 to-transparent`}
                         onTouchStart={handleTouchStart}
                         onTouchMove={handleTouchMove}
                         onTouchEnd={handleTouchEnd}
@@ -4673,7 +4754,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
                       {/* Crisp Center Controls: Previous, Play/Pause, Next (with double-tap ripple zones) */}
                       <div
-                        className="relative flex items-center justify-center gap-6 sm:gap-9 pointer-events-auto"
+                        className={`relative flex items-center justify-center gap-6 sm:gap-9 ${controlsVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
                         onPointerUp={(e) => e.stopPropagation()}
                       >
                         <button
@@ -4725,7 +4806,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
                       {/* Clean Bottom Overlay Row: Time, Chapter & Fullscreen */}
                       <div
-                        className="relative h-[50px] px-3 pb-4 flex items-end justify-between gap-2 pointer-events-auto bg-gradient-to-t from-black/85 via-black/40 to-transparent"
+                        className={`relative h-[50px] px-3 pb-4 flex items-end justify-between gap-2 ${controlsVisible ? 'pointer-events-auto' : 'pointer-events-none'} bg-gradient-to-t from-black/85 via-black/40 to-transparent`}
                         onClick={(e) => e.stopPropagation()}
                         onPointerUp={(e) => e.stopPropagation()}
                       >
@@ -4752,6 +4833,32 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         <div className="flex items-center gap-1.5 shrink-0">
                           {!video.youtubeId && (
                             <>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+                                  setControlsVisible(false);
+                                  setSettingsSheetView('captions');
+                                }}
+                                title={
+                                  captionsOn && localCaptionLang !== 'Off'
+                                    ? `Captions: ${getCaptionLangLabel(localCaptionLang)} (tap to switch)`
+                                    : 'Live Captions & Language (CC)'
+                                }
+                                aria-label="Captions and language"
+                                tabIndex={controlsVisible ? 0 : -1}
+                                className={`h-7 px-2 rounded-full flex items-center gap-1 text-[10.5px] font-extrabold transition-colors pv-caption-font ${
+                                  captionsOn && localCaptionLang !== 'Off'
+                                    ? 'bg-[#00D2FF] text-[#090D16]'
+                                    : 'bg-black/45 text-white hover:bg-black/75 border border-white/15'
+                                }`}
+                              >
+                                <Captions className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate max-w-[54px]">
+                                  {activeCaptionTag || 'CC'}
+                                </span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -4805,6 +4912,59 @@ export const WatchView: React.FC<WatchViewProps> = ({
                                     ? 'Fill'
                                     : 'Crop'}
                                 </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const el = videoRef.current;
+                                  if (!el) return;
+                                  try {
+                                    el.disablePictureInPicture = false;
+                                  } catch {
+                                    // ignore readonly disablePictureInPicture
+                                  }
+                                  try {
+                                    if (document.pictureInPictureElement === el) {
+                                      if (typeof document.exitPictureInPicture === 'function') {
+                                        void document.exitPictureInPicture().catch(() => {});
+                                      }
+                                      setIsSystemPiP(false);
+                                    } else if (typeof el.requestPictureInPicture === 'function') {
+                                      const req = el.requestPictureInPicture();
+                                      if (req && typeof req.then === 'function') {
+                                        req
+                                          .then(() => setIsSystemPiP(true))
+                                          .catch(() => {
+                                            showToast('PiP not supported in this browser view');
+                                          });
+                                      }
+                                    } else {
+                                      const wkEl = el as HTMLVideoElement & {
+                                        webkitSupportsPresentationMode?: (mode: string) => boolean;
+                                        webkitSetPresentationMode?: (mode: string) => void;
+                                      };
+                                      if (wkEl.webkitSupportsPresentationMode?.('picture-in-picture')) {
+                                        wkEl.webkitSetPresentationMode?.('picture-in-picture');
+                                        setIsSystemPiP(true);
+                                      } else {
+                                        showToast('PiP not supported in this browser view');
+                                      }
+                                    }
+                                  } catch {
+                                    showToast('PiP not supported in this browser view');
+                                  }
+                                }}
+                                title={isSystemPiP ? 'Exit Picture-in-Picture' : 'Picture-in-Picture (PiP)'}
+                                aria-label="Picture-in-Picture"
+                                className={`h-7 px-2 rounded-full flex items-center gap-1 text-[10.5px] font-extrabold transition-colors ${
+                                  isSystemPiP
+                                    ? 'bg-[#00D2FF] text-[#090D16]'
+                                    : 'bg-black/45 text-white hover:bg-black/75 border border-white/15'
+                                }`}
+                              >
+                                <PictureInPicture2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>PiP</span>
                               </button>
                             </>
                           )}

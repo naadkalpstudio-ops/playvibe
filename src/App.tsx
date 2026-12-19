@@ -2825,8 +2825,6 @@ export default function App() {
       }
     };
 
-    void ensureGoogleIdentityScript(4000);
-
     const unsub = subscribeFirebaseAuthState((fbUser) => {
       if (!active) return;
       setFirebaseAuthReady(true);
@@ -3725,6 +3723,14 @@ export default function App() {
             commentsMap={commentsMap}
             autoScroll={settings.autoScrollVibes}
             downloadedIds={reactions.downloadedIds}
+            captionLang={settings.captionLang || 'Off'}
+            captionSize={settings.captionSize || 'Normal'}
+            captionStyle={settings.captionStyle || 'White on Black'}
+            onChangeCaptionLang={(captionLang) => {
+              const next: AppSettings = { ...settings, captionLang };
+              setSettings(next);
+              saveSettings(next);
+            }}
             onToggleAutoScroll={() => {
               const next = { ...settings, autoScrollVibes: !settings.autoScrollVibes };
               setSettings(next);

@@ -52,6 +52,9 @@ export const AdSlotContainer: React.FC<AdSlotContainerProps> = ({
       s.async = true;
       s.crossOrigin = 'anonymous';
       s.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(pubId)}`;
+      s.onerror = () => {
+        // ignore ad-blocker / sandbox load errors
+      };
       document.head.appendChild(s);
     }
     if (!bannerSlotId || !insRef.current || insRef.current.getAttribute('data-adsbygoogle-status')) {
@@ -76,6 +79,12 @@ export const AdSlotContainer: React.FC<AdSlotContainerProps> = ({
     range.selectNode(el);
     try {
       const frag = range.createContextualFragment(scriptContent);
+      frag.querySelectorAll('script[src]').forEach((sc) => {
+        sc.setAttribute('crossorigin', 'anonymous');
+        sc.addEventListener('error', () => {
+          // ignore blocked or failing external ad script errors
+        });
+      });
       el.appendChild(frag);
     } catch {
       el.textContent = scriptContent;
