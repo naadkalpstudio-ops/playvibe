@@ -57,13 +57,31 @@
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
+  will-change: scroll-position, transform;
+  transform: translateZ(0);
 }
 
 .vibes-snap-item {
   height: 100dvh;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  contain: layout paint;
+  contain: layout paint style;
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+.pv-feed-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 320px;
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+.pv-scroll-smooth-gpu {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  will-change: scroll-position;
+  transform: translateZ(0);
 }
 
 @keyframes spin-slow {

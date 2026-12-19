@@ -529,6 +529,22 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [miniOffset, setMiniOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isMiniDragging, setIsMiniDragging] = useState(false);
+  const [miniControlsVisible, setMiniControlsVisible] = useState(true);
+  const miniHideTimerRef = useRef<number | null>(null);
+  const clearMiniHideTimer = () => {
+    if (miniHideTimerRef.current !== null) {
+      window.clearTimeout(miniHideTimerRef.current);
+      miniHideTimerRef.current = null;
+    }
+  };
+  const resetMiniHideTimer = () => {
+    clearMiniHideTimer();
+    setMiniControlsVisible(true);
+    miniHideTimerRef.current = window.setTimeout(() => {
+      setMiniControlsVisible(false);
+      miniHideTimerRef.current = null;
+    }, 2500);
+  };
   const miniDragRef = useRef<{
     active: boolean;
     startX: number;
@@ -550,6 +566,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
     didVerticalDragRef.current = false;
     mouseDragCleanupRef.current?.();
     mouseDragCleanupRef.current = null;
+    if (isMiniMode) {
+      resetMiniHideTimer();
+    } else {
+      clearMiniHideTimer();
+      setMiniControlsVisible(true);
+    }
+    return () => {
+      clearMiniHideTimer();
+    };
   }, [isMiniMode, video.id]);
 
   useEffect(() => {
@@ -719,7 +744,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
       if (playerMode === 'audio' || bgAudioMode) {
         if (userPausedRef.current) return;
         resumeAudioBoostContext(el);
+        if (dubAudioRef.current) resumeAudioBoostContext(dubAudioRef.current);
         if (el.paused) el.play().catch(() => {});
+        if (activeDubTrackUrlRef.current && dubAudioRef.current?.paused) {
+          dubAudioRef.current.play().catch(() => {});
+        }
         return;
       }
       if (!el.paused && !el.ended && document.pictureInPictureElement !== el) {
@@ -1772,8 +1801,27 @@ export const WatchView: React.FC<WatchViewProps> = ({
           onSelectVideoRef.current(next);
         }
       });
-      navigator.mediaSession.setActionHandler('seekbackward', () => triggerSideSeek('left'));
-      navigator.mediaSession.setActionHandler('seekforward', () => triggerSideSeek('right'));
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        const el = videoRef.current;
+        if (el && typeof details?.seekOffset === 'number' && details.seekOffset > 0) {
+          const next = Math.max(0, el.currentTime - details.seekOffset);
+          el.currentTime = next;
+          setCurrentTime(next);
+          return;
+        }
+        triggerSideSeek('left');
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        const el = videoRef.current;
+        if (el && typeof details?.seekOffset === 'number' && details.seekOffset > 0) {
+          const dur = el.duration && isFinite(el.duration) ? el.duration : duration || 18;
+          const next = Math.min(dur, el.currentTime + details.seekOffset);
+          el.currentTime = next;
+          setCurrentTime(next);
+          return;
+        }
+        triggerSideSeek('right');
+      });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         const el = videoRef.current;
         if (el && typeof details.seekTime === 'number' && isFinite(details.seekTime)) {
@@ -3613,7 +3661,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
             ? (e) => {
                 if ((e.target as HTMLElement).closest('button')) return;
                 if (suppressMiniTapRef.current) return;
-                onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+                if (miniControlsVisible) {
+                  clearMiniHideTimer();
+                  setMiniControlsVisible(false);
+                } else {
+                  resetMiniHideTimer();
+                }
               }
             : undefined
         }
@@ -3766,7 +3819,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 key={activeDubTrack?.audioUrl || 'orig-audio'}
                 ref={dubAudioRef}
                 src={activeDubTrack?.audioUrl || undefined}
-                preload="metadata"
+                preload="auto"
                 className="hidden"
               />
               <video
@@ -3774,7 +3827,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 ref={videoRef}
                 src={activeVideoSrc || undefined}
                 poster={video.thumbnailUrl}
-                preload="metadata"
+                preload="auto"
                 playsInline
                 webkit-playsinline="true"
                 loop={loopVideo || isHealedWebmRef.current || isShortMini}
@@ -4917,64 +4970,82 @@ export const WatchView: React.FC<WatchViewProps> = ({
           )}
         </div>
 
-        {/* Floating YouTube-Style Corner Mini-Player Overlays (Expand, Close, Center Play/Pause, Thin Progress Bar) */}
+        {/* Floating YouTube-Style Corner Mini-Player Overlays (Auto-hide buttons after 2.5s; progress bar stays visible) */}
         {isMiniMode && (
-          <div className="absolute inset-0 z-20 pointer-events-none bg-gradient-to-b from-black/50 via-transparent to-black/55">
-            {/* Top-Left: Expand (⤢) button to reopen full screen */}
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
-              }}
-              aria-label="Expand mini player"
-              title="Expand"
-              className="pointer-events-auto absolute top-1.5 left-1.5 w-7 h-7 rounded-full bg-black/65 hover:bg-black/85 border border-white/25 flex items-center justify-center text-white active:scale-90 transition-all shadow-md"
+          <div className="absolute inset-0 z-20 pointer-events-none">
+            <div
+              className={`absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/55 transition-opacity duration-250 ease-out ${
+                miniControlsVisible ? 'opacity-100' : 'opacity-0'
+              }`}
             >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
+              {/* Top-Left: Expand (⤢) button to reopen full screen */}
+              <button
+                type="button"
+                tabIndex={miniControlsVisible ? 0 : -1}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearMiniHideTimer();
+                  onExpandFromMini?.(videoRef.current?.currentTime || currentTime);
+                }}
+                aria-label="Expand mini player"
+                title="Expand"
+                className={`absolute top-1.5 left-1.5 w-7 h-7 rounded-full bg-black/65 hover:bg-black/85 border border-white/25 flex items-center justify-center text-white active:scale-90 transition-all shadow-md ${
+                  miniControlsVisible ? 'pointer-events-auto scale-100' : 'pointer-events-none scale-90'
+                }`}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Top-Right: Close (X) button to stop and dismiss */}
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                userPausedRef.current = true;
-                videoRef.current?.pause();
-                if (dubAudioRef.current && !dubAudioRef.current.paused) {
-                  dubAudioRef.current.pause();
-                }
-                onCloseWatch();
-              }}
-              aria-label="Close mini player"
-              title="Close"
-              className="pointer-events-auto absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 hover:bg-rose-600/90 border border-white/25 flex items-center justify-center text-white active:scale-90 transition-all shadow-md"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+              {/* Top-Right: Close (X) button to stop and dismiss */}
+              <button
+                type="button"
+                tabIndex={miniControlsVisible ? 0 : -1}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearMiniHideTimer();
+                  userPausedRef.current = true;
+                  videoRef.current?.pause();
+                  if (dubAudioRef.current && !dubAudioRef.current.paused) {
+                    dubAudioRef.current.pause();
+                  }
+                  onCloseWatch();
+                }}
+                aria-label="Close mini player"
+                title="Close"
+                className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/65 hover:bg-rose-600/90 border border-white/25 flex items-center justify-center text-white active:scale-90 transition-all shadow-md ${
+                  miniControlsVisible ? 'pointer-events-auto scale-100' : 'pointer-events-none scale-90'
+                }`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
 
-            {/* Center: Play / Pause (▶ / ❚❚) button */}
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                togglePlay();
-              }}
-              aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
-              title={isPlaying ? 'Pause' : 'Play'}
-              className="pointer-events-auto absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 border border-white/30 flex items-center justify-center text-white active:scale-90 transition-all shadow-lg"
-            >
-              {isPlaying ? (
-                <Pause className="w-4 h-4 fill-white" />
-              ) : (
-                <Play className="w-4 h-4 fill-white ml-0.5" />
-              )}
-            </button>
+              {/* Center: Play / Pause (▶ / ❚❚) button */}
+              <button
+                type="button"
+                tabIndex={miniControlsVisible ? 0 : -1}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePlay();
+                  resetMiniHideTimer();
+                }}
+                aria-label={isPlaying ? 'Pause mini player' : 'Play mini player'}
+                title={isPlaying ? 'Pause' : 'Play'}
+                className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 border border-white/30 flex items-center justify-center text-white active:scale-90 transition-all shadow-lg ${
+                  miniControlsVisible ? 'pointer-events-auto scale-100' : 'pointer-events-none scale-90'
+                }`}
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 fill-white" />
+                ) : (
+                  <Play className="w-4 h-4 fill-white ml-0.5" />
+                )}
+              </button>
+            </div>
 
-            {/* Bottom edge: Thin live playback progress bar */}
+            {/* Bottom edge: Always-visible thin live playback progress bar */}
             <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
               <div
                 className="h-full bg-[#FF0033] transition-[width] duration-150"

@@ -3,7 +3,7 @@ export const CLOUDINARY_UPLOAD_PRESET = 'playvibe_upload';
 export const CLOUDINARY_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/auto/upload`;
 
 export const CLOUDINARY_CHUNK_THRESHOLD_BYTES = 95 * 1024 * 1024;
-export const CLOUDINARY_CHUNK_SIZE_BYTES = 20 * 1024 * 1024;
+export const CLOUDINARY_CHUNK_SIZE_BYTES = 16 * 1024 * 1024;
 
 export interface CloudinaryUploadProgress {
   pct: number;
@@ -54,6 +54,7 @@ function sendSingleXhrUpload(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', CLOUDINARY_UPLOAD_URL, true);
+    xhr.responseType = 'json';
     xhr.timeout = 0;
     Object.entries(extraHeaders).forEach(([k, v]) => xhr.setRequestHeader(k, v));
 
@@ -64,33 +65,29 @@ function sendSingleXhrUpload(
     };
 
     xhr.onload = () => {
+      const parsed = (xhr.response && typeof xhr.response === 'object'
+        ? xhr.response
+        : (() => {
+            try {
+              return JSON.parse(xhr.responseText || '{}');
+            } catch {
+              return {};
+            }
+          })()) as {
+        secure_url?: string;
+        public_id?: string;
+        duration?: number;
+        bytes?: number;
+        error?: { message?: string };
+      };
       if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const parsed = JSON.parse(xhr.responseText || '{}') as {
-            secure_url?: string;
-            public_id?: string;
-            duration?: number;
-            bytes?: number;
-            error?: { message?: string };
-          };
-          if (parsed.error?.message) {
-            reject(new Error(normalizeCloudinaryErrorMessage(parsed.error.message)));
-            return;
-          }
-          resolve(parsed);
-        } catch {
-          reject(new Error('Invalid Cloudinary upload response.'));
+        if (parsed.error?.message) {
+          reject(new Error(normalizeCloudinaryErrorMessage(parsed.error.message)));
+          return;
         }
+        resolve(parsed);
       } else {
-        let errMsg = `Upload failed (HTTP ${xhr.status})`;
-        try {
-          const parsed = JSON.parse(xhr.responseText || '{}') as {
-            error?: { message?: string };
-          };
-          if (parsed.error?.message) errMsg = parsed.error.message;
-        } catch {
-          // ignore
-        }
+        const errMsg = parsed.error?.message || `Upload failed (HTTP ${xhr.status})`;
         reject(new Error(normalizeCloudinaryErrorMessage(errMsg)));
       }
     };
@@ -119,15 +116,19 @@ export async function uploadFileToCloudinary(
     (fileOrBlob instanceof File && fileOrBlob.name) ||
     `playvibe_${Date.now()}`;
   const startedAt = Date.now();
+  let lastReportAt = 0;
 
   const reportProgress = (loadedBytes: number) => {
+    const now = Date.now();
     const clampedLoaded = Math.min(totalBytes, Math.max(0, loadedBytes));
-    const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+    const pct = Math.min(99, Math.max(1, Math.round((clampedLoaded / totalBytes) * 100)));
+    if (now - lastReportAt < 80 && pct > 1 && pct < 99) return;
+    lastReportAt = now;
+    const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
     const bytesPerSec = clampedLoaded / elapsedSec;
     const speedMBps = bytesPerSec / (1024 * 1024);
     const remainingBytes = Math.max(0, totalBytes - clampedLoaded);
     const etaSeconds = bytesPerSec > 1024 ? remainingBytes / bytesPerSec : 0;
-    const pct = Math.min(99, Math.max(1, Math.round((clampedLoaded / totalBytes) * 100)));
     options?.onProgress?.({
       pct,
       speedMBps: Number(speedMBps.toFixed(2)),

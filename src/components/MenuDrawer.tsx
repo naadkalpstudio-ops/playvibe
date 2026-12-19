@@ -376,7 +376,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 }) => {
   const tapCountRef = useRef(0);
   const tapResetRef = useRef<number | null>(null);
-  const touchStartXRef = useRef<number | null>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   const [activeSubPage, setActiveSubPage] = useState<MenuSubPageId | null>(null);
@@ -408,7 +407,16 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       setInstallGuideOpen(false);
       setLangQuery('');
       setFeedbackSent(false);
+      return;
     }
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
   }, [open]);
 
   const filterLanguageList = (list: LanguageOption[]) => {
@@ -516,6 +524,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     return (
       <div
         className="fixed inset-0 z-[9994] pointer-events-auto bg-[#FFFFFF] dark:bg-[#0B0C10] text-[#0F0F0F] dark:text-white flex flex-col"
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={subPageTitle}
@@ -560,7 +572,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </header>
 
         <div
-          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${
+          style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y ${
             activeSubPage === 'settings' || activeSubPage === 'legal'
               ? 'pb-24'
               : 'px-4 py-4 pb-24'
@@ -1727,17 +1740,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       <aside
         className="pv-drawer-right fixed inset-y-0 right-0 z-[9993] w-[84vw] max-w-[340px] flex flex-col h-[100dvh] bg-[#FFFFFF] dark:bg-[#0B0C10] border-l border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-white shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
-        onTouchStart={(e) => {
-          touchStartXRef.current = e.touches[0]?.clientX ?? null;
-        }}
-        onTouchEnd={(e) => {
-          const startX = touchStartXRef.current;
-          const endX = e.changedTouches[0]?.clientX ?? null;
-          touchStartXRef.current = null;
-          if (startX !== null && endX !== null && endX - startX > 65) {
-            onClose();
-          }
-        }}
+        onTouchStart={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
+        onTouchEnd={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
       >
         {/* Sticky Top Bar */}
         <header className="sticky top-0 z-10 shrink-0 flex items-center justify-between px-4 py-3 bg-[#FFFFFF] dark:bg-[#0B0C10] border-b border-[#E5E7EB] dark:border-white/10">
@@ -1858,7 +1864,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </div>
 
         {/* Scrollable 12-Row Utility & Studio Drawer */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-6">
+        <div
+          style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y pb-6"
+        >
           {/* Group 1: Creator Studio */}
           <div className="py-1.5">
             {/* [Row 1] PlayVibe Studio */}

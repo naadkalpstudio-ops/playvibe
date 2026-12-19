@@ -326,7 +326,7 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
         e.currentTarget.style.removeProperty('--pv-rx');
         e.currentTarget.style.removeProperty('--pv-ry');
       }}
-      className="group rounded-2xl overflow-hidden bg-[#FFFFFF]/92 dark:bg-[#12131A]/95 backdrop-blur-md pv-card-border pv-3d-card"
+      className="group rounded-2xl overflow-hidden bg-[#FFFFFF]/92 dark:bg-[#12131A]/95 backdrop-blur-md pv-card-border pv-3d-card pv-feed-card"
     >
       {/* 16:9 Clean Video Frame */}
       <div
@@ -1094,7 +1094,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex items-start gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                    <div className="flex items-start gap-2.5 overflow-x-auto no-scrollbar pb-1 pv-scroll-smooth-gpu">
                       {shelfVibes.map((vibe) => (
                         <div
                           key={`${chunkIdx}-${vibe.id}`}
