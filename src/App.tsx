@@ -120,6 +120,7 @@ import {
   fetchPublicVideosOnceSDK,
   getVideoSortTimestamp,
   GOOGLE_WEB_CLIENT_ID,
+  isRemoteHostedMediaUrl,
   pushCloudCommentSDK,
   pushCloudPostSDK,
   pushCloudVideoSDK,
@@ -419,18 +420,29 @@ export default function App() {
       }
 
       const nowMs = item.timestamp || item.uploadedAtMs || Date.now();
+      if (!isRemoteHostedMediaUrl(resolvedVideoUrl)) {
+        showAppToast('Cloud upload failed · Please retry publishing while online');
+        return;
+      }
+      const safeThumbUrl = isRemoteHostedMediaUrl(resolvedThumbUrl) ? resolvedThumbUrl : '';
+      const resolvedUploaderName =
+        user?.name || item.uploaderName || item.creatorName || item.channelName;
+      const resolvedUploaderPhoto =
+        user?.avatar || item.uploaderPhoto || item.creatorAvatar || item.channelAvatar || '';
       const enriched: VideoItem = {
         ...item,
         videoUrl: resolvedVideoUrl,
-        thumbnailUrl: resolvedThumbUrl,
+        thumbnailUrl: safeThumbUrl,
         cloudinaryPublicId: resolvedPublicId,
         visibility: 'public',
         status: 'published',
         ownerId: fbUid,
         creatorUid: fbUid,
-        creatorName: user?.name || item.creatorName || item.channelName,
+        creatorName: resolvedUploaderName,
         creatorHandle: user?.handle || item.creatorHandle || item.channelHandle,
-        creatorAvatar: user?.avatar || item.creatorAvatar || item.channelAvatar,
+        creatorAvatar: resolvedUploaderPhoto,
+        uploaderName: resolvedUploaderName,
+        uploaderPhoto: resolvedUploaderPhoto,
         uploadedAtMs: nowMs,
         timestamp: nowMs,
       };
@@ -441,8 +453,8 @@ export default function App() {
       }
       if (
         ok &&
-        (resolvedVideoUrl !== item.videoUrl || resolvedThumbUrl !== item.thumbnailUrl) &&
-        !resolvedVideoUrl.startsWith('blob:')
+        (resolvedVideoUrl !== item.videoUrl || safeThumbUrl !== item.thumbnailUrl) &&
+        isRemoteHostedMediaUrl(resolvedVideoUrl)
       ) {
         setUserVideos((prev) => {
           const current = safeArray(prev);
@@ -452,14 +464,14 @@ export default function App() {
               ? {
                   ...v,
                   videoUrl: resolvedVideoUrl,
-                  thumbnailUrl: !resolvedThumbUrl.startsWith('blob:')
-                    ? resolvedThumbUrl
-                    : v.thumbnailUrl,
+                  thumbnailUrl: safeThumbUrl || v.thumbnailUrl,
                   hasLocalBlob: false,
-                  hasLocalThumbBlob: resolvedThumbUrl.startsWith('blob:') ? v.hasLocalThumbBlob : false,
+                  hasLocalThumbBlob: !safeThumbUrl ? v.hasLocalThumbBlob : false,
                   cloudinaryPublicId: resolvedPublicId,
                   ownerId: fbUid,
                   creatorUid: fbUid,
+                  uploaderName: resolvedUploaderName,
+                  uploaderPhoto: resolvedUploaderPhoto,
                 }
               : v
           );
@@ -1960,10 +1972,16 @@ export default function App() {
     }
 
     if (isPubliclyVisible(newItem)) {
-      if (!auth.currentUser?.uid && !ownerAds.firebaseConfigJson?.trim()) {
-        showAppToast('Saved locally · Sign in with Google to publish across devices');
+      const alreadySyncedToCloud =
+        !newItem.hasLocalBlob &&
+        isRemoteHostedMediaUrl(newItem.videoUrl) &&
+        Boolean(newItem.ownerId || newItem.creatorUid) &&
+        Boolean(auth.currentUser?.uid);
+      if (alreadySyncedToCloud) {
+        void syncCloudVideos();
+      } else {
+        void publishVideoToCloudWithMedia(newItem);
       }
-      void publishVideoToCloudWithMedia(newItem);
     }
 
     // Real-time notification bell trigger for Public uploads when Bell is All or Personalized (not None)

@@ -110,6 +110,11 @@ export async function uploadFileToCloudinary(
     onProgress?: (progress: CloudinaryUploadProgress) => void;
   }
 ): Promise<CloudinaryUploadResult> {
+  if (cloudinaryPresetBlockedInSession) {
+    throw new Error(
+      `Cloudinary unsigned preset "${CLOUDINARY_UPLOAD_PRESET}" requires Unsigned mode in cloud "${CLOUDINARY_CLOUD_NAME}".`
+    );
+  }
   const totalBytes = Math.max(1, fileOrBlob.size || 1);
   const rawName =
     options?.fileName ||

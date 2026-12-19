@@ -5,7 +5,6 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
-  signInAnonymously,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -35,7 +34,7 @@ import {
 } from 'firebase/firestore';
 
 setLogLevel('silent');
-import { getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
+import { getDownloadURL, getStorage, ref, uploadBytesResumable } from 'firebase/storage';
 import bundledConfig from '../../firebase-applet-config.json';
 import { CommentItem, CreatorCategory, UserSession, VibePostItem, VideoItem } from '../types';
 import { resolveHealthyStreamUrl } from './videoHealing';
@@ -149,36 +148,144 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export interface CloudStorageUploadProgress {
+  pct: number;
+  speedMBps: number;
+  etaSeconds: number;
+  loadedBytes: number;
+  totalBytes: number;
+}
+
+export function isRemoteHostedMediaUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return false;
+  return /^https?:\/\//i.test(trimmed) && trimmed.length <= 2048;
+}
+
+let firebaseStorageUnavailableInSession = false;
+
+export function isFirebaseStorageUnavailable(): boolean {
+  return firebaseStorageUnavailableInSession;
+}
+
 export async function uploadMediaBlobToCloudStorage(
   storagePath: string,
   blob: Blob,
-  timeoutMs = 15000
+  options?:
+    | number
+    | {
+        stallTimeoutMs?: number;
+        onProgress?: (progress: CloudStorageUploadProgress) => void;
+      }
 ): Promise<string | null> {
-  if (!primaryStorage || !auth.currentUser?.uid || !blob || blob.size <= 0) return null;
-  // Cap direct browser upload size at 40 MB to avoid hanging mobile connections
-  if (blob.size > 40 * 1024 * 1024) return null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const cleanPath = storagePath.replace(/^\/+/, '');
-    const storageRef = ref(primaryStorage, cleanPath);
-    const task = (async () => {
-      await uploadBytes(storageRef, blob, {
-        contentType: blob.type || undefined,
-      });
-      return await getDownloadURL(storageRef);
-    })();
-    const url = await Promise.race([
-      task,
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-      }),
-    ]);
-    return typeof url === 'string' && url.length > 0 && url.length <= 2048 ? url : null;
-  } catch {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  if (!primaryStorage || firebaseStorageUnavailableInSession || !blob || blob.size <= 0) return null;
+  // Cap direct browser upload size at 250 MB to protect mobile memory
+  if (blob.size > 250 * 1024 * 1024) return null;
+
+  const uid = auth.currentUser?.uid || (await ensureFirebaseAuthForPublish());
+  if (!uid) return null;
+
+  const stallTimeoutMs =
+    typeof options === 'number'
+      ? Math.max(25000, options)
+      : Math.max(25000, options?.stallTimeoutMs ?? 45000);
+  const onProgress = typeof options === 'object' && options ? options.onProgress : undefined;
+
+  const cleanPath = storagePath.replace(/^\/+/, '');
+  const storageRef = ref(primaryStorage, cleanPath);
+  const totalBytes = Math.max(1, blob.size);
+  const startedAt = Date.now();
+
+  return await new Promise<string | null>((resolve) => {
+    let settled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+    const uploadTask = uploadBytesResumable(storageRef, blob, {
+      contentType: blob.type || undefined,
+    });
+
+    const clearStall = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
+    const finish = (result: string | null) => {
+      if (settled) return;
+      settled = true;
+      clearStall();
+      resolve(result);
+    };
+
+    const resetStallTimer = () => {
+      clearStall();
+      stallTimer = setTimeout(() => {
+        try {
+          uploadTask.cancel();
+        } catch {
+          // ignore
+        }
+        finish(null);
+      }, stallTimeoutMs);
+    };
+
+    resetStallTimer();
+
+    uploadTask.on(
+      'state_changed',
+      (snapshot) => {
+        resetStallTimer();
+        const loadedBytes = Math.min(totalBytes, Math.max(0, snapshot.bytesTransferred));
+        const pct = Math.min(99, Math.max(1, Math.round((loadedBytes / totalBytes) * 100)));
+        const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+        const bytesPerSec = loadedBytes / elapsedSec;
+        const speedMBps = bytesPerSec / (1024 * 1024);
+        const remainingBytes = Math.max(0, totalBytes - loadedBytes);
+        const etaSeconds = bytesPerSec > 1024 ? remainingBytes / bytesPerSec : 0;
+        onProgress?.({
+          pct,
+          speedMBps: Number(speedMBps.toFixed(2)),
+          etaSeconds,
+          loadedBytes,
+          totalBytes,
+        });
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code || '')
+            : '';
+        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        if (
+          code === 'storage/bucket-not-found' ||
+          code === 'storage/project-not-found' ||
+          code === 'storage/unauthorized' ||
+          msg.includes('404') ||
+          msg.includes('not found')
+        ) {
+          firebaseStorageUnavailableInSession = true;
+        }
+        finish(null);
+      },
+      async () => {
+        try {
+          const url = await getDownloadURL(uploadTask.snapshot.ref);
+          const finalElapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+          onProgress?.({
+            pct: 100,
+            speedMBps: Number((totalBytes / (1024 * 1024) / finalElapsedSec).toFixed(2)),
+            etaSeconds: 0,
+            loadedBytes: totalBytes,
+            totalBytes,
+          });
+          finish(isRemoteHostedMediaUrl(url) ? url : null);
+        } catch {
+          finish(null);
+        }
+      }
+    );
+  });
 }
 
 // Optional shared secondary app when Owner overrides Firebase Config JSON in Box 3
@@ -627,15 +734,7 @@ export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
       await auth.authStateReady();
     }
   } catch {
-    // proceed
-  }
-  if (!auth.currentUser) {
-    try {
-      const cred = await signInAnonymously(auth);
-      return cred.user?.uid || null;
-    } catch {
-      // Anonymous auth disabled or offline — fall through cleanly
-    }
+    // proceed cleanly
   }
   return auth.currentUser?.uid || null;
 }
@@ -829,7 +928,9 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
       ? raw.ownerId
       : undefined;
   const creatorName =
-    typeof raw.creatorName === 'string' && raw.creatorName
+    typeof raw.uploaderName === 'string' && raw.uploaderName
+      ? raw.uploaderName
+      : typeof raw.creatorName === 'string' && raw.creatorName
       ? raw.creatorName
       : typeof raw.channelName === 'string' && raw.channelName
       ? raw.channelName
@@ -841,7 +942,9 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
       ? raw.channelHandle
       : 'creator';
   const creatorAvatar =
-    typeof raw.creatorAvatar === 'string' && raw.creatorAvatar
+    typeof raw.uploaderPhoto === 'string' && raw.uploaderPhoto
+      ? raw.uploaderPhoto
+      : typeof raw.creatorAvatar === 'string' && raw.creatorAvatar
       ? raw.creatorAvatar
       : typeof raw.channelAvatar === 'string'
       ? raw.channelAvatar
@@ -887,6 +990,8 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     creatorName,
     creatorHandle,
     creatorAvatar,
+    uploaderName: typeof raw.uploaderName === 'string' && raw.uploaderName ? raw.uploaderName : creatorName,
+    uploaderPhoto: typeof raw.uploaderPhoto === 'string' ? raw.uploaderPhoto : creatorAvatar,
     visibility:
       raw.visibility === 'Private 🔒' ||
       raw.visibility === 'private'
@@ -938,7 +1043,7 @@ export async function pushCloudVideoSDK(
 ): Promise<boolean> {
   const uid = auth.currentUser?.uid || (await ensureFirebaseAuthForPublish());
   if (!uid) return false;
-  if (!video.videoUrl || video.videoUrl.startsWith('blob:') || video.videoUrl.length > 2048) {
+  if (!isRemoteHostedMediaUrl(video.videoUrl)) {
     return false;
   }
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
@@ -992,12 +1097,22 @@ export async function pushCloudVideoSDK(
       return false;
     }
 
-    const creatorName = clampString(video.creatorName || video.channelName, 120, 'Creator');
+    const creatorName = clampString(
+      video.uploaderName || video.creatorName || video.channelName,
+      120,
+      'Creator'
+    );
     const creatorHandle = clampString(
       (video.creatorHandle || video.channelHandle || 'creator').replace(/^@+/, ''),
       64,
       'creator'
     );
+    const uploaderPhoto =
+      video.uploaderPhoto &&
+      !video.uploaderPhoto.startsWith('blob:') &&
+      video.uploaderPhoto.length <= 2048
+        ? video.uploaderPhoto
+        : safeAvatar;
 
     const mutablePayload = {
       title: clampString(video.title, 200, 'Untitled Video'),
@@ -1025,6 +1140,8 @@ export async function pushCloudVideoSDK(
       creatorName,
       creatorHandle,
       creatorAvatar: safeAvatar,
+      uploaderName: creatorName,
+      uploaderPhoto,
       visibility: normalizedVisibility,
       status: normalizedStatus,
       ...(video.scheduledAt ? { scheduledAt: clampString(video.scheduledAt, 64) } : {}),
@@ -1218,6 +1335,8 @@ async function runFirestoreRestCollectionQuery(
   }
 }
 
+const PUBLIC_VIDEOS_QUERY_LIMIT = 100;
+
 export async function fetchPublicVideosOnceSDK(
   overrideConfigJson?: string
 ): Promise<VideoItem[]> {
@@ -1225,28 +1344,73 @@ export async function fetchPublicVideosOnceSDK(
   const byId = new Map<string, VideoItem>();
   let sdkSucceeded = false;
 
+  const collectSnap = (snap: {
+    forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void;
+  }) => {
+    snap.forEach((d) => {
+      const raw = d.data() as Record<string, unknown>;
+      const item = docToVideoItem(raw, d.id);
+      if (item && isFeedVisibleVideoItem(raw, item) && isRemoteHostedMediaUrl(item.videoUrl)) {
+        byId.set(item.id, item);
+      }
+    });
+  };
+
   try {
-    const snap = await withTimeout(getDocs(collection(firestore, 'videos')), 4500, null);
+    const orderedQuery = query(
+      collection(firestore, 'videos'),
+      orderBy('createdAt', 'desc'),
+      limit(PUBLIC_VIDEOS_QUERY_LIMIT)
+    );
+    const snap = await withTimeout(getDocs(orderedQuery), 4500, null);
     if (snap) {
       sdkSucceeded = true;
-      snap.forEach((d) => {
+      collectSnap(snap);
+    }
+    // Also pick up any legacy documents created before `createdAt` was enforced
+    const legacySnap = await withTimeout(
+      getDocs(query(collection(firestore, 'videos'), limit(PUBLIC_VIDEOS_QUERY_LIMIT))),
+      4500,
+      null
+    );
+    if (legacySnap) {
+      sdkSucceeded = true;
+      legacySnap.forEach((d) => {
+        if (byId.has(d.id)) return;
         const raw = d.data() as Record<string, unknown>;
         const item = docToVideoItem(raw, d.id);
-        if (item && isFeedVisibleVideoItem(raw, item)) {
+        if (item && isFeedVisibleVideoItem(raw, item) && isRemoteHostedMediaUrl(item.videoUrl)) {
           byId.set(item.id, item);
         }
       });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'videos', true);
+    try {
+      const fallbackSnap = await withTimeout(
+        getDocs(query(collection(firestore, 'videos'), limit(PUBLIC_VIDEOS_QUERY_LIMIT))),
+        4500,
+        null
+      );
+      if (fallbackSnap) {
+        sdkSucceeded = true;
+        collectSnap(fallbackSnap);
+      }
+    } catch {
+      // fall through to REST backup
+    }
   }
 
   if (!sdkSucceeded) {
-    const restDocs = await runFirestoreRestCollectionQuery('videos', overrideConfigJson);
+    const restDocs = await runFirestoreRestCollectionQuery(
+      'videos',
+      overrideConfigJson,
+      PUBLIC_VIDEOS_QUERY_LIMIT
+    );
     if (restDocs) {
       for (const d of restDocs) {
         const item = docToVideoItem(d.data, d.id);
-        if (item && isFeedVisibleVideoItem(d.data, item)) {
+        if (item && isFeedVisibleVideoItem(d.data, item) && isRemoteHostedMediaUrl(item.videoUrl)) {
           byId.set(item.id, item);
         }
       }
@@ -1264,28 +1428,84 @@ export function subscribeCloudPublicVideos(
   overrideConfigJson?: string
 ): () => void {
   const { firestore } = getActiveSyncFirestore(overrideConfigJson);
+  const legacyById = new Map<string, VideoItem>();
+  let latestOrderedById = new Map<string, VideoItem>();
+  let activeUnsub: (() => void) | null = null;
+  let disposed = false;
+
+  const emitMerged = (fromCache: boolean) => {
+    if (disposed) return;
+    const byId = new Map<string, VideoItem>();
+    legacyById.forEach((item, id) => {
+      byId.set(id, item);
+    });
+    latestOrderedById.forEach((item, id) => {
+      byId.set(id, item);
+    });
+    const merged = Array.from(byId.values()).sort(
+      (a, b) => getVideoSortTimestamp(b) - getVideoSortTimestamp(a)
+    );
+    onVideos(merged, { fromCache });
+  };
+
+  // Load any older documents lacking `createdAt` once so they remain visible alongside live ordered feed
+  void getDocs(query(collection(firestore, 'videos'), limit(PUBLIC_VIDEOS_QUERY_LIMIT)))
+    .then((snap) => {
+      if (disposed) return;
+      snap.forEach((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        if (!raw.createdAt) {
+          const item = docToVideoItem(raw, d.id);
+          if (item && isFeedVisibleVideoItem(raw, item) && isRemoteHostedMediaUrl(item.videoUrl)) {
+            legacyById.set(item.id, item);
+          }
+        }
+      });
+      if (legacyById.size > 0) emitMerged(false);
+    })
+    .catch(() => {
+      // ignore one-time legacy backfill failure; live ordered listener handles updates
+    });
 
   const parseSnap = (snap: {
     metadata?: { fromCache?: boolean };
     forEach: (cb: (d: { id: string; data: () => unknown }) => void) => void;
   }) => {
-    const byId = new Map<string, VideoItem>();
+    const nextMap = new Map<string, VideoItem>();
     snap.forEach((d) => {
       const raw = d.data() as Record<string, unknown>;
       const item = docToVideoItem(raw, d.id);
-      if (item && isFeedVisibleVideoItem(raw, item)) {
-        byId.set(item.id, item);
+      if (item && isFeedVisibleVideoItem(raw, item) && isRemoteHostedMediaUrl(item.videoUrl)) {
+        nextMap.set(item.id, item);
       }
     });
-    const merged = Array.from(byId.values()).sort(
-      (a, b) => getVideoSortTimestamp(b) - getVideoSortTimestamp(a)
-    );
-    onVideos(merged, { fromCache: Boolean(snap.metadata?.fromCache) });
+    latestOrderedById = nextMap;
+    emitMerged(Boolean(snap.metadata?.fromCache));
   };
 
-  return onSnapshot(collection(firestore, 'videos'), parseSnap, (error) => {
+  const orderedQuery = query(
+    collection(firestore, 'videos'),
+    orderBy('createdAt', 'desc'),
+    limit(PUBLIC_VIDEOS_QUERY_LIMIT)
+  );
+
+  activeUnsub = onSnapshot(orderedQuery, parseSnap, (error) => {
     handleFirestoreError(error, OperationType.LIST, 'videos', true);
+    if (disposed) return;
+    // Fallback to bounded unordered real-time listener if orderBy fails (e.g. mixed field types)
+    const fallbackQuery = query(
+      collection(firestore, 'videos'),
+      limit(PUBLIC_VIDEOS_QUERY_LIMIT)
+    );
+    activeUnsub = onSnapshot(fallbackQuery, parseSnap, (fallbackErr) => {
+      handleFirestoreError(fallbackErr, OperationType.LIST, 'videos', true);
+    });
   });
+
+  return () => {
+    disposed = true;
+    activeUnsub?.();
+  };
 }
 
 // ---- Global Vibe Posts Collection (Public Community Posts & Polls) ----

@@ -153,6 +153,8 @@ export interface VideoItem {
   creatorName?: string;
   creatorHandle?: string;
   creatorAvatar?: string;
+  uploaderName?: string;
+  uploaderPhoto?: string;
   visibility?: VisibilityMode;
   status?: 'published' | 'draft' | 'scheduled';
   scheduledAt?: string;

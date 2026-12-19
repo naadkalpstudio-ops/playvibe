@@ -29,6 +29,8 @@
         "creatorName": { "type": "string", "maxLength": 120 },
         "creatorHandle": { "type": "string", "maxLength": 64 },
         "creatorAvatar": { "type": "string", "maxLength": 2048 },
+        "uploaderName": { "type": "string", "maxLength": 120 },
+        "uploaderPhoto": { "type": "string", "maxLength": 2048 },
         "visibility": { "type": "string", "maxLength": 32 },
         "status": { "type": "string", "enum": ["published", "draft", "scheduled"] },
         "scheduledAt": { "type": "string", "maxLength": 64 },

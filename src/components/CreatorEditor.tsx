@@ -62,9 +62,15 @@ import {
   captureAutoThumbnailBlob,
   CloudinaryUploadProgress,
   formatUploadEta,
+  isCloudinaryPresetUnavailable,
   uploadFileToCloudinary,
 } from '../utils/cloudinary';
-import { uploadMediaBlobToCloudStorage } from '../utils/firebase';
+import {
+  ensureFirebaseAuthForPublish,
+  isRemoteHostedMediaUrl,
+  pushCloudVideoSDK,
+  uploadMediaBlobToCloudStorage,
+} from '../utils/firebase';
 import { BrandLogo, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
@@ -878,7 +884,16 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     let usedLocalFallback = false;
     let cloudFallbackReason = '';
 
+    const isPublicPublish = !asDraft && visibility !== 'Private 🔒';
+
     try {
+      if (isPublicPublish) {
+        const fbUidCheck = await ensureFirebaseAuthForPublish();
+        if (!fbUidCheck) {
+          throw new Error('Please sign in with Google first to publish videos live for everyone.');
+        }
+      }
+
       if (usingLink) {
         const yt = parseYouTubeId(finalVideoUrl);
         youtubeId = yt || undefined;
@@ -893,6 +908,11 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               ? localVideoFile.name
               : `${id}.${sourceTab === 'audioCover' ? 'mp3' : 'mp4'}`;
           try {
+            if (isCloudinaryPresetUnavailable()) {
+              throw new Error(
+                'Cloudinary preset "playvibe_upload" must be set to Unsigned in Cloudinary settings.'
+              );
+            }
             const cloudRes = await uploadFileToCloudinary(localVideoFile, {
               fileName: mediaFileName,
               onProgress: (p) => {
@@ -914,14 +934,31 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           } catch (cloudErr) {
             cloudFallbackReason =
               cloudErr instanceof Error && cloudErr.message ? cloudErr.message : '';
-            setUploadStageLabel('Syncing via backup cloud & device vault...');
+            setUploadStageLabel('Uploading video to Firebase Storage...');
             const fbStorageUrl = await uploadMediaBlobToCloudStorage(
               `videos/${id}/${mediaFileName}`,
-              localVideoFile
+              localVideoFile,
+              {
+                onProgress: (p) => {
+                  setCloudProgress(p);
+                  setTurboProgress({
+                    pct: p.pct,
+                    loadedBytes: p.loadedBytes,
+                    totalBytes: p.totalBytes,
+                    speedMBps: p.speedMBps,
+                  });
+                },
+              }
             ).catch(() => null);
-            if (fbStorageUrl) {
+            if (fbStorageUrl && isRemoteHostedMediaUrl(fbStorageUrl)) {
               finalVideoUrl = fbStorageUrl;
               hasLocalBlob = false;
+            } else if (isPublicPublish) {
+              throw new Error(
+                cloudFallbackReason
+                  ? `${cloudFallbackReason} Enable Firebase Storage or paste a direct video/YouTube link.`
+                  : 'Cloud upload failed. Please check your internet connection and tap Publish again.'
+              );
             } else {
               await saveMediaBlobWithProgress(`video_${id}`, localVideoFile, (p) => {
                 setTurboProgress(p);
@@ -937,6 +974,12 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           });
           hasLocalBlob = true;
         }
+      }
+
+      if (isPublicPublish && !isRemoteHostedMediaUrl(finalVideoUrl)) {
+        throw new Error(
+          'A public video requires a valid cloud URL. Please re-select the video and try again.'
+        );
       }
 
       let hasLocalThumbBlob = Boolean(initialVideo?.hasLocalThumbBlob);
@@ -965,18 +1008,31 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         if (!asDraft) {
           setUploadStageLabel('Uploading cover thumbnail...');
           try {
+            if (isCloudinaryPresetUnavailable()) {
+              throw new Error('Cloudinary preset unavailable');
+            }
             const thumbRes = await uploadFileToCloudinary(thumbBlobToUpload, {
               fileName: `${id}_cover.jpg`,
+              onProgress: (p) => setCloudProgress(p),
             });
             finalThumbUrl = thumbRes.secureUrl;
             hasLocalThumbBlob = false;
           } catch {
             const fbThumbUrl = await uploadMediaBlobToCloudStorage(
               `videos/${id}/${id}_cover.jpg`,
-              thumbBlobToUpload
+              thumbBlobToUpload,
+              {
+                onProgress: (p) => setCloudProgress(p),
+              }
             ).catch(() => null);
-            if (fbThumbUrl) {
+            if (fbThumbUrl && isRemoteHostedMediaUrl(fbThumbUrl)) {
               finalThumbUrl = fbThumbUrl;
+              hasLocalThumbBlob = false;
+            } else if (isPublicPublish) {
+              // Never store blob:/data: thumbnail URLs on public global documents
+              finalThumbUrl = isRemoteHostedMediaUrl(initialVideo?.thumbnailUrl)
+                ? initialVideo!.thumbnailUrl
+                : OFFICIAL_HD_THUMBNAILS[0].url;
               hasLocalThumbBlob = false;
             } else {
               await saveMediaBlob(`thumb_${id}`, thumbBlobToUpload).catch(() => {});
@@ -998,20 +1054,27 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         if (!asDraft) {
           setUploadStageLabel('Uploading short sound...');
           try {
+            if (isCloudinaryPresetUnavailable()) {
+              throw new Error('Cloudinary preset unavailable');
+            }
             const soundRes = await uploadFileToCloudinary(selectedLocalSoundFile, {
               fileName: selectedLocalSoundFile.name || `${id}_sound.mp3`,
+              onProgress: (p) => setCloudProgress(p),
             });
             finalShortSoundUrl = soundRes.secureUrl;
             hasLocalSoundBlob = false;
           } catch {
             const fbSoundUrl = await uploadMediaBlobToCloudStorage(
               `videos/${id}/${selectedLocalSoundFile.name || `${id}_sound.mp3`}`,
-              selectedLocalSoundFile
+              selectedLocalSoundFile,
+              {
+                onProgress: (p) => setCloudProgress(p),
+              }
             ).catch(() => null);
             if (fbSoundUrl) {
               finalShortSoundUrl = fbSoundUrl;
               hasLocalSoundBlob = false;
-            } else {
+            } else if (!isPublicPublish) {
               await saveMediaBlob(`sound_${id}`, selectedLocalSoundFile).catch(() => {});
               finalShortSoundUrl = URL.createObjectURL(selectedLocalSoundFile);
               hasLocalSoundBlob = true;
@@ -1032,6 +1095,9 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           if (!asDraft) {
             setUploadStageLabel(`Uploading ${langLabel} track...`);
             try {
+              if (isCloudinaryPresetUnavailable()) {
+                throw new Error('Cloudinary preset unavailable');
+              }
               const trRes = await uploadFileToCloudinary(pickedFile, {
                 fileName: pickedFile.name || `${id}_${langLabel}.mp3`,
               });
@@ -1192,6 +1258,9 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         creatorName: initialVideo?.creatorName || user?.name || 'Creator',
         creatorHandle: initialVideo?.creatorHandle || user?.handle || 'creator',
         creatorAvatar: initialVideo?.creatorAvatar || user?.avatar || PLAYVIBE_COMPANY_LOGO_SVG,
+        uploaderName: initialVideo?.uploaderName || initialVideo?.creatorName || user?.name || 'Creator',
+        uploaderPhoto:
+          initialVideo?.uploaderPhoto || initialVideo?.creatorAvatar || user?.avatar || '',
         ownerEmail: initialVideo?.ownerEmail || user?.email,
         visibility: resolvedVisibility,
         status: asDraft ? 'draft' : 'published',
@@ -1226,6 +1295,32 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
         isDraft: asDraft,
       };
 
+      if (isPublicPublish) {
+        setUploadStageLabel('Publishing to global feed...');
+        const fbUid = await ensureFirebaseAuthForPublish();
+        if (!fbUid) {
+          throw new Error(
+            'Could not connect to PlayVibe server. Please check your internet and try again.'
+          );
+        }
+        const savedItem: VideoItem = {
+          ...resultItem,
+          ownerId: resultItem.ownerId || fbUid,
+          creatorUid: resultItem.creatorUid || fbUid,
+          hasLocalBlob: false,
+          hasLocalThumbBlob: false,
+        };
+        const publishedToFirestore = await pushCloudVideoSDK(savedItem);
+        if (!publishedToFirestore) {
+          throw new Error('Could not save video to the public database. Please try again.');
+        }
+        resultItem.ownerId = savedItem.ownerId;
+        resultItem.creatorUid = savedItem.creatorUid;
+        resultItem.hasLocalBlob = false;
+        resultItem.hasLocalThumbBlob = false;
+        onToast?.('Published live for everyone ✓');
+      }
+
       soundPreviewAudioRef.current?.pause();
       setSavingKind(null);
       setTurboProgress(null);
@@ -1234,8 +1329,8 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       if (usedLocalFallback) {
         onToast?.(
           cloudFallbackReason
-            ? `Saved locally · ${cloudFallbackReason}`
-            : 'Saved & playing from your device vault (Cloud CDN preset unavailable)'
+            ? `Saved privately · ${cloudFallbackReason}`
+            : 'Saved & playing from your device vault'
         );
       }
       onComplete(resultItem, asDraft);
@@ -2699,8 +2794,8 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                 <Save className="w-4 h-4" />
                 <span>
                   {savingKind === 'publish'
-                    ? turboProgress
-                      ? `Saving ${turboProgress.pct}%...`
+                    ? cloudProgress || turboProgress
+                      ? `Saving ${(cloudProgress || turboProgress)!.pct}%...`
                       : 'Saving...'
                     : 'Save & Publish'}
                 </span>
@@ -2710,8 +2805,8 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                 <Rocket className="w-4 h-4" />
                 <span>
                   {savingKind === 'publish'
-                    ? turboProgress
-                      ? `Uploading ${turboProgress.pct}%...`
+                    ? cloudProgress || turboProgress
+                      ? `Uploading ${(cloudProgress || turboProgress)!.pct}%...`
                       : 'Publishing...'
                     : 'Publish'}
                 </span>
