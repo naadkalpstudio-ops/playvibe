@@ -194,7 +194,7 @@ function resolveCompactFeedBadge(video: VideoItem): {
   if (video.isFullMovie || video.category === 'Full Movie') {
     return { label: 'FULL MOVIE', tone: 'pv-gradient-bg text-white border border-white/25' };
   }
-  if (video.category === 'Vlogs') {
+  if ((video.category || '').startsWith('Vlogs')) {
     return { label: 'VLOGS', tone: 'bg-black/75 text-emerald-300 border border-emerald-400/35' };
   }
   if (video.category) {
@@ -331,7 +331,7 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
       {/* 16:9 Clean Video Frame */}
       <div
         onClick={handleOpenCard}
-        className="relative aspect-video w-full bg-[#0B0C10] overflow-hidden cursor-pointer"
+        className="relative aspect-video w-full bg-gradient-to-br from-[#14172B] via-[#12131A] to-[#1E1638] overflow-hidden cursor-pointer"
       >
         <SmartImage
           src={video.thumbnailUrl}
@@ -344,7 +344,8 @@ const LongVideoCard: React.FC<VideoCardProps> = React.memo(({
           <video
             key={video.id}
             src={resolveHealthyStreamUrl(video.videoUrl)}
-            preload="auto"
+            poster={video.thumbnailUrl}
+            preload="metadata"
             muted
             playsInline
             webkit-playsinline="true"
@@ -697,6 +698,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
         selectedCategory === 'All' ||
         v.category === selectedCategory ||
         (selectedCategory === 'Full Movie' && Boolean(v.isFullMovie)) ||
+        (selectedCategory === 'Vlogs' && (v.category || '').startsWith('Vlogs')) ||
         (selectedCategory === 'Live' && Boolean(v.isLive)) ||
         (selectedCategory === 'Odia Songs' && isOdiaSong);
       if (!matchCat) return false;

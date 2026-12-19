@@ -140,7 +140,7 @@ export interface VideoItem {
   clipDurationSec?: 15 | 30 | 60;
   trimStartSec?: number;
   trimEndSec?: number;
-  category: Exclude<CategoryType, 'All'>;
+  category: Exclude<CategoryType, 'All'> | 'Vlogs & Nature' | 'Relax & Nature' | 'Animation' | 'Movies';
   language: string;
   channelId: string;
   channelName: string;

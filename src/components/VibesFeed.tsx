@@ -1165,10 +1165,10 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
               <section
                 key={vibe.id}
                 data-vibe-id={vibe.id}
-                className="vibes-snap-item w-full h-[100dvh] flex items-center justify-center bg-black overflow-hidden"
+                className="vibes-snap-item w-full h-[100dvh] flex items-center justify-center bg-[#0B0C10] overflow-hidden"
               >
                 {/* Full-Screen 100dvh Edge-to-Edge 9:16 Portrait Stage */}
-                <div className="relative h-[100dvh] w-full sm:w-auto sm:aspect-[9/16] max-w-full mx-auto overflow-hidden bg-black">
+                <div className="relative h-[100dvh] w-full sm:w-auto sm:aspect-[9/16] max-w-full mx-auto overflow-hidden bg-gradient-to-br from-[#14172B] via-[#12131A] to-[#1E1638]">
                   {/* Instant Thumbnail Backdrop prevents any black flash while swiping between Shorts */}
                   {!vibe.youtubeId && vibe.thumbnailUrl && (
                     <SmartImage

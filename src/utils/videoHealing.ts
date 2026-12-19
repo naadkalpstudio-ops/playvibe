@@ -25,6 +25,14 @@ const DEAD_LEGACY_STREAM_MAP: Record<string, string> = {
     'https://media.w3.org/2010/05/sintel/trailer.mp4',
   'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4':
     'https://vjs.zencdn.net/v/oceans.mp4',
+  'https://archive.org/download/CaminandesGranDillama/caminandes_gran_dillama_1080p.mp4':
+    'https://archive.org/download/Caminandes2GranDillama/02_gran_dillama_1080p.mp4',
+  'https://archive.org/download/CosmosLaundromatFirstCycle/Cosmos_Laundromat_-_First_Cycle.mp4':
+    'https://archive.org/download/CosmosLaundromatFirstCycle/Cosmos%20Laundromat%20-%20First%20Cycle%20(1080p).mp4',
+  'https://archive.org/download/Spring_Blender_Open_Movie/Spring.mp4':
+    'https://archive.org/download/spring_blenderopenmovie/Spring%20-%20Blender%20Open%20Movie%20-%20YouTube.mp4',
+  'https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4':
+    'https://archive.org/download/BigBuckBunny_328/BigBuckBunny_512kb.mp4',
 };
 
 export function resolveHealthyStreamUrl(url: string): string {

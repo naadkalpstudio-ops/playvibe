@@ -14,7 +14,10 @@ const KNOWN_NON_CORS_HOSTS = [
   'media.w3.org',
   'download.blender.org',
   'cdn.plyr.io',
+  'archive.org',
 ];
+
+const KNOWN_NON_CORS_URL_PREFIXES: string[] = [];
 
 function isCacheableHttpVideoUrl(url?: string): boolean {
   if (!url) return false;
@@ -24,8 +27,12 @@ function isCacheableHttpVideoUrl(url?: string): boolean {
 export function supportsCorsFetch(url?: string): boolean {
   if (!url) return false;
   try {
+    const clean = url.trim();
+    if (KNOWN_NON_CORS_URL_PREFIXES.some((prefix) => clean.startsWith(prefix))) {
+      return false;
+    }
     const parsed = new URL(
-      url,
+      clean,
       typeof window !== 'undefined' ? window.location.origin : 'https://localhost'
     );
     if (typeof window !== 'undefined' && parsed.origin === window.location.origin) {
