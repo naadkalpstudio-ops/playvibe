@@ -462,6 +462,13 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
   const displayedAuthError = googleAuthErrMsg || externalAuthError || '';
 
+  useEffect(() => {
+    if (user && (googleAuthErrMsg || externalAuthError)) {
+      setGoogleAuthErrMsg('');
+      onClearExternalAuthError?.();
+    }
+  }, [user, googleAuthErrMsg, externalAuthError, onClearExternalAuthError]);
+
   const [monetizationStats, setMonetizationStats] = useState<CreatorMonetizationStats>({
     subscribers: 0,
     publicWatchHours: 0,
@@ -660,6 +667,34 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     googleProvider.setCustomParameters({ prompt: 'select_account' });
 
     const redirectGuardKey = 'playvibe_google_redirect_attempted';
+    const isMobile =
+      typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+    if (isMobile) {
+      try {
+        sessionStorage.setItem(redirectGuardKey, '1');
+      } catch {
+        // ignore
+      }
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      } catch (redirectErr: unknown) {
+        const rCode =
+          typeof redirectErr === 'object' && redirectErr !== null && 'code' in redirectErr
+            ? String((redirectErr as { code?: string }).code)
+            : 'auth/redirect-failed';
+        const rMsg =
+          typeof redirectErr === 'object' && redirectErr !== null && 'message' in redirectErr
+            ? String((redirectErr as { message?: string }).message)
+            : String(redirectErr);
+        setGoogleAuthErrMsg(`${rCode}: ${rMsg}`);
+        onToast?.(`Google Sign-In error: ${rCode}`);
+        setGoogleSigningIn(false);
+        return;
+      }
+    }
 
     try {
       await setPersistence(auth, browserLocalPersistence);

@@ -2879,6 +2879,7 @@ export default function App() {
         if (!active) return;
         setFirebaseAuthReady(true);
         if (fbUser && !fbUser.isAnonymous) {
+          setGoogleAuthError(null);
           syncFbUser(fbUser, false, false);
         }
       });

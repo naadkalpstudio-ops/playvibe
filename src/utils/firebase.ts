@@ -718,8 +718,20 @@ export async function signInWithGoogleAccountPicker(options?: {
   provider.setCustomParameters({ prompt: 'select_account' });
 
   const allowRedirectFallback = options?.allowRedirectFallback ?? true;
+  const isMobile =
+    typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
   await ensureBrowserLocalPersistence();
+
+  if (isMobile) {
+    try {
+      sessionStorage.setItem(GOOGLE_REDIRECT_GUARD_KEY, '1');
+    } catch {
+      // ignore
+    }
+    await signInWithRedirect(auth, provider);
+    return null;
+  }
 
   try {
     const result = await signInWithPopup(auth, provider);
