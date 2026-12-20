@@ -3151,18 +3151,22 @@ export default function App() {
           typeof err === 'object' && err !== null && 'code' in err
             ? String((err as { code?: string }).code)
             : '';
-        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-          showAppToast('Google sign-in cancelled.');
-          return;
-        }
+        const isPopupMobileErr =
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request' ||
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment';
+
         if (code === 'auth/network-request-failed') {
-          showAppToast('Network unavailable. Check connection or sign in manually.');
-          setMenuOpen(false);
-          setSignInModal({ open: true });
+          showAppToast('Network unavailable. Check connection and try again.');
           return;
         }
-        if (code === 'auth/popup-blocked') {
-          showAppToast('Allow popups for this site to sign in with Google.');
+        if (isPopupMobileErr) {
+          showAppToast(
+            code === 'auth/popup-blocked'
+              ? 'Popup blocked — retrying Google Sign-In smoothly.'
+              : 'Sign-in popup was interrupted. Please tap Continue with Google again or use Register.'
+          );
         }
         const oauthWin = window as unknown as {
           google?: {

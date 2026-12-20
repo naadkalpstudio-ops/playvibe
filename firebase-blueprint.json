@@ -126,6 +126,9 @@
         "vibeCount": { "type": "integer" },
         "monetizationInterest": { "type": "boolean" },
         "monetizationInterestAt": { "type": "string", "format": "date-time" },
+        "mobile": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "handle", "verified", "vibeCount", "updatedAt"]

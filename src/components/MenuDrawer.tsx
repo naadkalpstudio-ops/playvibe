@@ -43,6 +43,7 @@ import {
   ThumbsUp,
   Trash2,
   TrendingUp,
+  UserPlus,
   Wallet,
   Wifi,
   X,
@@ -73,6 +74,7 @@ import {
   CreatorMonetizationStats,
   fetchCreatorMonetizationStatsSDK,
   saveMonetizationInterestSDK,
+  saveRegisteredUserProfileSDK,
 } from '../utils/firebase';
 import { BrandLogo } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
@@ -430,6 +432,17 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const [studioUrlDraft, setStudioUrlDraft] = useState('');
   const [studioUrlError, setStudioUrlError] = useState('');
 
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [regName, setRegName] = useState('');
+  const [regMobile, setRegMobile] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regErrors, setRegErrors] = useState<{
+    name?: string;
+    mobile?: string;
+    email?: string;
+  }>({});
+  const [regSubmitting, setRegSubmitting] = useState(false);
+
   const [monetizationStats, setMonetizationStats] = useState<CreatorMonetizationStats>({
     subscribers: 0,
     publicWatchHours: 0,
@@ -502,6 +515,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       setFeedbackSent(false);
       setSecretStudioModalOpen(false);
       setStudioUrlError('');
+      setRegisterModalOpen(false);
+      setRegErrors({});
       return;
     }
     const prevBodyOverflow = document.body.style.overflow;
@@ -613,6 +628,64 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setStudioUrlError('');
     setSecretStudioModalOpen(false);
     onToast?.('PlayVibe Studio reset to Upcoming');
+  };
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = regName.trim();
+    const cleanMobile = regMobile.replace(/\D/g, '');
+    const cleanEmail = regEmail.trim();
+
+    const nextErrors: { name?: string; mobile?: string; email?: string } = {};
+    if (!cleanName) {
+      nextErrors.name = 'Full Name is required.';
+    }
+    if (!cleanMobile) {
+      nextErrors.mobile = 'Mobile Number is required.';
+    } else if (!/^\d{10}$/.test(cleanMobile)) {
+      nextErrors.mobile = 'Enter a valid 10-digit mobile number.';
+    }
+    if (!cleanEmail) {
+      nextErrors.email = 'Gmail / Email is required.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      nextErrors.email = 'Enter a valid email address.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setRegErrors(nextErrors);
+      return;
+    }
+
+    setRegErrors({});
+    setRegSubmitting(true);
+
+    const payload = {
+      name: cleanName,
+      mobile: cleanMobile,
+      email: cleanEmail.toLowerCase(),
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      const existingRaw = localStorage.getItem('playvibe_registered_profile');
+      const prev = existingRaw ? JSON.parse(existingRaw) : null;
+      localStorage.setItem(
+        'playvibe_registered_profile',
+        JSON.stringify({ ...(prev && typeof prev === 'object' ? prev : {}), ...payload })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+
+    await saveRegisteredUserProfileSDK(payload);
+
+    setRegSubmitting(false);
+    setRegisterModalOpen(false);
+    setRegName('');
+    setRegMobile('');
+    setRegEmail('');
+    setRegErrors({});
+    onToast?.(`Registration complete! Welcome, ${cleanName}.`);
   };
 
   const handleToggleMonetizationInterest = async () => {
@@ -2414,12 +2487,13 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onClose();
-                    onSignIn();
+                    setRegErrors({});
+                    setRegisterModalOpen(true);
                   }}
-                  className="w-full h-8 rounded-xl bg-slate-100 dark:bg-white/10 text-[11px] font-bold text-[#0F0F0F] dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-white/15 transition-colors"
+                  className="w-full h-9 rounded-xl bg-slate-100 dark:bg-white/10 border border-[#E5E7EB] dark:border-white/15 text-xs font-extrabold text-[#0F0F0F] dark:text-white hover:bg-slate-200 dark:hover:bg-white/15 transition-colors flex items-center justify-center gap-1.5"
                 >
-                  Other Sign-In &amp; Account Options
+                  <UserPlus className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
+                  <span>Register</span>
                 </button>
               </div>
             </div>
@@ -2695,6 +2769,145 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                 Clear URL &amp; Show Upcoming Badge
               </button>
             )}
+          </form>
+        </div>
+      )}
+
+      {/* Clean Mobile-Friendly Register Modal */}
+      {registerModalOpen && (
+        <div
+          className="fixed inset-0 z-[9996] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setRegisterModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Register for PlayVibe"
+        >
+          <form
+            noValidate
+            onSubmit={(e) => void handleRegisterSubmit(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-white p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <UserPlus className="w-5 h-5 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                <h2 className="text-[16px] font-extrabold truncate">Register</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRegisterModalOpen(false)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0"
+                aria-label="Close Register form"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {/* Full Name */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="pv-reg-name"
+                  className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200"
+                >
+                  Full Name <span className="text-red-500 font-extrabold" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="pv-reg-name"
+                  type="text"
+                  value={regName}
+                  onChange={(e) => {
+                    setRegName(e.target.value);
+                    if (regErrors.name) setRegErrors((prev) => ({ ...prev, name: undefined }));
+                  }}
+                  placeholder="Enter your full name"
+                  className={`w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#161923] border text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
+                    regErrors.name
+                      ? 'border-red-500 focus:border-red-500'
+                      : 'border-[#E5E7EB] dark:border-white/15 focus:border-[#06B6D4]'
+                  }`}
+                />
+                {regErrors.name && (
+                  <p className="text-[11px] font-semibold text-red-500">{regErrors.name}</p>
+                )}
+              </div>
+
+              {/* Mobile Number */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="pv-reg-mobile"
+                  className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200"
+                >
+                  Mobile Number <span className="text-red-500 font-extrabold" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="pv-reg-mobile"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={regMobile}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setRegMobile(digits);
+                    if (regErrors.mobile) setRegErrors((prev) => ({ ...prev, mobile: undefined }));
+                  }}
+                  placeholder="10-digit mobile number"
+                  className={`w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#161923] border text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
+                    regErrors.mobile
+                      ? 'border-red-500 focus:border-red-500'
+                      : 'border-[#E5E7EB] dark:border-white/15 focus:border-[#06B6D4]'
+                  }`}
+                />
+                {regErrors.mobile && (
+                  <p className="text-[11px] font-semibold text-red-500">{regErrors.mobile}</p>
+                )}
+              </div>
+
+              {/* Gmail / Email */}
+              <div className="space-y-1">
+                <label
+                  htmlFor="pv-reg-email"
+                  className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200"
+                >
+                  Gmail / Email <span className="text-red-500 font-extrabold" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="pv-reg-email"
+                  type="email"
+                  value={regEmail}
+                  onChange={(e) => {
+                    setRegEmail(e.target.value);
+                    if (regErrors.email) setRegErrors((prev) => ({ ...prev, email: undefined }));
+                  }}
+                  placeholder="you@gmail.com"
+                  className={`w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#161923] border text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
+                    regErrors.email
+                      ? 'border-red-500 focus:border-red-500'
+                      : 'border-[#E5E7EB] dark:border-white/15 focus:border-[#06B6D4]'
+                  }`}
+                />
+                {regErrors.email && (
+                  <p className="text-[11px] font-semibold text-red-500">{regErrors.email}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={regSubmitting}
+                className="flex-1 h-11 px-4 rounded-xl bg-gradient-to-r from-[#06B6D4] via-[#3B82F6] to-[#7C3AED] text-white text-xs font-extrabold hover:opacity-95 transition-opacity disabled:opacity-60"
+              >
+                {regSubmitting ? 'Saving...' : 'Submit'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRegisterModalOpen(false)}
+                className="h-11 px-4 rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 text-[#0F0F0F] dark:text-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+            </div>
           </form>
         </div>
       )}

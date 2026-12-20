@@ -694,33 +694,61 @@ export function disableGoogleAutoSelect(): void {
   }
 }
 
-// ---- Google Auth (Direct Popup Account Picker with Redirect Fallback & 3s Silent Redirect Check) ----
-export async function signInWithGoogleAccountPicker(): Promise<FirebaseUser | null> {
+const GOOGLE_REDIRECT_GUARD_KEY = 'playvibe_google_redirect_attempted';
+
+// ---- Google Auth (Direct Popup Account Picker with Mobile Redirect Fallback) ----
+export async function signInWithGoogleAccountPicker(options?: {
+  allowRedirectFallback?: boolean;
+}): Promise<FirebaseUser | null> {
   clearExplicitSignOutFlag();
   const provider = new GoogleAuthProvider();
   provider.addScope('email');
   provider.addScope('profile');
   provider.setCustomParameters({ prompt: 'select_account' });
 
+  const allowRedirectFallback = options?.allowRedirectFallback ?? true;
+
   try {
     const result = await signInWithPopup(auth, provider);
+    try {
+      sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
+    } catch {
+      // ignore
+    }
     return result.user;
   } catch (err: unknown) {
     const code =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: string }).code)
         : '';
+
+    const shouldFallbackToRedirect =
+      allowRedirectFallback &&
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/operation-not-supported-in-this-environment');
+
     let isTopWindow = false;
     try {
       isTopWindow = typeof window !== 'undefined' && window.self === window.top;
     } catch {
       isTopWindow = false;
     }
-    if (
-      (code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment') &&
-      isTopWindow
-    ) {
+
+    let alreadyAttempted = false;
+    try {
+      alreadyAttempted = sessionStorage.getItem(GOOGLE_REDIRECT_GUARD_KEY) === '1';
+    } catch {
+      alreadyAttempted = false;
+    }
+
+    if (shouldFallbackToRedirect && isTopWindow && !alreadyAttempted) {
+      try {
+        sessionStorage.setItem(GOOGLE_REDIRECT_GUARD_KEY, '1');
+      } catch {
+        // ignore
+      }
       await signInWithRedirect(auth, provider);
       return null;
     }
@@ -745,13 +773,23 @@ export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null
     const res = await Promise.race([
       getRedirectResult(auth),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), 3000);
+        timer = setTimeout(() => resolve(null), 5000);
       }),
     ]);
+    try {
+      sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
+    } catch {
+      // ignore
+    }
     const user = res && typeof res === 'object' && 'user' in res ? res.user || null : null;
     if (user) clearExplicitSignOutFlag();
     return user;
   } catch {
+    try {
+      sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
+    } catch {
+      // ignore
+    }
     return null;
   } finally {
     if (timer) clearTimeout(timer);
@@ -2193,3 +2231,59 @@ export async function saveMonetizationInterestSDK(
   }
 }
 
+export interface RegisteredUserPayload {
+  name: string;
+  mobile: string;
+  email: string;
+  createdAt: string;
+}
+
+export async function saveRegisteredUserProfileSDK(
+  payload: RegisteredUserPayload
+): Promise<'firestore' | 'local'> {
+  const current = auth.currentUser;
+  if (!current?.uid) return 'local';
+
+  const safeId = toValidFirestoreId(current.uid, 'user');
+  const safeName = clampString(payload.name, 120, 'PlayVibe User');
+  const safeMobile = clampString(payload.mobile.replace(/\D/g, ''), 20, '');
+  const safeEmail = clampString(payload.email.toLowerCase(), 254, '');
+  const rawHandle = safeName.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'creator';
+  const safeHandle = rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`;
+
+  try {
+    const userDocRef = doc(db, 'users', safeId);
+    const snap = await withTimeout(getDoc(userDocRef), 4000, null);
+    if (snap && snap.exists()) {
+      await updateDoc(userDocRef, {
+        name: safeName,
+        mobile: safeMobile,
+        email: safeEmail,
+        createdAt: payload.createdAt,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        userDocRef,
+        {
+          id: safeId,
+          uid: safeId,
+          name: safeName,
+          handle: safeHandle,
+          mobile: safeMobile,
+          email: safeEmail,
+          avatar: clampString(current.photoURL, 2048, ''),
+          verified: false,
+          vibeCount: 0,
+          createdAt: payload.createdAt,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    return 'firestore';
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${safeId}`, true);
+    return 'local';
+  }
+}
