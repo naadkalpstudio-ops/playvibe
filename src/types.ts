@@ -1,5 +1,5 @@
 export const CREATOR_CATEGORIES = [
-  'Odia Songs',
+  'News',
   'Comedy',
   'Full Movie',
   'Kids & Animation',

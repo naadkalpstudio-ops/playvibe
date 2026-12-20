@@ -71,7 +71,7 @@ interface StreamSummaryStats {
 }
 
 const LIVE_CATEGORIES: LiveCategory[] = [
-  'Odia Songs',
+  'News',
   'Comedy',
   'Full Movie',
   'Music',

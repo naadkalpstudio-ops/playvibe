@@ -396,7 +396,7 @@ export const VibePostModal: React.FC<VibePostModalProps> = ({
               {(
                 [
                   'Vlogs',
-                  'Odia Songs',
+                  'News',
                   'Comedy',
                   'Full Movie',
                   'Kids & Animation',

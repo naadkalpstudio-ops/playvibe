@@ -38,7 +38,7 @@ export const CATEGORIES: CategoryType[] = ['All', ...CREATOR_CATEGORIES];
 
 const CATEGORY_NEON_GLOW_MAP: Record<CategoryType, string> = {
   All: 'bg-[#06B6D4] text-[#04141A] border-[#22D3EE] shadow-[0_0_16px_rgba(6,182,212,0.62)]',
-  'Odia Songs': 'bg-[#8B5CF6] text-white border-[#A78BFA] shadow-[0_0_16px_rgba(139,92,246,0.62)]',
+  News: 'bg-[#2563EB] text-white border-[#60A5FA] shadow-[0_0_16px_rgba(37,99,235,0.62)]',
   Comedy: 'bg-[#F59E0B] text-[#1A1002] border-[#FBBF24] shadow-[0_0_16px_rgba(245,158,11,0.62)]',
   'Full Movie': 'bg-[#EF4444] text-white border-[#F87171] shadow-[0_0_16px_rgba(239,68,68,0.62)]',
   'Kids & Animation': 'bg-[#22C55E] text-[#031A0B] border-[#4ADE80] shadow-[0_0_16px_rgba(34,197,94,0.62)]',
@@ -727,20 +727,16 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       if (v.type !== 'long' || v.isShort) return false;
       if (hidden.includes(v.id)) return false;
       if (muted.includes(v.channelId)) return false;
-      const isOdiaSong =
-        v.category === 'Odia Songs' ||
-        (v.category === 'Music' &&
-          ((v.language || '').includes('ଓଡ଼ିଆ') ||
-            (v.language || '').toLowerCase() === 'odia' ||
-            (v.title || '').toLowerCase().includes('odia') ||
-            safeArray<string>(v.tags).some((t) => (t || '').toLowerCase().includes('odia'))));
+      const isNews =
+        (v.category || '').trim().toLowerCase() === 'news' ||
+        (v.category || '').trim().toLowerCase().includes('news');
       const matchCat =
         selectedCategory === 'All' ||
         v.category === selectedCategory ||
         (selectedCategory === 'Full Movie' && Boolean(v.isFullMovie)) ||
         (selectedCategory === 'Vlogs' && (v.category || '').startsWith('Vlogs')) ||
         (selectedCategory === 'Live' && Boolean(v.isLive)) ||
-        (selectedCategory === 'Odia Songs' && isOdiaSong);
+        (selectedCategory === 'News' && isNews);
       if (!matchCat) return false;
       if (searchFilter === 'Recently uploaded' && !isPublishedThisWeek(v)) return false;
       if (searchFilter === '4K' && !is4KQualityVideo(v)) return false;
@@ -797,16 +793,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       if (hidden.includes(v.id)) return false;
       if (muted.includes(v.channelId)) return false;
       if (selectedCategory !== 'All' && selectedCategory !== 'Shorts') {
-        const isOdiaShort =
-          v.category === 'Odia Songs' ||
-          (v.category === 'Music' &&
-            ((v.language || '').includes('ଓଡ଼ିଆ') ||
-              (v.language || '').toLowerCase() === 'odia' ||
-              (v.title || '').toLowerCase().includes('odia')));
+        const isNewsShort =
+          (v.category || '').trim().toLowerCase() === 'news' ||
+          (v.category || '').trim().toLowerCase().includes('news');
         const matchVibeCat =
           v.category === selectedCategory ||
           (selectedCategory === 'Live' && Boolean(v.isLive)) ||
-          (selectedCategory === 'Odia Songs' && isOdiaShort);
+          (selectedCategory === 'News' && isNewsShort);
         if (!matchVibeCat) return false;
       }
       if (searchFilter === 'Recently uploaded' && !isPublishedThisWeek(v)) return false;

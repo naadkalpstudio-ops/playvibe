@@ -4085,6 +4085,22 @@ export default function App() {
         onPublish={handlePublishVideo}
         onPublishLive={handlePublishLiveVideo}
         onPublishPost={handlePublishVibePost}
+        onAuthSuccess={(session) => {
+          setGoogleAuthError(null);
+          saveUser(session);
+          setUser(session);
+          setSavedAccounts((prev) => {
+            const list = safeArray(prev).filter(
+              (a) =>
+                a.id !== session.id &&
+                !(session.email && a.email && a.email.toLowerCase() === session.email.toLowerCase())
+            );
+            const next = [session, ...list].slice(0, 8);
+            saveSavedAccounts(next);
+            return next;
+          });
+          reloadScopedUserState(session.id);
+        }}
         onToast={showAppToast}
       />
 
@@ -4515,6 +4531,22 @@ export default function App() {
             tr={tr}
             onBack={() => setEditingVideoTarget(null)}
             onClose={() => setEditingVideoTarget(null)}
+            onAuthSuccess={(session) => {
+              setGoogleAuthError(null);
+              saveUser(session);
+              setUser(session);
+              setSavedAccounts((prev) => {
+                const list = safeArray(prev).filter(
+                  (a) =>
+                    a.id !== session.id &&
+                    !(session.email && a.email && a.email.toLowerCase() === session.email.toLowerCase())
+                );
+                const next = [session, ...list].slice(0, 8);
+                saveSavedAccounts(next);
+                return next;
+              });
+              reloadScopedUserState(session.id);
+            }}
             onToast={showAppToast}
             onComplete={handleSaveEditedVideo}
           />

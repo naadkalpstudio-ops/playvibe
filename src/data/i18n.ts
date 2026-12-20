@@ -2069,8 +2069,8 @@ export function translateCategoryLabel(cat: string, tr: TranslationMap): string 
   switch (cat) {
     case 'All':
       return tr.catAll;
-    case 'Odia Songs':
-      return 'Odia Songs';
+    case 'News':
+      return tr === DEFAULT_TR ? 'News' : tr.catNews;
     case 'Comedy':
     case 'Comedy 😂':
       return tr === DEFAULT_TR ? 'Comedy' : tr.catComedy;

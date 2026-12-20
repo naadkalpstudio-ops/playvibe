@@ -62,7 +62,6 @@ function matchesRegionalRadar(v: VideoItem, tab: RegionalRadarTab): boolean {
   if (tab === 'Top Music') {
     return (
       v.category === 'Music' ||
-      v.category === 'Odia Songs' ||
       hay.includes('music') ||
       hay.includes('song') ||
       hay.includes('acoustic') ||

@@ -65,13 +65,16 @@ import {
   isCloudinaryPresetUnavailable,
   uploadFileToCloudinary,
 } from '../utils/cloudinary';
+import { GoogleAuthProvider, signInWithPopup, signInWithRedirect } from 'firebase/auth';
 import {
+  auth,
   ensureFirebaseAuthForPublish,
   isRemoteHostedMediaUrl,
   pushCloudVideoSDK,
+  syncUserProfileToCloud,
   uploadMediaBlobToCloudStorage,
 } from '../utils/firebase';
-import { BrandLogo, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
+import { BrandLogo, makeChannelAvatar, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
 export type CategoryChoice = {
@@ -336,6 +339,7 @@ export interface CreatorEditorProps {
   onBack?: () => void;
   onClose?: () => void;
   onComplete: (item: VideoItem, isDraft: boolean) => void;
+  onAuthSuccess?: (session: UserSession) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -389,6 +393,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
   onBack,
   onClose,
   onComplete,
+  onAuthSuccess,
   onToast,
 }) => {
   const previewVideoRef = useRef<HTMLVideoElement>(null);
@@ -479,6 +484,11 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
   const [promptLabTheme, setPromptLabTheme] = useState<string>('');
   const [promptLabFlash, setPromptLabFlash] = useState<boolean>(false);
   const [error, setError] = useState('');
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState('');
+  const [previewCurrentTime, setPreviewCurrentTime] = useState<number>(0);
+  const [previewDuration, setPreviewDuration] = useState<number>(initialVideo?.durationSec || 0);
+  const [frameCapturedFlash, setFrameCapturedFlash] = useState<boolean>(false);
   const [savingKind, setSavingKind] = useState<'draft' | 'publish' | null>(null);
   const [selectedFileSizeBytes, setSelectedFileSizeBytes] = useState<number>(
     recordedBlob ? recordedBlob.size : 0
@@ -708,7 +718,10 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     setTurboProgress(null);
     setActiveMediaUrl(objUrl);
     setSourceTab('gallery');
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
     setError('');
+    setGoogleAuthError('');
     if (!title.trim()) {
       setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' '));
     }
@@ -744,7 +757,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     if (!selectedSoundTitle.trim()) {
       setSelectedSoundTitle(cleanName);
     }
-    if (selectedCategoryLabel !== 'Odia Songs') {
+    if (selectedCategoryLabel !== 'Music') {
       setSelectedCategoryLabel('Music');
     }
     try {
@@ -795,8 +808,116 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       canvas.toBlob((blob) => {
         if (blob) setCustomThumbBlob(blob);
       }, 'image/jpeg', 0.86);
+      setFrameCapturedFlash(true);
+      window.setTimeout(() => setFrameCapturedFlash(false), 1500);
     } catch {
       setError('Could not capture a frame from this video format.');
+    }
+  };
+
+  const handleDirectGoogleSignIn = async () => {
+    setGoogleAuthError('');
+    setGoogleSigningIn(true);
+
+    const googleProvider = new GoogleAuthProvider();
+    googleProvider.addScope('email');
+    googleProvider.addScope('profile');
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+    const redirectGuardKey = 'playvibe_google_redirect_attempted';
+
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      try {
+        sessionStorage.removeItem(redirectGuardKey);
+      } catch {
+        // ignore
+      }
+      const fbUser = result.user;
+      const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
+      const cleanName =
+        fbUser.displayName?.trim() ||
+        (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+      const rawHandle =
+        cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const session: UserSession = {
+        id: fbUser.uid,
+        name: cleanName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: cleanEmail,
+        avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+        channelBio: `Official PlayVibe channel for ${cleanName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(session));
+      } catch {
+        // ignore
+      }
+      void syncUserProfileToCloud(session).catch(() => {});
+      onAuthSuccess?.(session);
+      setError('');
+      setGoogleAuthError('');
+      setGoogleSigningIn(false);
+      onToast?.(`Signed in as ${cleanName} ✓`);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : 'auth/unknown';
+      const message =
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: string }).message)
+          : String(err || 'Google Sign-In failed.');
+
+      const shouldRedirect =
+        code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request';
+
+      let isTopWindow = false;
+      try {
+        isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+      } catch {
+        isTopWindow = false;
+      }
+
+      let alreadyTriedRedirect = false;
+      try {
+        alreadyTriedRedirect = sessionStorage.getItem(redirectGuardKey) === '1';
+      } catch {
+        alreadyTriedRedirect = false;
+      }
+
+      if (shouldRedirect && isTopWindow && !alreadyTriedRedirect) {
+        try {
+          sessionStorage.setItem(redirectGuardKey, '1');
+        } catch {
+          // ignore
+        }
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: unknown) {
+          const rCode =
+            typeof redirectErr === 'object' && redirectErr !== null && 'code' in redirectErr
+              ? String((redirectErr as { code?: string }).code)
+              : 'auth/redirect-failed';
+          const rMsg =
+            typeof redirectErr === 'object' && redirectErr !== null && 'message' in redirectErr
+              ? String((redirectErr as { message?: string }).message)
+              : String(redirectErr);
+          setGoogleAuthError(`${rCode}: ${rMsg}`);
+          setGoogleSigningIn(false);
+          return;
+        }
+      }
+
+      setGoogleAuthError(`${code}: ${message}`);
+      setGoogleSigningIn(false);
     }
   };
 
@@ -1399,8 +1520,46 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       <div className="flex-1 overflow-y-auto bg-[#F8FAFC] dark:bg-[#090D16]">
         <div className="max-w-2xl mx-auto p-4 sm:p-5 space-y-4">
           {error && (
-            <div className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/40 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-200">
-              {error}
+            <div
+              role="alert"
+              className="rounded-2xl bg-rose-50 dark:bg-rose-500/15 border border-rose-300 dark:border-rose-500/50 px-3.5 py-3 space-y-2.5"
+            >
+              <p className="text-xs font-bold text-rose-700 dark:text-rose-200 leading-snug">
+                {error}
+              </p>
+              {googleAuthError && (
+                <p className="rounded-lg bg-rose-100/80 dark:bg-rose-950/60 border border-rose-300/70 dark:border-rose-500/40 px-2.5 py-1.5 text-[11px] font-mono text-rose-800 dark:text-rose-200 break-words">
+                  {googleAuthError}
+                </p>
+              )}
+              {(!auth.currentUser || Boolean(googleAuthError) || /sign in|google|auth/i.test(error)) && (
+                <button
+                  type="button"
+                  disabled={googleSigningIn}
+                  onClick={() => void handleDirectGoogleSignIn()}
+                  className="w-full h-10 rounded-xl bg-white hover:bg-slate-50 text-[#1F1F1F] border border-slate-200 shadow-sm text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition-transform"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                    />
+                  </svg>
+                  <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1669,113 +1828,224 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               </div>
             )}
 
-            {/* Video + Cover Side-by-Side Preview */}
-            {activeMediaUrl && sourceTab === 'gallery' && (
-              <div className="flex flex-col sm:flex-row gap-3 items-center sm:items-start">
-                <div
-                  className={`relative rounded-2xl overflow-hidden bg-black border border-[#E5E7EB] dark:border-white/15 shrink-0 ${
-                    isShort ? 'w-36 aspect-[9/16]' : 'w-full sm:w-64 aspect-video'
-                  }`}
-                >
-                  <video
-                    ref={previewVideoRef}
-                    src={activeMediaUrl}
-                    controls
-                    playsInline
-                    webkit-playsinline="true"
-                    className="w-full h-full object-contain bg-black"
-                    style={{ filter: effectivePreviewFilter }}
-                  />
-                  {selectedEffect === 'Neon Glow' && (
-                    <div className="pointer-events-none absolute inset-0 ring-4 ring-inset ring-[#00E5FF]/60 shadow-[inset_0_0_40px_rgba(0,229,255,0.35)]" />
-                  )}
-                  {selectedEffect === 'Sparkles ✨' && (
-                    <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.35)_0,transparent_12%),radial-gradient(circle_at_80%_20%,rgba(0,229,255,0.4)_0,transparent_14%),radial-gradient(circle_at_70%_75%,rgba(255,255,255,0.28)_0,transparent_11%)]" />
-                  )}
-                  {selectedEffect !== 'Normal' && (
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-bold text-[#00E5FF]">
-                      {selectedEffect}
-                    </span>
-                  )}
-                </div>
-
-                {/* Cover Preview + Quick Capture */}
-                <div className="flex-1 w-full space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-extrabold">Custom Cover / Thumbnail</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {isShort ? '9:16 Reel Cover' : '16:9 Video Thumbnail'}
-                      </p>
-                    </div>
+            {/* Video + Cover Side-by-Side Preview + Full-Width Timeline Seek Slider */}
+            {activeMediaUrl && sourceTab === 'gallery' && (() => {
+              const activeProg = cloudProgress || turboProgress;
+              const pct = activeProg ? Math.min(100, Math.max(0, Math.round(activeProg.pct))) : 0;
+              const loadedMB = ((activeProg?.loadedBytes || 0) / (1024 * 1024)).toFixed(1);
+              const totalMB = (
+                (activeProg?.totalBytes || selectedFileSizeBytes || 0) /
+                (1024 * 1024)
+              ).toFixed(1);
+              const computedEtaSec = cloudProgress
+                ? cloudProgress.etaSeconds
+                : activeProg && activeProg.speedMBps > 0 && activeProg.totalBytes > activeProg.loadedBytes
+                ? (activeProg.totalBytes - activeProg.loadedBytes) / (activeProg.speedMBps * 1024 * 1024)
+                : 0;
+              const maxDur = Math.max(0.1, previewDuration || detectedDurationSec || 1);
+              const clampedCur = Math.min(previewCurrentTime, maxDur);
+              return (
+                <div className="space-y-3">
+                  <div className="relative rounded-2xl overflow-hidden bg-black border border-[#E5E7EB] dark:border-white/15 w-full">
                     <div
-                      className={`rounded-xl overflow-hidden border border-[#E5E7EB] dark:border-white/15 bg-slate-100 shrink-0 ${
-                        isShort ? 'w-12 aspect-[9/16]' : 'w-20 aspect-video'
+                      className={`relative mx-auto ${
+                        isShort ? 'w-48 aspect-[9/16]' : 'w-full aspect-video'
                       }`}
                     >
-                      <SmartImage
-                        src={selectedThumbUrl}
-                        alt="Selected cover"
-                        className="w-full h-full object-cover"
+                      <video
+                        ref={previewVideoRef}
+                        src={activeMediaUrl}
+                        controls
+                        playsInline
+                        webkit-playsinline="true"
+                        onLoadedMetadata={(e) => {
+                          const d = e.currentTarget.duration;
+                          if (d && Number.isFinite(d)) {
+                            setPreviewDuration(d);
+                            setDetectedDurationSec((prev) => prev || Math.max(1, Math.round(d)));
+                          }
+                        }}
+                        onDurationChange={(e) => {
+                          const d = e.currentTarget.duration;
+                          if (d && Number.isFinite(d)) {
+                            setPreviewDuration(d);
+                          }
+                        }}
+                        onTimeUpdate={(e) => {
+                          setPreviewCurrentTime(e.currentTarget.currentTime || 0);
+                        }}
+                        onSeeked={(e) => {
+                          setPreviewCurrentTime(e.currentTarget.currentTime || 0);
+                        }}
+                        className="w-full h-full object-contain bg-black"
+                        style={{ filter: effectivePreviewFilter }}
                       />
+                      {selectedEffect === 'Neon Glow' && (
+                        <div className="pointer-events-none absolute inset-0 ring-4 ring-inset ring-[#00E5FF]/60 shadow-[inset_0_0_40px_rgba(0,229,255,0.35)]" />
+                      )}
+                      {selectedEffect === 'Sparkles ✨' && (
+                        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.35)_0,transparent_12%),radial-gradient(circle_at_80%_20%,rgba(0,229,255,0.4)_0,transparent_14%),radial-gradient(circle_at_70%_75%,rgba(255,255,255,0.28)_0,transparent_11%)]" />
+                      )}
+                      {selectedEffect !== 'Normal' && (
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-bold text-[#00E5FF]">
+                          {selectedEffect}
+                        </span>
+                      )}
                     </div>
+
+                    {/* Real-Time Upload Progress Overlay Directly Over Video Card */}
+                    {savingKind === 'publish' && (
+                      <div className="absolute inset-0 z-20 bg-black/78 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-6 text-white">
+                        <div className="w-full max-w-sm space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-cyan-300 truncate">
+                              {uploadStageLabel || 'Uploading video...'}
+                            </span>
+                            <span className="text-lg font-black font-mono-tabular text-white shrink-0">
+                              {pct}%
+                            </span>
+                          </div>
+                          <div className="h-2.5 w-full rounded-full bg-white/15 overflow-hidden">
+                            <div
+                              className="h-full pv-gradient-bg transition-all duration-150"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular text-slate-200">
+                            <span>
+                              {loadedMB} MB / {totalMB} MB
+                            </span>
+                            <span>
+                              {computedEtaSec > 0
+                                ? formatUploadEta(computedEtaSec)
+                                : activeProg && activeProg.speedMBps > 0
+                                ? `${activeProg.speedMBps.toFixed(1)} MB/s`
+                                : pct >= 100
+                                ? 'Finalizing...'
+                                : 'Starting...'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={handleCaptureCurrentFrame}
-                      className="h-9 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 hover:border-[#00D2FF] text-[11px] font-extrabold inline-flex items-center gap-1.5"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
-                      <span>Use Current Frame</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => coverInputRef.current?.click()}
-                      className="h-9 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 hover:border-[#00D2FF] text-[11px] font-extrabold inline-flex items-center gap-1.5"
-                    >
-                      <ImagePlus className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                      <span>Upload Cover Image</span>
-                    </button>
+                  {/* Full-Width Video Timeline Seek Slider to Pick Exact Thumbnail Frame */}
+                  <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/10 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-extrabold text-[#0F0F0F] dark:text-white">
+                        Thumbnail Frame Scrubber
+                      </span>
+                      <span className="font-mono-tabular font-bold text-[#0284C7] dark:text-[#00D2FF]">
+                        {formatTimeSec(Math.floor(clampedCur))} / {formatTimeSec(Math.floor(maxDur))}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={maxDur}
+                      step={0.1}
+                      value={clampedCur}
+                      aria-label="Seek video timeline to pick thumbnail frame"
+                      onChange={(e) => {
+                        const nextTime = Number(e.target.value);
+                        setPreviewCurrentTime(nextTime);
+                        const vid = previewVideoRef.current;
+                        if (vid && Number.isFinite(nextTime)) {
+                          try {
+                            vid.pause();
+                            vid.currentTime = nextTime;
+                          } catch {
+                            // ignore seek issues while loading
+                          }
+                        }
+                      }}
+                      className="w-full h-2 rounded-full accent-[#00D2FF] cursor-pointer"
+                    />
                   </div>
 
-                  {extractingFrames && (
-                    <p className="text-[11px] text-[#0284C7] dark:text-[#00D2FF] font-semibold">
-                      Extracting frames from video...
-                    </p>
-                  )}
-
-                  {filmstripFrames.length > 0 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                      {filmstripFrames.map((fr, idx) => (
-                        <button
-                          key={`${fr.timeSec}-${idx}`}
-                          type="button"
-                          onClick={() => {
-                            setSelectedThumbUrl(fr.dataUrl);
-                            setCustomThumbBlob(null);
-                          }}
-                          className={`relative shrink-0 rounded-lg overflow-hidden border-2 transition-all ${
-                            isShort ? 'w-12 aspect-[9/16]' : 'w-20 aspect-video'
-                          } ${
-                            selectedThumbUrl === fr.dataUrl
-                              ? 'border-[#00D2FF] ring-2 ring-[#00D2FF]/30'
-                              : 'border-[#E5E7EB] dark:border-white/15 opacity-80'
-                          }`}
-                        >
-                          <img src={fr.dataUrl} alt={`Frame ${idx + 1}`} className="w-full h-full object-cover" />
-                          <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/75 text-[9px] font-mono-tabular text-white">
-                            {formatTimeSec(fr.timeSec)}
-                          </span>
-                        </button>
-                      ))}
+                  {/* Cover Preview + Quick Capture */}
+                  <div className="w-full space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold">Custom Cover / Thumbnail</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {isShort ? '9:16 Reel Cover' : '16:9 Video Thumbnail'}
+                        </p>
+                      </div>
+                      <div
+                        className={`rounded-xl overflow-hidden border border-[#E5E7EB] dark:border-white/15 bg-slate-100 shrink-0 ${
+                          isShort ? 'w-12 aspect-[9/16]' : 'w-20 aspect-video'
+                        }`}
+                      >
+                        <SmartImage
+                          src={selectedThumbUrl}
+                          alt="Selected cover"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
                     </div>
-                  )}
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCaptureCurrentFrame}
+                        className="h-9 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 hover:border-[#00D2FF] text-[11px] font-extrabold inline-flex items-center gap-1.5"
+                      >
+                        {frameCapturedFlash ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                        ) : (
+                          <Camera className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
+                        )}
+                        <span>{frameCapturedFlash ? 'Frame Captured ✓' : 'Use Current Frame'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => coverInputRef.current?.click()}
+                        className="h-9 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 hover:border-[#00D2FF] text-[11px] font-extrabold inline-flex items-center gap-1.5"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                        <span>Upload Cover Image</span>
+                      </button>
+                    </div>
+
+                    {extractingFrames && (
+                      <p className="text-[11px] text-[#0284C7] dark:text-[#00D2FF] font-semibold">
+                        Extracting frames from video...
+                      </p>
+                    )}
+
+                    {filmstripFrames.length > 0 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                        {filmstripFrames.map((fr, idx) => (
+                          <button
+                            key={`${fr.timeSec}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedThumbUrl(fr.dataUrl);
+                              setCustomThumbBlob(null);
+                            }}
+                            className={`relative shrink-0 rounded-lg overflow-hidden border-2 transition-all ${
+                              isShort ? 'w-12 aspect-[9/16]' : 'w-20 aspect-video'
+                            } ${
+                              selectedThumbUrl === fr.dataUrl
+                                ? 'border-[#00D2FF] ring-2 ring-[#00D2FF]/30'
+                                : 'border-[#E5E7EB] dark:border-white/15 opacity-80'
+                            }`}
+                          >
+                            <img src={fr.dataUrl} alt={`Frame ${idx + 1}`} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/75 text-[9px] font-mono-tabular text-white">
+                              {formatTimeSec(fr.timeSec)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Cover picker even when editing link video or before selecting video */}
             {(!activeMediaUrl || sourceTab === 'link') && (
@@ -2062,7 +2332,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap">
                 {([
                   'Vlogs',
-                  'Odia Songs',
+                  'News',
                   'Comedy',
                   'Full Movie',
                   'Kids & Animation',
@@ -2261,24 +2531,6 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                   )}
                 </button>
               </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-extrabold flex items-center gap-1.5">
-                  <Music2 className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
-                  <span>Lyrics (Optional · Sing-Along)</span>
-                </label>
-                <span className="text-[10px] text-slate-400">ଓଡ଼ିଆ · हिन्दी · ಕನ್ನಡ · English</span>
-              </div>
-              <textarea
-                rows={4}
-                maxLength={5000}
-                value={lyricsInput}
-                onChange={(e) => setLyricsInput(e.target.value)}
-                placeholder={'Add song or dialogue lyrics (one line per verse, optional 0:12 timestamp)...'}
-                className="w-full rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/15 p-3 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#00D2FF]"
-              />
             </div>
           </section>
 

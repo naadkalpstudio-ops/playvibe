@@ -22,6 +22,7 @@ interface UploadModalProps {
   onPublish: (video: VideoItem) => void;
   onPublishLive?: (video: VideoItem, options?: { stayInSummary?: boolean }) => void;
   onPublishPost?: (post: VibePostItem) => void;
+  onAuthSuccess?: (session: UserSession) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -46,6 +47,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   onPublish,
   onPublishLive,
   onPublishPost,
+  onAuthSuccess,
   onToast,
 }) => {
   const [shortInReview, setShortInReview] = useState(false);
@@ -126,6 +128,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             onReviewStateChange={setShortInReview}
             onClose={onClose}
             onPublish={onPublish}
+            onAuthSuccess={onAuthSuccess}
+            onToast={onToast}
           />
         )}
 
@@ -162,6 +166,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             allowMediaSelection={true}
             tr={tr}
             onClose={onClose}
+            onAuthSuccess={onAuthSuccess}
             onToast={onToast}
             onComplete={(newItem) => {
               onPublish(newItem);

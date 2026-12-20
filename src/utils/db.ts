@@ -292,7 +292,8 @@ export function normalizeCreatorCategory(
 ): CreatorCategory {
   if (opts?.isFullMovie) return 'Full Movie';
   const low = (raw || '').trim().toLowerCase();
-  if (low === 'odia songs' || low.includes('odia song') || low.includes('odia music')) return 'Odia Songs';
+  if (low === 'news' || low.startsWith('news ') || low.includes('breaking') || low.includes('headline') || low.includes('samachar')) return 'News';
+  if (low === 'odia songs' || low.includes('odia song') || low.includes('odia music')) return 'Music';
   if (low.startsWith('comedy')) return 'Comedy';
   if (low.startsWith('full movie')) return 'Full Movie';
   if (low.includes('kids') || low.includes('animation') || low.includes('cartoon')) return 'Kids & Animation';
@@ -306,9 +307,6 @@ export function normalizeCreatorCategory(
   if (low.startsWith('devotional') || low.startsWith('bhakti') || low.includes('bhajan')) return 'Devotional';
   if (opts?.isLive) return 'Live';
   if (opts?.isShort) return 'Shorts';
-  if (opts?.language && (opts.language.includes('ଓଡ଼ିଆ') || opts.language.toLowerCase() === 'odia')) {
-    return 'Odia Songs';
-  }
   return 'Vlogs';
 }
 

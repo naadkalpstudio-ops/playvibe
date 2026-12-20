@@ -31,6 +31,8 @@ interface ShortCameraStudioProps {
   onReviewStateChange?: (inReview: boolean) => void;
   onClose: () => void;
   onPublish: (video: VideoItem) => void;
+  onAuthSuccess?: (session: UserSession) => void;
+  onToast?: (msg: string) => void;
 }
 
 type ShortFilterId = 'normal' | 'warm' | 'cyber' | 'mono' | 'vivid';
@@ -73,6 +75,8 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
   onReviewStateChange,
   onClose,
   onPublish,
+  onAuthSuccess,
+  onToast,
 }) => {
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const soundAudioRef = useRef<HTMLVideoElement>(null);
@@ -652,6 +656,8 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
           localSoundFile={localSoundFile}
           backLabel="Retake"
           onBack={handleRetake}
+          onAuthSuccess={onAuthSuccess}
+          onToast={onToast}
           onClose={() => {
             stopCameraAndTimers();
             stopSoundPreview();
