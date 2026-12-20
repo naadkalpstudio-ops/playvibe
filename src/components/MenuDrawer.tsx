@@ -16,16 +16,15 @@ import {
   Copyright,
   Download,
   Eraser,
+  ExternalLink,
   FileText,
-  Flame,
   Globe,
   Headphones,
   HelpCircle,
   History,
-  Home,
   Image as ImageIcon,
   Info,
-  ListVideo,
+  Link2,
   LogOut,
   Mail,
   MessageSquare,
@@ -43,7 +42,7 @@ import {
   Sun,
   ThumbsUp,
   Trash2,
-  User,
+  TrendingUp,
   Wallet,
   Wifi,
   X,
@@ -102,6 +101,8 @@ interface MenuDrawerProps {
   onSelectSleepTimer: (minutes: SleepTimerSelection) => void;
   onToggleFloatingPip: () => void;
   onSelectLanguage: (langValue: string) => void;
+  onOpenTrending?: () => void;
+  onOpenHistory?: () => void;
   onNavigateHome?: () => void;
   onNavigateShorts?: () => void;
   onNavigateYou?: () => void;
@@ -196,24 +197,19 @@ const ABOUT_POLICY_DOCS: Record<
     title: 'Monetization Criteria',
     items: [
       {
-        label: 'Tier 1: Vibe Boost ⚡ — 100 Vibers',
+        label: 'Partner Monetization — 500 Vibes',
         detail:
-          'Unlock Vibe Boost ⚡ fan support (₹19 Mini Spark, ₹49 Super Vibe, ₹99 Mega Boost, ₹199 Royal Legend) automatically when your channel reaches 100 Vibers (Subscribers).',
+          'Reach at least 500 Vibes (Subscribers) on your PlayVibe channel to qualify for monetization.',
       },
       {
-        label: 'Tier 2: Partner Monetization — 500 Vibers',
+        label: '2,000 Valid Public Watch Hours',
         detail:
-          'Reach at least 500 Vibers (Subscribers) on your PlayVibe channel to qualify for full Partner Ad Revenue sharing.',
+          'Accumulate at least 2,000 valid public watch hours across your long videos.',
       },
       {
-        label: '1,000 Valid Public Watch Hours (12 Months)',
+        label: 'OR 5M Valid Public Vibe Shorts Views',
         detail:
-          'Accumulate at least 1,000 valid public watch hours across your long videos in the last 12 months.',
-      },
-      {
-        label: 'OR 50,000 (50K) Valid Public Vibes Views (90 Days)',
-        detail:
-          'Alternatively, reach 50,000 (50K) valid public 9:16 Vibes (Shorts) views in the last 90 days.',
+          'Alternatively, reach 5,000,000 (5M) valid public 9:16 Vibe Shorts views.',
       },
       {
         label: '0 Active Community or Copyright Strikes',
@@ -221,9 +217,9 @@ const ABOUT_POLICY_DOCS: Record<
           'Maintain zero active Community Guidelines strikes and zero unresolved Copyright strikes.',
       },
       {
-        label: '2-Step Verification & Original Content',
+        label: 'Google Sign-In & Payout Verification',
         detail:
-          'Enable 2-Step Account Verification and publish authentic, original creator content (no reused or unoriginal spam).',
+          'Verify your account with Google Sign-In, upload 100% original content, and complete AdSense / UPI payout verification once eligible.',
       },
     ],
   },
@@ -376,9 +372,11 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   onSelectSleepTimer: _onSelectSleepTimer,
   onToggleFloatingPip: _onToggleFloatingPip,
   onSelectLanguage,
-  onNavigateHome,
-  onNavigateShorts,
-  onNavigateYou,
+  onOpenTrending,
+  onOpenHistory,
+  onNavigateHome: _onNavigateHome,
+  onNavigateShorts: _onNavigateShorts,
+  onNavigateYou: _onNavigateYou,
   onOpenMyChannel,
   onClose,
   onSignIn,
@@ -400,6 +398,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 }) => {
   const tapCountRef = useRef(0);
   const tapResetRef = useRef<number | null>(null);
+  const logoTapCountRef = useRef(0);
+  const logoTapResetRef = useRef<number | null>(null);
 
   const [activeSubPage, setActiveSubPage] = useState<MenuSubPageId | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
@@ -416,6 +416,19 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
   const monetizationStorageKey = `playvibe_monetization_interest:${user?.id || 'guest'}`;
   const studioNotifyStorageKey = 'playvibe_studio_notify_me';
+  const secretStudioUrlStorageKey = 'playvibe_secret_studio_url';
+
+  const [savedStudioUrl, setSavedStudioUrl] = useState<string>(() => {
+    try {
+      const raw = (localStorage.getItem(secretStudioUrlStorageKey) || '').trim();
+      return /^https?:\/\/\S+/i.test(raw) ? raw : '';
+    } catch {
+      return '';
+    }
+  });
+  const [secretStudioModalOpen, setSecretStudioModalOpen] = useState(false);
+  const [studioUrlDraft, setStudioUrlDraft] = useState('');
+  const [studioUrlError, setStudioUrlError] = useState('');
 
   const [monetizationStats, setMonetizationStats] = useState<CreatorMonetizationStats>({
     subscribers: 0,
@@ -487,6 +500,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       setExpandedPicker(null);
       setLangQuery('');
       setFeedbackSent(false);
+      setSecretStudioModalOpen(false);
+      setStudioUrlError('');
       return;
     }
     const prevBodyOverflow = document.body.style.overflow;
@@ -551,11 +566,60 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     }
   };
 
+  const handleLogoSecretTap = () => {
+    logoTapCountRef.current += 1;
+    if (logoTapResetRef.current) window.clearTimeout(logoTapResetRef.current);
+    logoTapResetRef.current = window.setTimeout(() => {
+      logoTapCountRef.current = 0;
+    }, 2500);
+    if (logoTapCountRef.current >= 5) {
+      logoTapCountRef.current = 0;
+      setStudioUrlDraft(savedStudioUrl);
+      setStudioUrlError('');
+      setSecretStudioModalOpen(true);
+    }
+  };
+
+  const handleSaveSecretStudioUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = studioUrlDraft.trim();
+    if (!cleaned) {
+      setStudioUrlError('Please paste a valid Studio URL starting with https:// or http://');
+      return;
+    }
+    if (!/^https?:\/\/\S+/i.test(cleaned)) {
+      setStudioUrlError('URL must start with https:// or http://');
+      return;
+    }
+    try {
+      localStorage.setItem(secretStudioUrlStorageKey, cleaned);
+    } catch {
+      // ignore storage quota errors
+    }
+    setSavedStudioUrl(cleaned);
+    setStudioUrlError('');
+    setSecretStudioModalOpen(false);
+    onToast?.('PlayVibe Studio link saved!');
+  };
+
+  const handleResetSecretStudioUrl = () => {
+    try {
+      localStorage.removeItem(secretStudioUrlStorageKey);
+    } catch {
+      // ignore storage quota errors
+    }
+    setSavedStudioUrl('');
+    setStudioUrlDraft('');
+    setStudioUrlError('');
+    setSecretStudioModalOpen(false);
+    onToast?.('PlayVibe Studio reset to Upcoming');
+  };
+
   const handleToggleMonetizationInterest = async () => {
     const nextInterested = !monetizationInterest;
-    const meetsSubs = monetizationStats.subscribers >= 1000;
+    const meetsSubs = monetizationStats.subscribers >= 500;
     const meetsWatchOrShorts =
-      monetizationStats.publicWatchHours >= 4000 || monetizationStats.shortsViews >= 10_000_000;
+      monetizationStats.publicWatchHours >= 2000 || monetizationStats.shortsViews >= 5_000_000;
     const isEligible = Boolean(user) && meetsSubs && meetsWatchOrShorts;
 
     setMonetizationSaving(true);
@@ -577,7 +641,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       onToast?.('Application submitted! Our team will review your channel.');
     } else {
       onToast?.(
-        'Interest saved! Reach 1,000 Vibes & 4,000 Watch Hours (or 10M Shorts views) to unlock.'
+        'Interest saved! Reach 500 Vibes & 2,000 Watch Hours (or 5M Shorts views) to unlock.'
       );
     }
   };
@@ -616,10 +680,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const subPageTitleMap: Record<MenuSubPageId, string> = {
     monetization: 'Monetization',
     studio: 'PlayVibe Studio',
-    language: tr.language,
-    settings: tr.settingsAndPrivacy,
-    help: 'Help & Support',
-    feedback: 'Send Feedback',
+    language: 'Caption Language',
+    settings: 'Settings',
+    help: 'Help & Feedback',
+    feedback: 'Help & Feedback',
     legal: 'Terms & Privacy Policy',
   };
 
@@ -663,6 +727,9 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                   setExpandedPicker(null);
                 } else if (activeSubPage === 'legal' && legalDoc) {
                   setLegalDoc(null);
+                } else if (activeSubPage === 'language') {
+                  setActiveSubPage('settings');
+                  setLangQuery('');
                 } else {
                   setActiveSubPage(null);
                   setSettingsSection(null);
@@ -706,11 +773,11 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           >
             {/* Sub-pages: Monetization, PlayVibe Studio (Upcoming), Language, Settings & Privacy, Help & Support, Send Feedback, Terms & Privacy Policy */}
 
-            {/* Monetization Panel (Dark-Themed Live Eligibility + Rules) */}
+            {/* Monetization Panel (Dark-Themed Live Eligibility + Half Targets + Rules) */}
             {activeSubPage === 'monetization' && (() => {
-              const SUBS_GOAL = 1000;
-              const HOURS_GOAL = 4000;
-              const SHORTS_GOAL = 10_000_000;
+              const SUBS_GOAL = 500;
+              const HOURS_GOAL = 2000;
+              const SHORTS_GOAL = 5_000_000;
 
               const subs = user ? monetizationStats.subscribers : 0;
               const hours = user ? monetizationStats.publicWatchHours : 0;
@@ -787,12 +854,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                       )}
                     </div>
 
-                    {/* Bar 1: 1,000 Vibes (Subscribers) */}
+                    {/* Bar 1: 500 Vibes (Subscribers) */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-white">1,000 Vibes (Subscribers)</span>
+                        <span className="font-bold text-white">500 Vibes (Subscribers)</span>
                         <span className="font-mono-tabular text-cyan-300 font-bold">
-                          {formatCompactCount(subs)} / 1,000
+                          {formatCompactCount(subs)} / 500
                         </span>
                       </div>
                       <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
@@ -814,12 +881,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         Plus either one of these:
                       </p>
 
-                      {/* Bar 2: 4,000 Public Watch Hours */}
+                      {/* Bar 2: 2,000 Public Watch Hours */}
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-white">4,000 Public Watch Hours</span>
+                          <span className="font-bold text-white">2,000 Watch Hours</span>
                           <span className="font-mono-tabular text-amber-300 font-bold">
-                            {hours.toLocaleString(undefined, { maximumFractionDigits: 1 })} / 4,000
+                            {hours.toLocaleString(undefined, { maximumFractionDigits: 1 })} / 2,000
                           </span>
                         </div>
                         <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
@@ -841,12 +908,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         <span className="flex-1 h-px bg-white/10" />
                       </div>
 
-                      {/* Bar 3: 10M Vibe Shorts Views */}
+                      {/* Bar 3: 5M Vibe Shorts Views */}
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-white">10M Vibe Shorts Views</span>
+                          <span className="font-bold text-white">5M Vibe Shorts Views</span>
                           <span className="font-mono-tabular text-fuchsia-300 font-bold">
-                            {formatCompactCount(shorts)} / 10M
+                            {formatCompactCount(shorts)} / 5M
                           </span>
                         </div>
                         <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
@@ -1154,9 +1221,54 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               </>
             )}
 
-            {/* 7. Plain Classic YouTube-Style Settings & Privacy */}
+            {/* Settings Sub-Page (Theme, Caption Language, View Mode & Preferences) */}
             {activeSubPage === 'settings' && !settingsSection && (
               <div className="w-full">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isDark}
+                  onClick={() => {
+                    const nextTheme = isDark ? 'light' : 'dark';
+                    onSetTheme(nextTheme);
+                    onToast?.(
+                      nextTheme === 'dark' ? 'Theme: Dark Mode 🌙' : 'Theme: Light Mode ☀️'
+                    );
+                  }}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-4 min-w-0">
+                    {isDark ? (
+                      <Moon className="w-5 h-5 text-indigo-400 shrink-0" />
+                    ) : (
+                      <Sun className="w-5 h-5 text-amber-500 shrink-0" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate">App Theme</span>
+                      <span className="block text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF]">
+                        {isDark ? 'Dark Mode' : 'Light Mode'}
+                      </span>
+                    </span>
+                  </span>
+                  <SwitchPill checked={isDark} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSubPage('language')}
+                  className={plainRowClass}
+                >
+                  <span className="flex items-center gap-4 min-w-0">
+                    <Globe className="w-5 h-5 text-[#06B6D4] shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block truncate">Caption Language</span>
+                      <span className="block text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF] truncate">
+                        {activeLanguageLabel}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
                 <button
                   type="button"
                   role="switch"
@@ -2189,9 +2301,16 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         onTouchEnd={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
-        {/* Sticky Top Bar */}
+        {/* Sticky Top Bar (Tap PlayVibe logo 5 times to configure secret Studio URL) */}
         <header className="sticky top-0 z-10 shrink-0 flex items-center justify-between px-4 py-3 bg-[#FFFFFF] dark:bg-[#0B0C10] border-b border-[#E5E7EB] dark:border-white/10">
-          <BrandLogo size="header" />
+          <button
+            type="button"
+            onClick={handleLogoSecretTap}
+            className="text-left focus:outline-none select-none active:scale-[0.98] transition-transform"
+            aria-label="PlayVibe"
+          >
+            <BrandLogo size="header" />
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -2307,49 +2426,36 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           )}
         </div>
 
-        {/* Scrollable Navigation, Creator, Library & Preferences Drawer */}
+        {/* Scrollable Clean Menu (ONLY Working Requested Options) */}
         <div
           style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y pb-6"
         >
-          {/* Group 0: Core Navigation */}
+          {/* Group 1: Discovery & Library */}
           <div className="py-1.5">
+            {/* 1. Trending */}
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onNavigateHome?.();
+                onOpenTrending?.();
               }}
               className={drawerRowClass}
             >
               <span className="flex items-center gap-3.5 min-w-0">
-                <Home className="w-[18px] h-[18px] text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
-                <span className="truncate">Home</span>
+                <TrendingUp className="w-[18px] h-[18px] text-orange-500 shrink-0" />
+                <span className="truncate">Trending</span>
               </span>
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
+            {/* 2. History */}
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onNavigateShorts?.();
-              }}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <Flame className="w-[18px] h-[18px] text-rose-500 shrink-0" />
-                <span className="truncate">Vibe Shorts</span>
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                if (onNavigateYou) {
-                  onNavigateYou();
+                if (onOpenHistory) {
+                  onOpenHistory();
                 } else {
                   onOpenYouSection('history');
                 }
@@ -2357,67 +2463,15 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               className={drawerRowClass}
             >
               <span className="flex items-center gap-3.5 min-w-0">
-                <User className="w-[18px] h-[18px] text-emerald-500 shrink-0" />
-                <span className="truncate">Profile / You</span>
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-          </div>
-
-          <hr className="border-[#E5E7EB] dark:border-white/10" />
-
-          {/* Group 1: Creator & Monetization */}
-          <div className="py-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveSubPage('monetization')}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <Coins className="w-[18px] h-[18px] text-amber-500 shrink-0" />
-                <span className="truncate font-bold">Monetization</span>
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveSubPage('studio')}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <BarChart3 className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
-                <span className="truncate font-bold">PlayVibe Studio</span>
-              </span>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-cyan-500/15 text-[#0284C7] dark:text-cyan-300 border border-cyan-400/50 shadow-[0_0_12px_rgba(6,182,212,0.5)] shrink-0">
-                Upcoming
-              </span>
-            </button>
-          </div>
-
-          <hr className="border-[#E5E7EB] dark:border-white/10" />
-
-          {/* Group 2: Library & Offline Tools */}
-          <div className="py-1.5">
-            {/* Watch Later */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenWatchLater();
-              }}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <Clock className="w-[18px] h-[18px] text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
-                <span className="truncate">Watch Later</span>
+                <History className="w-[18px] h-[18px] text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
+                <span className="truncate">History</span>
               </span>
               <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
-                {watchLaterCount > 0 ? watchLaterCount : ''}
+                {historyCount > 0 ? historyCount : ''}
               </span>
             </button>
 
-            {/* Liked Videos */}
+            {/* 3. Liked Videos */}
             <button
               type="button"
               onClick={() => {
@@ -2435,89 +2489,79 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               </span>
             </button>
 
-            {/* Playlists */}
+            {/* 4. Watch Later */}
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenYouSection('playlists');
+                onOpenWatchLater();
               }}
               className={drawerRowClass}
             >
               <span className="flex items-center gap-3.5 min-w-0">
-                <ListVideo className="w-[18px] h-[18px] text-emerald-500 shrink-0" />
-                <span className="truncate">Playlists</span>
+                <Clock className="w-[18px] h-[18px] text-emerald-500 shrink-0" />
+                <span className="truncate">Watch Later</span>
               </span>
               <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
-                {playlistsCount > 0 ? playlistsCount : ''}
-              </span>
-            </button>
-
-            {/* Offline Saved Videos */}
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenYouSection('downloads');
-              }}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <Download className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
-                <span className="truncate">Downloads</span>
-              </span>
-              <span className="text-xs font-mono-tabular text-slate-400 shrink-0">
-                {downloadsCount > 0 ? downloadsCount : ''}
+                {watchLaterCount > 0 ? watchLaterCount : ''}
               </span>
             </button>
           </div>
 
           <hr className="border-[#E5E7EB] dark:border-white/10" />
 
-          {/* Group 3: Preferences */}
+          {/* Group 2: Creator & Monetization */}
           <div className="py-1.5">
-            {/* Language */}
+            {/* 5. Monetization */}
             <button
               type="button"
-              onClick={() => setActiveSubPage('language')}
+              onClick={() => setActiveSubPage('monetization')}
               className={drawerRowClass}
             >
               <span className="flex items-center gap-3.5 min-w-0">
-                <Globe className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
-                <span className="truncate">Language</span>
+                <Coins className="w-[18px] h-[18px] text-amber-500 shrink-0" />
+                <span className="truncate font-bold">Monetization</span>
               </span>
-              <span className="flex items-center gap-1 text-[11px] font-bold text-[#0284C7] dark:text-[#00D2FF] shrink-0 max-w-[120px]">
-                <span className="truncate">{activeLanguageLabel}</span>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-              </span>
+              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
-            {/* [Row 8] Dark / Light Theme */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={isDark}
-              onClick={() => {
-                const nextTheme = isDark ? 'light' : 'dark';
-                onSetTheme(nextTheme);
-                onToast?.(
-                  nextTheme === 'dark' ? 'Theme: Dark Mode 🌙' : 'Theme: Light Mode ☀️'
-                );
-              }}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                {isDark ? (
-                  <Moon className="w-[18px] h-[18px] text-[#7C3AED] dark:text-indigo-400 shrink-0" />
-                ) : (
-                  <Sun className="w-[18px] h-[18px] text-amber-500 shrink-0" />
-                )}
-                <span className="truncate">Dark / Light Theme</span>
-              </span>
-              <SwitchPill checked={isDark} />
-            </button>
+            {/* 6. PlayVibe Studio (Redirects directly when secret URL saved, else shows Upcoming badge) */}
+            {savedStudioUrl ? (
+              <a
+                href={savedStudioUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onClose()}
+                className={drawerRowClass}
+              >
+                <span className="flex items-center gap-3.5 min-w-0">
+                  <BarChart3 className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                  <span className="truncate font-bold">PlayVibe Studio</span>
+                </span>
+                <ExternalLink className="w-4 h-4 text-[#06B6D4] shrink-0" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveSubPage('studio')}
+                className={drawerRowClass}
+              >
+                <span className="flex items-center gap-3.5 min-w-0">
+                  <BarChart3 className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
+                  <span className="truncate font-bold">PlayVibe Studio</span>
+                </span>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-cyan-500/15 text-[#0284C7] dark:text-cyan-300 border border-cyan-400/50 shadow-[0_0_12px_rgba(6,182,212,0.5)] shrink-0">
+                  Upcoming
+                </span>
+              </button>
+            )}
+          </div>
 
-            {/* [Row 9] Settings & Privacy */}
+          <hr className="border-[#E5E7EB] dark:border-white/10" />
+
+          {/* Group 3: Settings & Support */}
+          <div className="py-1.5">
+            {/* 7. Settings */}
             <button
               type="button"
               onClick={() => setActiveSubPage('settings')}
@@ -2525,30 +2569,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             >
               <span className="flex items-center gap-3.5 min-w-0">
                 <Settings className="w-[18px] h-[18px] text-slate-600 dark:text-slate-300 shrink-0" />
-                <span className="truncate">Settings &amp; Privacy</span>
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-          </div>
-
-          <hr className="border-[#E5E7EB] dark:border-white/10" />
-
-          {/* Group 4: Support & Legal */}
-          <div className="py-1.5">
-            {/* [Row 10] Help & Support */}
-            <button
-              type="button"
-              onClick={() => setActiveSubPage('help')}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <HelpCircle className="w-[18px] h-[18px] text-[#06B6D4] shrink-0" />
-                <span className="truncate">Help &amp; Support</span>
+                <span className="truncate">Settings</span>
               </span>
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
 
-            {/* [Row 11] Send Feedback */}
+            {/* 8. Help & Feedback */}
             <button
               type="button"
               onClick={() => setActiveSubPage('feedback')}
@@ -2556,20 +2582,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             >
               <span className="flex items-center gap-3.5 min-w-0">
                 <MessageSquare className="w-[18px] h-[18px] text-purple-500 shrink-0" />
-                <span className="truncate">Send Feedback</span>
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </button>
-
-            {/* [Row 12] Terms & Privacy Policy */}
-            <button
-              type="button"
-              onClick={() => setActiveSubPage('legal')}
-              className={drawerRowClass}
-            >
-              <span className="flex items-center gap-3.5 min-w-0">
-                <ShieldCheck className="w-[18px] h-[18px] text-slate-600 dark:text-slate-300 shrink-0" />
-                <span className="truncate">Terms &amp; Privacy Policy</span>
+                <span className="truncate">Help &amp; Feedback</span>
               </span>
               <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
             </button>
@@ -2587,7 +2600,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           </footer>
         </div>
 
-        {/* Sticky Bottom Log Out Action (Only when signed in) */}
+        {/* Sticky Bottom Sign Out Action (Only when signed in) */}
         {user && (
           <div className="mt-auto shrink-0 px-3.5 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0B0C10]">
             <button
@@ -2605,6 +2618,86 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           </div>
         )}
       </aside>
+
+      {/* Secret 5-Tap Studio URL Configuration Modal */}
+      {secretStudioModalOpen && (
+        <div
+          className="fixed inset-0 z-[9996] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSecretStudioModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configure PlayVibe Studio URL"
+        >
+          <form
+            onSubmit={handleSaveSecretStudioUrl}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-[#0F1117] border border-cyan-500/40 text-white p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Link2 className="w-5 h-5 text-cyan-400 shrink-0" />
+                <h2 className="text-[15px] font-extrabold truncate">PlayVibe Studio URL</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSecretStudioModalOpen(false)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-white/10 hover:text-white shrink-0"
+                aria-label="Close Studio URL modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Paste your live PlayVibe Studio link below. Saving hides the &ldquo;Upcoming&rdquo; badge
+              and opens this URL directly when tapped.
+            </p>
+
+            <div className="space-y-1.5">
+              <input
+                type="url"
+                value={studioUrlDraft}
+                onChange={(e) => {
+                  setStudioUrlDraft(e.target.value);
+                  if (studioUrlError) setStudioUrlError('');
+                }}
+                placeholder="https://your-studio-link.com"
+                autoFocus
+                className="w-full h-11 px-3 rounded-xl bg-[#161923] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              />
+              {studioUrlError && (
+                <p className="text-[11px] font-semibold text-rose-400">{studioUrlError}</p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="flex-1 h-10 px-4 rounded-xl bg-gradient-to-r from-[#06B6D4] via-[#3B82F6] to-[#7C3AED] text-white text-xs font-extrabold hover:opacity-95 transition-opacity"
+              >
+                Save URL
+              </button>
+              <button
+                type="button"
+                onClick={() => setSecretStudioModalOpen(false)}
+                className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+            </div>
+
+            {savedStudioUrl && (
+              <button
+                type="button"
+                onClick={handleResetSecretStudioUrl}
+                className="w-full h-9 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-[11.5px] font-bold"
+              >
+                Clear URL &amp; Show Upcoming Badge
+              </button>
+            )}
+          </form>
+        </div>
+      )}
     </div>
   );
 };

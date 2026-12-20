@@ -4197,6 +4197,17 @@ export default function App() {
           const nextTr = getTranslation(lang);
           showAppToast(`${nextTr.language}: ${lang === 'All' ? nextTr.allLanguages : getLanguageLabel(lang)}`);
         }}
+        onOpenTrending={() => {
+          setTrendingOpen(true);
+        }}
+        onOpenHistory={() => {
+          if (watchTarget && !isMiniPlayer) {
+            setIsMiniPlayer(true);
+          }
+          setChannelViewTarget(null);
+          setYouSection('history');
+          setActiveTab('you');
+        }}
         onNavigateHome={() => {
           if (watchTarget && !isMiniPlayer) {
             setIsMiniPlayer(true);
