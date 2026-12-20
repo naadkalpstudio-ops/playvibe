@@ -66,7 +66,13 @@ import {
   isCloudinaryPresetUnavailable,
   uploadFileToCloudinary,
 } from '../utils/cloudinary';
-import { GoogleAuthProvider, signInWithPopup, signInWithRedirect } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  GoogleAuthProvider,
+  setPersistence,
+  signInWithPopup,
+  signInWithRedirect,
+} from 'firebase/auth';
 import {
   auth,
   ensureFirebaseAuthForPublish,
@@ -870,6 +876,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     const redirectGuardKey = 'playvibe_google_redirect_attempted';
 
     try {
+      await setPersistence(auth, browserLocalPersistence);
       const result = await signInWithPopup(auth, googleProvider);
       try {
         sessionStorage.removeItem(redirectGuardKey);
@@ -916,10 +923,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           ? String((err as { message?: string }).message)
           : String(err || 'Google Sign-In failed.');
 
-      const shouldRedirect =
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request';
+      const shouldRedirect = code === 'auth/popup-blocked';
 
       let isTopWindow = false;
       try {
@@ -942,6 +946,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           // ignore
         }
         try {
+          await setPersistence(auth, browserLocalPersistence);
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr: unknown) {
@@ -954,12 +959,14 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
               ? String((redirectErr as { message?: string }).message)
               : String(redirectErr);
           setGoogleAuthError(`${rCode}: ${rMsg}`);
+          onToast?.(`Google Sign-In error: ${rCode}`);
           setGoogleSigningIn(false);
           return;
         }
       }
 
       setGoogleAuthError(`${code}: ${message}`);
+      onToast?.(`Google Sign-In error: ${code}`);
       setGoogleSigningIn(false);
     }
   };

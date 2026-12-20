@@ -2838,34 +2838,57 @@ export default function App() {
           };
       void syncUserProfileToCloud(session).catch(() => {});
       if (showWelcomeToast || forceRedirectLogin) {
+        try {
+          localStorage.setItem('playvibe_user', JSON.stringify(session));
+        } catch {
+          // ignore
+        }
+        saveUser(session);
+        setUser(session);
         handleAddAccountRef.current(session);
       } else {
+        try {
+          localStorage.setItem('playvibe_user', JSON.stringify(session));
+        } catch {
+          // ignore
+        }
         saveUser(session);
         setUser(session);
         reloadScopedUserState(session.id);
       }
     };
 
-    const unsub = subscribeFirebaseAuthState((fbUser) => {
-      if (!active) return;
-      setFirebaseAuthReady(true);
-      if (fbUser && !fbUser.isAnonymous) syncFbUser(fbUser, false, false);
-    });
+    let unsub: (() => void) | null = null;
 
-    void consumeGoogleRedirectResultDetailed().then(({ user: fbUser, errorMessage }) => {
-      if (!active) return;
-      if (errorMessage) {
-        setGoogleAuthError(errorMessage);
-        return;
+    const initAuth = async () => {
+      try {
+        const { user: redirectUser, errorMessage } = await consumeGoogleRedirectResultDetailed();
+        if (!active) return;
+        if (errorMessage) {
+          setGoogleAuthError(errorMessage);
+          showAppToast(`Google Sign-In failed: ${errorMessage}`);
+        } else if (redirectUser && !redirectUser.isAnonymous) {
+          setGoogleAuthError(null);
+          syncFbUser(redirectUser, true, true);
+        }
+      } catch {
+        // continue to attach auth state listener cleanly
       }
-      if (!fbUser) return;
-      setGoogleAuthError(null);
-      syncFbUser(fbUser, true, true);
-    });
+      if (!active) return;
+      unsub = subscribeFirebaseAuthState((fbUser) => {
+        if (!active) return;
+        setFirebaseAuthReady(true);
+        if (fbUser && !fbUser.isAnonymous) {
+          syncFbUser(fbUser, false, false);
+        }
+      });
+    };
+
+    void initAuth();
 
     return () => {
       active = false;
-      unsub();
+      if (unsub) unsub();
     };
   }, [reloadScopedUserState]);
 
@@ -3165,15 +3188,17 @@ export default function App() {
           code === 'auth/operation-not-supported-in-this-environment';
 
         if (code === 'auth/network-request-failed') {
-          showAppToast('Network unavailable. Check connection and try again.');
+          showAppToast('Google Sign-In error (auth/network-request-failed). Check connection.');
           return;
         }
         if (isPopupMobileErr) {
           showAppToast(
             code === 'auth/popup-blocked'
-              ? 'Popup blocked — retrying Google Sign-In smoothly.'
-              : 'Sign-in popup was interrupted. Please tap Continue with Google again or use Register.'
+              ? 'Popup blocked (auth/popup-blocked) — trying redirect sign-in.'
+              : `Google Sign-In interrupted (${code || 'auth/popup-error'}). Tap Continue with Google again.`
           );
+        } else {
+          showAppToast(`Google Sign-In failed (${code || 'auth/unknown'}).`);
         }
         const oauthWin = window as unknown as {
           google?: {

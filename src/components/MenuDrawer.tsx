@@ -70,7 +70,13 @@ import {
   SleepTimerSelection,
   UserSession,
 } from '../types';
-import { GoogleAuthProvider, signInWithPopup, signInWithRedirect } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  GoogleAuthProvider,
+  setPersistence,
+  signInWithPopup,
+  signInWithRedirect,
+} from 'firebase/auth';
 import {
   auth,
   CreatorMonetizationStats,
@@ -656,6 +662,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     const redirectGuardKey = 'playvibe_google_redirect_attempted';
 
     try {
+      await setPersistence(auth, browserLocalPersistence);
       const result = await signInWithPopup(auth, googleProvider);
       try {
         sessionStorage.removeItem(redirectGuardKey);
@@ -701,10 +708,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           ? String((err as { message?: string }).message)
           : String(err || 'Google Sign-In failed.');
 
-      const shouldRedirect =
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request';
+      const shouldRedirect = code === 'auth/popup-blocked';
 
       let isTopWindow = false;
       try {
@@ -727,6 +731,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           // ignore
         }
         try {
+          await setPersistence(auth, browserLocalPersistence);
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr: unknown) {
@@ -738,13 +743,17 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             typeof redirectErr === 'object' && redirectErr !== null && 'message' in redirectErr
               ? String((redirectErr as { message?: string }).message)
               : String(redirectErr);
-          setGoogleAuthErrMsg(`${rCode}: ${rMsg}`);
+          const fullRedirectErr = `${rCode}: ${rMsg}`;
+          setGoogleAuthErrMsg(fullRedirectErr);
+          onToast?.(`Google Sign-In error: ${rCode}`);
           setGoogleSigningIn(false);
           return;
         }
       }
 
-      setGoogleAuthErrMsg(`${code}: ${message}`);
+      const fullErr = `${code}: ${message}`;
+      setGoogleAuthErrMsg(fullErr);
+      onToast?.(`Google Sign-In error: ${code}`);
       setGoogleSigningIn(false);
     }
   };

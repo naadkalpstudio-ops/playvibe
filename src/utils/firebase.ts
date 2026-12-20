@@ -1,10 +1,12 @@
 import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
+  browserLocalPersistence,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -143,9 +145,18 @@ export const db: Firestore = createFirestoreInstance(primaryApp, primaryConfig.f
 const primaryStorage = primaryConfig.storageBucket ? getStorage(primaryApp) : null;
 
 if (typeof window !== 'undefined') {
+  void setPersistence(auth, browserLocalPersistence).catch(() => {});
   window.addEventListener('online', () => {
     void enableNetwork(db).catch(() => {});
   });
+}
+
+export async function ensureBrowserLocalPersistence(): Promise<void> {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    // proceed cleanly if storage restricts persistence
+  }
 }
 
 export interface CloudStorageUploadProgress {
@@ -708,6 +719,8 @@ export async function signInWithGoogleAccountPicker(options?: {
 
   const allowRedirectFallback = options?.allowRedirectFallback ?? true;
 
+  await ensureBrowserLocalPersistence();
+
   try {
     const result = await signInWithPopup(auth, provider);
     try {
@@ -722,12 +735,7 @@ export async function signInWithGoogleAccountPicker(options?: {
         ? String((err as { code?: string }).code)
         : '';
 
-    const shouldFallbackToRedirect =
-      allowRedirectFallback &&
-      (code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        code === 'auth/operation-not-supported-in-this-environment');
+    const shouldFallbackToRedirect = allowRedirectFallback && code === 'auth/popup-blocked';
 
     let isTopWindow = false;
     try {
@@ -749,6 +757,7 @@ export async function signInWithGoogleAccountPicker(options?: {
       } catch {
         // ignore
       }
+      await ensureBrowserLocalPersistence();
       await signInWithRedirect(auth, provider);
       return null;
     }
@@ -776,7 +785,7 @@ export async function consumeGoogleRedirectResultDetailed(): Promise<{
     const res = await Promise.race([
       getRedirectResult(auth),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), 5000);
+        timer = setTimeout(() => resolve(null), 8000);
       }),
     ]);
     try {
