@@ -59,6 +59,7 @@ import {
   TurboUploadProgress,
 } from '../utils/db';
 import {
+  applyCloudinaryTrimUrl,
   captureAutoThumbnailBlob,
   CloudinaryUploadProgress,
   formatUploadEta,
@@ -345,6 +346,26 @@ export interface CreatorEditorProps {
 
 const EDITOR_SHORT_EFFECTS = ['Normal', 'Neon Glow', 'Sparkles ✨', 'Retro', 'Color Pop'] as const;
 
+const SHORT_DURATION_PRESETS = [15, 30, 60] as const;
+
+function computeSnappedShortTarget(rawDurationSec: number): {
+  preset: 15 | 30 | 60;
+  targetDuration: number;
+  wasAdjusted: boolean;
+} {
+  const rounded = Math.max(1, Math.round(rawDurationSec));
+  if (rounded > 60) {
+    return { preset: 60, targetDuration: 60, wasAdjusted: true };
+  }
+  if (rounded > 30) {
+    return { preset: 30, targetDuration: 30, wasAdjusted: true };
+  }
+  if (rounded > 15) {
+    return { preset: 15, targetDuration: 15, wasAdjusted: true };
+  }
+  return { preset: 15, targetDuration: rounded, wasAdjusted: false };
+}
+
 const VISIBILITY_LINES: {
   value: Exclude<VisibilityMode, 'Schedule ⏰'>;
   title: string;
@@ -488,6 +509,16 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
   const [googleAuthError, setGoogleAuthError] = useState('');
   const [previewCurrentTime, setPreviewCurrentTime] = useState<number>(0);
   const [previewDuration, setPreviewDuration] = useState<number>(initialVideo?.durationSec || 0);
+  const [shortTargetPreset, setShortTargetPreset] = useState<15 | 30 | 60>(() =>
+    initialVideo?.clipDurationSec === 15 ||
+    initialVideo?.clipDurationSec === 30 ||
+    initialVideo?.clipDurationSec === 60
+      ? initialVideo.clipDurationSec
+      : clipDurationSec
+  );
+  const [shortPresetOverridden, setShortPresetOverridden] = useState<boolean>(false);
+  const [shortAutoSnappedFrom, setShortAutoSnappedFrom] = useState<number | null>(null);
+  const autoSnappedUrlRef = useRef<string>('');
   const [frameCapturedFlash, setFrameCapturedFlash] = useState<boolean>(false);
   const [savingKind, setSavingKind] = useState<'draft' | 'publish' | null>(null);
   const [selectedFileSizeBytes, setSelectedFileSizeBytes] = useState<number>(
@@ -720,6 +751,9 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     setSourceTab('gallery');
     setPreviewCurrentTime(0);
     setPreviewDuration(0);
+    setShortPresetOverridden(false);
+    setShortAutoSnappedFrom(null);
+    autoSnappedUrlRef.current = '';
     setError('');
     setGoogleAuthError('');
     if (!title.trim()) {
@@ -732,7 +766,16 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
       metaProbe.playsInline = true;
       metaProbe.onloadedmetadata = () => {
         if (metaProbe.duration && Number.isFinite(metaProbe.duration)) {
-          setDetectedDurationSec(Math.max(1, Math.round(metaProbe.duration)));
+          const rounded = Math.max(1, Math.round(metaProbe.duration));
+          setDetectedDurationSec(rounded);
+          setPreviewDuration(metaProbe.duration);
+          if (isShort && autoSnappedUrlRef.current !== objUrl) {
+            autoSnappedUrlRef.current = objUrl;
+            const snapped = computeSnappedShortTarget(metaProbe.duration);
+            setShortTargetPreset(snapped.preset);
+            setShortPresetOverridden(false);
+            setShortAutoSnappedFrom(snapped.wasAdjusted ? rounded : null);
+          }
         }
       };
       metaProbe.src = objUrl;
@@ -1313,8 +1356,18 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           ? Math.round(previewVideoRef.current.duration)
           : uploadedDuration > 0
           ? uploadedDuration
-          : initialVideo?.durationSec || (isShort ? clipDurationSec : 45);
-      const durationSec = Math.max(3, rawDur);
+          : detectedDurationSec > 0
+          ? detectedDurationSec
+          : initialVideo?.durationSec || (isShort ? shortTargetPreset : 45);
+      const safeRawDur = Math.max(1, rawDur);
+      const shortTargetDuration = isShort
+        ? Math.max(1, Math.min(safeRawDur, shortTargetPreset))
+        : Math.max(3, safeRawDur);
+      const durationSec = isShort ? shortTargetDuration : Math.max(3, safeRawDur);
+      const publishedVideoUrl =
+        isShort && finalVideoUrl
+          ? applyCloudinaryTrimUrl(finalVideoUrl, shortTargetDuration)
+          : finalVideoUrl;
       const isFullMovie = !isShort && categoryValue === 'Full Movie';
       const resolvedTitle =
         title.trim() ||
@@ -1334,7 +1387,7 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           description.trim().slice(0, 5000) ||
           initialVideo?.description ||
           `${resolvedTitle} on PlayVibe.`,
-        videoUrl: finalVideoUrl,
+        videoUrl: publishedVideoUrl,
         youtubeId,
         hasLocalBlob,
         thumbnailUrl: finalThumbUrl,
@@ -1363,7 +1416,11 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
           : undefined,
         shortSoundUrl: isShort ? finalShortSoundUrl : undefined,
         hasLocalSoundBlob,
-        clipDurationSec: isShort ? clipDurationSec : initialVideo?.clipDurationSec,
+        clipDurationSec: isShort ? shortTargetPreset : initialVideo?.clipDurationSec,
+        trimStart: isShort ? 0 : initialVideo?.trimStart,
+        trimEnd: isShort ? shortTargetDuration : initialVideo?.trimEnd,
+        trimStartSec: isShort ? 0 : initialVideo?.trimStartSec,
+        trimEndSec: isShort ? shortTargetDuration : initialVideo?.trimEndSec,
         category: categoryValue,
         language,
         audience,
@@ -1844,6 +1901,17 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                 : 0;
               const maxDur = Math.max(0.1, previewDuration || detectedDurationSec || 1);
               const clampedCur = Math.min(previewCurrentTime, maxDur);
+              const rawShortSec = Math.max(0, Math.round(previewDuration || detectedDurationSec || 0));
+              const effectiveShortTarget =
+                rawShortSec > 0 ? Math.max(1, Math.min(rawShortSec, shortTargetPreset)) : shortTargetPreset;
+              const shortRangeLabel =
+                shortAutoSnappedFrom && !shortPresetOverridden && rawShortSec > effectiveShortTarget
+                  ? `Auto-adjusted from ${shortAutoSnappedFrom}s → ${effectiveShortTarget}s`
+                  : rawShortSec > effectiveShortTarget
+                  ? `Trimmed to ${formatTimeSec(0)} – ${formatTimeSec(effectiveShortTarget)} (from ${rawShortSec}s)`
+                  : rawShortSec > 0
+                  ? `Original length: ${rawShortSec}s (${formatTimeSec(0)} – ${formatTimeSec(effectiveShortTarget)})`
+                  : `Target limit: ${effectiveShortTarget}s`;
               return (
                 <div className="space-y-3">
                   <div className="relative rounded-2xl overflow-hidden bg-black border border-[#E5E7EB] dark:border-white/15 w-full">
@@ -1861,18 +1929,45 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                         onLoadedMetadata={(e) => {
                           const d = e.currentTarget.duration;
                           if (d && Number.isFinite(d)) {
+                            const rounded = Math.max(1, Math.round(d));
                             setPreviewDuration(d);
-                            setDetectedDurationSec((prev) => prev || Math.max(1, Math.round(d)));
+                            setDetectedDurationSec((prev) => prev || rounded);
+                            if (isShort && autoSnappedUrlRef.current !== activeMediaUrl) {
+                              autoSnappedUrlRef.current = activeMediaUrl;
+                              const snapped = computeSnappedShortTarget(d);
+                              setShortTargetPreset(snapped.preset);
+                              setShortPresetOverridden(false);
+                              setShortAutoSnappedFrom(snapped.wasAdjusted ? rounded : null);
+                            }
                           }
                         }}
                         onDurationChange={(e) => {
                           const d = e.currentTarget.duration;
                           if (d && Number.isFinite(d)) {
+                            const rounded = Math.max(1, Math.round(d));
                             setPreviewDuration(d);
+                            if (isShort && autoSnappedUrlRef.current !== activeMediaUrl) {
+                              autoSnappedUrlRef.current = activeMediaUrl;
+                              const snapped = computeSnappedShortTarget(d);
+                              setShortTargetPreset(snapped.preset);
+                              setShortPresetOverridden(false);
+                              setShortAutoSnappedFrom(snapped.wasAdjusted ? rounded : null);
+                            }
                           }
                         }}
                         onTimeUpdate={(e) => {
-                          setPreviewCurrentTime(e.currentTarget.currentTime || 0);
+                          const cur = e.currentTarget.currentTime || 0;
+                          if (
+                            isShort &&
+                            !e.currentTarget.paused &&
+                            effectiveShortTarget > 0 &&
+                            cur >= effectiveShortTarget - 0.08
+                          ) {
+                            e.currentTarget.currentTime = 0;
+                            setPreviewCurrentTime(0);
+                            return;
+                          }
+                          setPreviewCurrentTime(cur);
                         }}
                         onSeeked={(e) => {
                           setPreviewCurrentTime(e.currentTarget.currentTime || 0);
@@ -1929,6 +2024,56 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* Short / Reel Duration Auto-Snap & Manual Override Pill Selector */}
+                  {isShort && (
+                    <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-cyan-500/30 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-[11px] font-extrabold text-[#0F0F0F] dark:text-white flex items-center gap-1.5">
+                          <span>Short Duration Limit</span>
+                          <span className="font-mono-tabular text-[#0284C7] dark:text-[#00D2FF]">
+                            0:00 – {formatTimeSec(effectiveShortTarget)}
+                          </span>
+                        </p>
+                        <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                          {shortRangeLabel}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0" role="radiogroup" aria-label="Short duration limit">
+                        {SHORT_DURATION_PRESETS.map((opt) => {
+                          const active = shortTargetPreset === opt;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => {
+                                setShortTargetPreset(opt);
+                                setShortPresetOverridden(true);
+                                const vid = previewVideoRef.current;
+                                if (vid && vid.currentTime > opt) {
+                                  try {
+                                    vid.currentTime = 0;
+                                    setPreviewCurrentTime(0);
+                                  } catch {
+                                    // ignore
+                                  }
+                                }
+                              }}
+                              className={`h-8 px-3 rounded-full text-xs font-extrabold border transition-colors ${
+                                active
+                                  ? 'bg-[#0F0F0F] dark:bg-[#00D2FF] border-[#0F0F0F] dark:border-[#00D2FF] text-white dark:text-[#090D16] shadow-xs'
+                                  : 'bg-[#FFFFFF] dark:bg-[#151932] border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-slate-300 hover:border-[#00D2FF]'
+                              }`}
+                            >
+                              {opt}s
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Full-Width Video Timeline Seek Slider to Pick Exact Thumbnail Frame */}
                   <div className="rounded-xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-white/10 p-3 space-y-2">

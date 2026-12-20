@@ -138,6 +138,8 @@ export interface VideoItem {
   shortMusicVol?: number;
   shortVideoVol?: number;
   clipDurationSec?: 15 | 30 | 60;
+  trimStart?: number;
+  trimEnd?: number;
   trimStartSec?: number;
   trimEndSec?: number;
   category: Exclude<CategoryType, 'All'> | 'Vlogs & Nature' | 'Relax & Nature' | 'Animation' | 'Movies';

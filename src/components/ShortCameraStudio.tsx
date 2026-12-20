@@ -527,6 +527,13 @@ export const ShortCameraStudio: React.FC<ShortCameraStudioProps> = ({
     probe.muted = true;
     probe.playsInline = true;
     probe.src = objUrl;
+    probe.onloadedmetadata = () => {
+      const d = probe.duration;
+      if (d && Number.isFinite(d)) {
+        const rounded = Math.max(1, Math.round(d));
+        setClipDurationSec(rounded > 60 ? 60 : rounded > 30 ? 30 : 15);
+      }
+    };
     probe.onloadeddata = () => {
       try {
         const c = document.createElement('canvas');

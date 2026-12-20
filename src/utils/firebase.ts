@@ -1017,8 +1017,16 @@ function docToVideoItem(raw: Record<string, unknown>, docId: string): VideoItem 
     videoUrl: resolveHealthyStreamUrl(videoUrl),
     youtubeId: typeof raw.youtubeId === 'string' ? raw.youtubeId : undefined,
     thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl : '',
-    durationSec: Number.isFinite(Number(raw.durationSec)) && Number(raw.durationSec) > 0 ? Number(raw.durationSec) : 18,
+    durationSec: Number.isFinite(Number(raw.durationSec ?? raw.duration)) && Number(raw.durationSec ?? raw.duration) > 0 ? Number(raw.durationSec ?? raw.duration) : 18,
     durationLabel: typeof raw.durationLabel === 'string' && raw.durationLabel ? raw.durationLabel : '0:18',
+    clipDurationSec:
+      Number(raw.clipDurationSec) === 15 || Number(raw.clipDurationSec) === 30 || Number(raw.clipDurationSec) === 60
+        ? (Number(raw.clipDurationSec) as 15 | 30 | 60)
+        : undefined,
+    trimStart: Number.isFinite(Number(raw.trimStart)) ? Math.max(0, Number(raw.trimStart)) : undefined,
+    trimEnd: Number.isFinite(Number(raw.trimEnd)) && Number(raw.trimEnd) > 0 ? Number(raw.trimEnd) : undefined,
+    trimStartSec: Number.isFinite(Number(raw.trimStartSec ?? raw.trimStart)) ? Math.max(0, Number(raw.trimStartSec ?? raw.trimStart)) : undefined,
+    trimEndSec: Number.isFinite(Number(raw.trimEndSec ?? raw.trimEnd)) && Number(raw.trimEndSec ?? raw.trimEnd) > 0 ? Number(raw.trimEndSec ?? raw.trimEnd) : undefined,
     type,
     isShort: type === 'short',
     isFullMovie: Boolean(raw.isFullMovie),
@@ -1177,6 +1185,15 @@ export async function pushCloudVideoSDK(
       durationSec: Math.min(86400, Math.max(0, Number(video.durationSec) || 18)),
       duration: Math.min(86400, Math.max(0, Number(video.duration ?? video.durationSec) || 18)),
       durationLabel: clampString(video.durationLabel, 32, '0:18'),
+      ...(video.clipDurationSec === 15 || video.clipDurationSec === 30 || video.clipDurationSec === 60
+        ? { clipDurationSec: video.clipDurationSec }
+        : {}),
+      ...(typeof video.trimStart === 'number' && Number.isFinite(video.trimStart)
+        ? { trimStart: Math.min(86400, Math.max(0, video.trimStart)) }
+        : {}),
+      ...(typeof video.trimEnd === 'number' && Number.isFinite(video.trimEnd) && video.trimEnd > 0
+        ? { trimEnd: Math.min(86400, Math.max(0, video.trimEnd)) }
+        : {}),
       type: video.type === 'short' || video.isShort ? 'short' : 'long',
       isShort: Boolean(video.type === 'short' || video.isShort),
       isFullMovie: Boolean(video.isFullMovie),

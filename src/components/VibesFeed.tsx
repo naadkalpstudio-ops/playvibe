@@ -1393,14 +1393,33 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       onTimeUpdate={(e) => {
                         if (draggingVibeId === vibe.id) return;
                         if (activeVibeIdRef.current !== vibe.id) return;
-                        const t = e.currentTarget.currentTime;
-                        const d = e.currentTarget.duration || vibe.durationSec || 15;
+                        const el = e.currentTarget;
+                        const rawDur = el.duration || vibe.durationSec || 15;
+                        const trimStart = Math.max(0, Number(vibe.trimStart ?? vibe.trimStartSec ?? 0) || 0);
+                        const rawTrimEnd = Number(vibe.trimEnd ?? vibe.trimEndSec ?? 0);
+                        const capDur = rawTrimEnd > trimStart ? Math.min(rawDur, rawTrimEnd) : rawDur;
+                        const t = el.currentTime;
+                        const clampedPos = Math.max(0, Math.min(t - trimStart, capDur - trimStart));
+                        const displayDur = Math.max(0.1, capDur - trimStart);
+                        if (rawTrimEnd > trimStart && t >= capDur - 0.12) {
+                          if (autoScroll && shortVibes.length > 1 && autoScrollDoneForRef.current !== vibe.id) {
+                            autoScrollDoneForRef.current = vibe.id;
+                            skipToNextShort(idx);
+                            return;
+                          }
+                          try {
+                            el.currentTime = trimStart;
+                          } catch {
+                            // ignore
+                          }
+                          return;
+                        }
                         const nowMs = performance.now();
                         if (nowMs - lastProgressUiTickRef.current >= 180) {
                           lastProgressUiTickRef.current = nowMs;
                           setProgressMap((prev) => ({
                             ...prev,
-                            [vibe.id]: { cur: t, dur: d },
+                            [vibe.id]: { cur: clampedPos, dur: displayDur },
                           }));
                         }
                         const delta = t - vibePrevTimeRef.current;
@@ -1424,8 +1443,8 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                         if (
                           autoScroll &&
                           shortVibes.length > 1 &&
-                          d > 1 &&
-                          t >= d - 0.15 &&
+                          capDur > 1 &&
+                          t >= capDur - 0.15 &&
                           autoScrollDoneForRef.current !== vibe.id
                         ) {
                           autoScrollDoneForRef.current = vibe.id;
@@ -1434,19 +1453,29 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       }}
                       onLoadedMetadata={(e) => {
                         const el = e.currentTarget;
-                        const d = el.duration || vibe.durationSec || 15;
+                        const rawDur = el.duration || vibe.durationSec || 15;
+                        const trimStart = Math.max(0, Number(vibe.trimStart ?? vibe.trimStartSec ?? 0) || 0);
+                        const rawTrimEnd = Number(vibe.trimEnd ?? vibe.trimEndSec ?? 0);
+                        const capDur = rawTrimEnd > trimStart ? Math.min(rawDur, rawTrimEnd) : rawDur;
+                        const displayDur = Math.max(0.1, capDur - trimStart);
                         applyShortRate(el, getEffectiveShortRate());
                         if (pendingResumeRef.current?.id === vibe.id && pendingResumeRef.current.sec > 0) {
                           try {
-                            el.currentTime = Math.min(pendingResumeRef.current.sec, Math.max(0, d - 0.5));
+                            el.currentTime = Math.min(trimStart + pendingResumeRef.current.sec, Math.max(trimStart, capDur - 0.5));
                             pendingResumeRef.current = null;
+                          } catch {
+                            // ignore
+                          }
+                        } else if (trimStart > 0 && el.currentTime < trimStart) {
+                          try {
+                            el.currentTime = trimStart;
                           } catch {
                             // ignore
                           }
                         }
                         setProgressMap((prev) => ({
                           ...prev,
-                          [vibe.id]: { cur: el.currentTime || prev[vibe.id]?.cur || 0, dur: d },
+                          [vibe.id]: { cur: Math.max(0, (el.currentTime || trimStart) - trimStart), dur: displayDur },
                         }));
                       }}
                       onLoadedData={(e) => {
@@ -1494,7 +1523,8 @@ export const VibesFeed: React.FC<VibesFeedProps> = ({
                       }}
                       onEnded={(e) => {
                         const el = e.currentTarget;
-                        el.currentTime = 0;
+                        const trimStart = Math.max(0, Number(vibe.trimStart ?? vibe.trimStartSec ?? 0) || 0);
+                        el.currentTime = trimStart;
                         applyShortRate(el, getEffectiveShortRate());
                         el.play().catch(() => {});
                         if (autoScroll && shortVibes.length > 1) {

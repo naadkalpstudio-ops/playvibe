@@ -35,6 +35,25 @@ export function isCloudinaryPresetUnavailable(): boolean {
   return cloudinaryPresetBlockedInSession;
 }
 
+export function applyCloudinaryTrimUrl(url: string, durationSec: number): string {
+  const clean = (url || '').trim();
+  const safeDur = Math.max(1, Math.round(Number(durationSec) || 0));
+  if (!clean || safeDur <= 0) return clean;
+  if (!clean.includes('res.cloudinary.com') || !clean.includes('/video/upload/')) {
+    return clean;
+  }
+  const marker = '/video/upload/';
+  const idx = clean.indexOf(marker);
+  if (idx === -1) return clean;
+  const prefix = clean.slice(0, idx + marker.length);
+  const rest = clean.slice(idx + marker.length);
+  // Replace existing du_ transform or prepend du_<seconds>
+  if (/^du_\d+(\.\d+)?(\/|,)/.test(rest)) {
+    return `${prefix}${rest.replace(/^du_\d+(\.\d+)?/, `du_${safeDur}`)}`;
+  }
+  return `${prefix}du_${safeDur}/${rest}`;
+}
+
 function normalizeCloudinaryErrorMessage(raw: string): string {
   const clean = (raw || '').trim();
   const low = clean.toLowerCase();
