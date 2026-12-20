@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   BadgeCheck,
   Check,
+  Eye,
+  EyeOff,
   Loader2,
   LogOut,
   ShieldCheck,
@@ -10,17 +12,16 @@ import {
   X,
 } from 'lucide-react';
 import { UserSession } from '../types';
-import { DEFAULT_GOOGLE_OAUTH_CLIENT_ID, maskEmail, safeArray, validateChannelHandle } from '../utils/db';
+import { maskEmail, safeArray, validateChannelHandle } from '../utils/db';
 import {
   disableGoogleAutoSelect,
-  ensureGoogleIdentityScript,
-  getDefaultGoogleOAuthClientId,
-  GOOGLE_WEB_CLIENT_ID,
-  signInWithGoogleAccessToken,
+  sendAccountPasswordReset,
+  signInWithEmailPassword,
   signInWithGoogleAccountPicker,
+  signUpWithEmailPassword,
   syncUserProfileToCloud,
 } from '../utils/firebase';
-import { BrandLogo, makeChannelAvatar } from './BrandLogo';
+import { BrandLogoSVG, makeChannelAvatar } from './BrandLogo';
 import { SmartImage } from './SmartImage';
 
 interface SignInModalProps {
@@ -35,48 +36,31 @@ interface SignInModalProps {
   onSelectAccount: (user: UserSession) => void;
   onAddAccount: (user: UserSession) => void;
   onSignOut: () => void;
+  onToast?: (message: string) => void;
 }
 
-interface GoogleTokenResponse {
-  access_token?: string;
-  error?: string;
-}
-
-interface GoogleOAuth2Global {
-  accounts?: {
-    oauth2?: {
-      initTokenClient: (cfg: {
-        client_id: string;
-        scope: string;
-        callback: (res: GoogleTokenResponse) => void;
-        error_callback?: (err: { type?: string; message?: string }) => void;
-      }) => {
-        requestAccessToken: (override?: { prompt?: string }) => void;
-      };
-    };
-  };
-}
-
-const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
     <path
-      fill="#EA4335"
-      d="M12 10.2v3.9h5.4c-.2 1.2-1.5 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.2 14.6 2.3 12 2.3 6.7 2.3 2.4 6.6 2.4 11.9S6.7 21.5 12 21.5c6.9 0 9.6-4.8 9.6-7.3 0-.5-.1-.9-.1-1.3H12z"
-    />
-    <path
       fill="#4285F4"
-      d="M21.5 12.9c0-.5-.1-.9-.1-1.3H12v3.9h5.4c-.3 1.4-1.2 2.5-2.4 3.2l3.7 2.9c2.2-2 2.8-5 2.8-8.7z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M6.1 14.3c-.2-.7-.4-1.5-.4-2.4s.2-1.7.4-2.4L2.3 6.6C1.5 8.2 1.1 10 1.1 11.9s.4 3.7 1.2 5.3l3.8-2.9z"
+      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
     />
     <path
       fill="#34A853"
-      d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.7-2.9c-.9.6-2 1-2.7 1-2.5 0-4.6-1.7-5.4-4L2.8 16c1.6 3.2 4.9 5.5 9.2 5.5z"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
     />
   </svg>
 );
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function buildUniqueHandle(seed: string, existingHandles: string[], ownHandle?: string): string {
   const baseRaw = seed
@@ -94,33 +78,86 @@ function buildUniqueHandle(seed: string, existingHandles: string[], ownHandle?: 
   return candidate;
 }
 
+function formatFirebaseAuthError(err: unknown, fallback: string): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: string }).code)
+      : '';
+  const rawMsg = err instanceof Error ? err.message : '';
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return `${code}: Incorrect email or password. Please try again or reset your password.`;
+    case 'auth/invalid-email':
+      return `${code}: Please enter a valid email address.`;
+    case 'auth/email-already-in-use':
+      return `${code}: An account with this email already exists. Please log in instead.`;
+    case 'auth/weak-password':
+      return `${code}: Password must be at least 6 characters long.`;
+    case 'auth/too-many-requests':
+      return `${code}: Too many attempts. Please wait a moment and try again.`;
+    case 'auth/network-request-failed':
+      return `${code}: Network unavailable. Check your internet connection and try again.`;
+    case 'auth/operation-not-allowed':
+      return `${code}: Email/Password sign-in is not enabled in Firebase Console yet.`;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return `${code}: Google sign-in was cancelled. Tap "Continue with Google" to try again.`;
+    case 'auth/popup-blocked':
+      return `${code}: Google popup was blocked by your browser. Please allow popups and try again.`;
+    case 'auth/unauthorized-domain':
+      return `${code}: This domain is not authorized in Firebase Authentication settings.`;
+    default:
+      if (code && rawMsg) return `${code}: ${rawMsg}`;
+      if (code) return `${code}: ${fallback}`;
+      return rawMsg || fallback;
+  }
+}
+
 export const SignInModal: React.FC<SignInModalProps> = ({
   open,
   reason,
   currentUser,
   savedAccounts,
   existingHandles,
-  googleOAuthClientId,
   onClose,
   onSelectAccount,
   onAddAccount,
   onSignOut,
+  onToast,
 }) => {
-  const [step, setStep] = useState<'main' | 'accounts'>('main');
+  const [view, setView] = useState<'login' | 'signup' | 'accounts'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [fullName, setFullName] = useState('');
+  const [signUpEmail, setSignUpEmail] = useState('');
+  const [signUpPassword, setSignUpPassword] = useState('');
+  const [showSignUpPassword, setShowSignUpPassword] = useState(false);
+  const [signUpFieldErrors, setSignUpFieldErrors] = useState<{
+    fullName?: string;
+    email?: string;
+    password?: string;
+  }>({});
+
   const [error, setError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [emailLoading, setEmailLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
   const safeSavedAccounts = safeArray(savedAccounts);
   const safeHandles = safeArray(existingHandles);
-  const googleClientId =
-    (googleOAuthClientId || '').trim() ||
-    getDefaultGoogleOAuthClientId() ||
-    GOOGLE_WEB_CLIENT_ID ||
-    DEFAULT_GOOGLE_OAUTH_CLIENT_ID;
 
-  const finalizeGoogleSession = (profile: {
-    uid?: string;
-    sub?: string;
+  const notify = (msg: string) => {
+    if (onToast) onToast(msg);
+  };
+
+  const finalizeSession = (profile: {
+    uid: string;
     email?: string;
     name: string;
     picture?: string;
@@ -128,57 +165,169 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     const cleanEmail = profile.email ? profile.email.trim().toLowerCase() : undefined;
     const cleanName =
       profile.name.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-    const stableId = profile.uid || (profile.sub ? `google-${profile.sub}` : undefined);
     const existing = safeSavedAccounts.find(
       (a) =>
         (cleanEmail && a.email && a.email.toLowerCase() === cleanEmail) ||
-        (stableId && (a.id === stableId || a.id === `google-${stableId}`))
+        a.id === profile.uid ||
+        a.id === `google-${profile.uid}`
     );
     const nextHandle = existing?.handle || buildUniqueHandle(cleanName, safeHandles);
 
     const session: UserSession = existing
       ? {
           ...existing,
-          id: stableId || existing.id,
+          id: profile.uid,
           name: cleanName || existing.name,
           email: cleanEmail || existing.email,
           avatar: profile.picture || existing.avatar,
           signedInAt: new Date().toISOString(),
         }
       : {
-          id: stableId || `google-${Date.now()}`,
+          id: profile.uid,
           name: cleanName,
           handle: nextHandle,
           email: cleanEmail,
-          avatar: profile.picture || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+          avatar: profile.picture || makeChannelAvatar(cleanName, '#2563EB', '#06B6D4'),
           channelBio: `Official PlayVibe channel for ${cleanName}.`,
           verified: false,
           vibeCount: 0,
           signedInAt: new Date().toISOString(),
         };
 
+    try {
+      localStorage.setItem('playvibe_user', JSON.stringify(session));
+    } catch {
+      // ignore storage quota errors
+    }
     void syncUserProfileToCloud(session).catch(() => {});
     onAddAccount(session);
-    setGoogleLoading(false);
-    onClose();
     return session;
   };
 
   useEffect(() => {
     if (open) {
-      setStep('main');
+      setView('login');
       setError('');
+      setStatusMessage('');
+      setSignUpFieldErrors({});
+      setEmailLoading(false);
+      setResetLoading(false);
       setGoogleLoading(false);
+      setShowPassword(false);
+      setShowSignUpPassword(false);
     }
   }, [open]);
 
   if (!open) return null;
 
-  const runPopupFallback = async () => {
+  const isBusy = emailLoading || resetLoading || googleLoading;
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setStatusMessage('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !EMAIL_RE.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+    setEmailLoading(true);
+    try {
+      const fbUser = await signInWithEmailPassword(trimmedEmail, password);
+      finalizeSession({
+        uid: fbUser.uid,
+        email: fbUser.email || trimmedEmail,
+        name: fbUser.displayName || trimmedEmail.split('@')[0] || 'PlayVibe Creator',
+        picture: fbUser.photoURL || undefined,
+      });
+      notify('Welcome back to PlayVibe!');
+      onClose();
+    } catch (err: unknown) {
+      const msg = formatFirebaseAuthError(err, 'Could not sign in. Please try again.');
+      setError(msg);
+      notify(msg);
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setError('');
+    setStatusMessage('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !EMAIL_RE.test(trimmedEmail)) {
+      const msg = 'Enter your email address above first to receive a password reset link.';
+      setError(msg);
+      notify(msg);
+      return;
+    }
+    setResetLoading(true);
+    try {
+      await sendAccountPasswordReset(trimmedEmail);
+      const okMsg = `Password reset link sent to ${trimmedEmail}. Check your inbox or spam folder.`;
+      setStatusMessage(okMsg);
+      notify(okMsg);
+    } catch (err: unknown) {
+      const msg = formatFirebaseAuthError(err, 'Could not send password reset email.');
+      setError(msg);
+      notify(msg);
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const handleSignUpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setStatusMessage('');
+    const cleanName = fullName.trim();
+    const cleanEmail = signUpEmail.trim();
+    const nextFieldErrors: { fullName?: string; email?: string; password?: string } = {};
+
+    if (!cleanName) {
+      nextFieldErrors.fullName = 'Full name is required.';
+    }
+    if (!cleanEmail || !EMAIL_RE.test(cleanEmail)) {
+      nextFieldErrors.email = 'Please enter a valid email address.';
+    }
+    if (!signUpPassword || signUpPassword.length < 6) {
+      nextFieldErrors.password = 'Password must be at least 6 characters.';
+    }
+    setSignUpFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length > 0) return;
+
+    setEmailLoading(true);
+    try {
+      const fbUser = await signUpWithEmailPassword(cleanName, cleanEmail, signUpPassword);
+      finalizeSession({
+        uid: fbUser.uid,
+        email: fbUser.email || cleanEmail,
+        name: cleanName,
+        picture: fbUser.photoURL || undefined,
+      });
+      notify(`Account created! Welcome, ${cleanName}.`);
+      onClose();
+    } catch (err: unknown) {
+      const msg = formatFirebaseAuthError(err, 'Could not create your account.');
+      setError(msg);
+      notify(msg);
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const handleContinueWithGoogle = async () => {
+    setError('');
+    setStatusMessage('');
+    setGoogleLoading(true);
     try {
       const fbUser = await signInWithGoogleAccountPicker();
       if (fbUser) {
-        finalizeGoogleSession({
+        finalizeSession({
           uid: fbUser.uid,
           email: fbUser.email || undefined,
           name:
@@ -186,90 +335,26 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             (fbUser.email ? fbUser.email.split('@')[0] : 'PlayVibe Creator'),
           picture: fbUser.photoURL || undefined,
         });
-      } else {
-        setGoogleLoading(false);
+        notify('Signed in with Google!');
+        onClose();
       }
+      // On mobile redirect, browser navigates away while keeping loader visible.
     } catch (err: unknown) {
-      setGoogleLoading(false);
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Google sign-in was cancelled. Tap "Continue with Google" to pick an account.');
-        return;
-      }
-      if (code === 'auth/network-request-failed') {
-        setError('Network unavailable. Connect to internet or use an existing account below.');
-        return;
-      }
-      if (googleClientId) {
-        const win = window as unknown as { google?: GoogleOAuth2Global };
-        if (!win.google?.accounts?.oauth2) {
-          await ensureGoogleIdentityScript(2500);
-        }
-        if (win.google?.accounts?.oauth2) {
-          try {
-            const tokenClient = win.google.accounts.oauth2.initTokenClient({
-              client_id: googleClientId,
-              scope: 'openid email profile',
-              callback: (tokenResp) => {
-                if (!tokenResp.access_token || tokenResp.error) {
-                  setGoogleLoading(false);
-                  setError('Unable to open Google Account picker. Please check browser popup settings.');
-                  return;
-                }
-                const accessToken = tokenResp.access_token;
-                Promise.all([
-                  signInWithGoogleAccessToken(accessToken),
-                  fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                    headers: { Authorization: `Bearer ${accessToken}` },
-                  }).then((res) => (res.ok ? res.json() : {})),
-                ])
-                  .then(([fbUser, info]: [Awaited<ReturnType<typeof signInWithGoogleAccessToken>>, { sub?: string; email?: string; name?: string; picture?: string }]) => {
-                    const cleanEmail = (fbUser?.email || info.email || '').toLowerCase() || undefined;
-                    const cleanName =
-                      fbUser?.displayName ||
-                      info.name ||
-                      (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-                    finalizeGoogleSession({
-                      uid: fbUser?.uid,
-                      sub: info.sub,
-                      email: cleanEmail,
-                      name: cleanName,
-                      picture: fbUser?.photoURL || info.picture,
-                    });
-                  })
-                  .catch(() => {
-                    setGoogleLoading(false);
-                    setError('Could not fetch Google profile details.');
-                  });
-              },
-              error_callback: () => {
-                setGoogleLoading(false);
-                setError('Google popup blocked or domain unauthorized. Allow popups or sign in below.');
-              },
-            });
-            tokenClient.requestAccessToken({ prompt: 'select_account' });
-            return;
-          } catch {
-            // ignore
-          }
-        }
-      }
-      if (code === 'auth/popup-blocked') {
-        setError('Google popup was blocked by your browser. Please allow popups for this site and tap Continue with Google again.');
-        return;
-      }
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      const msg = formatFirebaseAuthError(err, 'Google sign-in failed.');
       setError(msg);
+      notify(msg);
+      setGoogleLoading(false);
     }
   };
 
-  const handleContinueWithGoogle = async () => {
+  const switchView = (next: 'login' | 'signup' | 'accounts') => {
     setError('');
-    setGoogleLoading(true);
-    await runPopupFallback();
+    setStatusMessage('');
+    setSignUpFieldErrors({});
+    if (next === 'signup' && email.trim() && !signUpEmail.trim()) {
+      setSignUpEmail(email.trim());
+    }
+    setView(next);
   };
 
   return (
@@ -281,146 +366,424 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md max-h-[92vh] rounded-t-3xl sm:rounded-3xl bg-[#FFFFFF] dark:bg-[#151932] border border-[#E5E7EB] dark:border-cyan-500/35 text-[#0F0F0F] dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full sm:max-w-[420px] max-h-[94vh] rounded-t-[28px] sm:rounded-[28px] bg-[#FFFFFF] text-[#0F172A] border border-slate-200/80 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 pt-4 pb-2 shrink-0">
-          <div className="flex items-center gap-2">
-            {step !== 'main' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setStep('main');
-                }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
-                aria-label="Back"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
-            <BrandLogo size="header" />
+        {/* Top soft light-blue gradient header fading to white */}
+        <div className="relative bg-gradient-to-b from-[#DBEAFE] via-[#EFF6FF] to-[#FFFFFF] px-6 pt-3 pb-4 shrink-0">
+          <div className="flex items-center justify-between min-h-[44px]">
+            <div className="w-11 flex items-center justify-start">
+              {view !== 'login' && (
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className="min-h-[44px] min-w-[44px] -ml-2 rounded-full flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-blue-950/5 transition-colors"
+                  aria-label="Back to login"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-center gap-2 select-none">
+              <BrandLogoSVG className="w-9 h-9" />
+              <span className="font-display font-extrabold tracking-tight leading-none text-[21px] text-[#0F172A] whitespace-nowrap">
+                Play<span className="pv-gradient-text">Vibe</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] min-w-[44px] -mr-2 rounded-full flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-blue-950/5 transition-colors"
+              aria-label="Close sign in dialog"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 dark:text-slate-400 hover:text-[#0F0F0F] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
-            aria-label="Close sign in dialog"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="text-center mt-3">
+            <h2
+              id="signin-modal-title"
+              className="font-display text-[26px] font-extrabold tracking-tight leading-tight text-[#0F172A]"
+            >
+              {view === 'login'
+                ? 'Welcome back'
+                : view === 'signup'
+                ? 'Create your account'
+                : 'Choose an account'}
+            </h2>
+            <p className="text-[13.5px] text-slate-600 mt-1.5 leading-snug">
+              {view === 'login'
+                ? reason
+                  ? `Sign in to continue to ${reason}.`
+                  : 'Sign in to continue watching and uploading.'
+                : view === 'signup'
+                ? 'Join PlayVibe to start watching and uploading.'
+                : 'Switch between your saved PlayVibe accounts.'}
+            </p>
+          </div>
         </div>
 
-        <div className="overflow-y-auto px-5 pb-5 space-y-4">
-          {step === 'main' && (
-            <>
-              <div>
-                <h2
-                  id="signin-modal-title"
-                  className="text-lg font-extrabold tracking-tight text-[#0F0F0F] dark:text-white"
+        {/* Scrollable white body */}
+        <div className="overflow-y-auto px-6 pb-6 pt-1 space-y-4 bg-[#FFFFFF]">
+          {/* Active account banner if already logged in */}
+          {currentUser && view === 'login' && (
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SmartImage
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200 bg-white"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#0F172A] truncate flex items-center gap-1">
+                    <span className="truncate">{currentUser.name}</span>
+                    {currentUser.verified && (
+                      <BadgeCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                    )}
+                  </p>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    @{currentUser.handle}
+                    {currentUser.email ? ` · ${maskEmail(currentUser.email)}` : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Active</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    disableGoogleAutoSelect();
+                    onSignOut();
+                    onClose();
+                  }}
+                  className="min-h-[36px] px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-bold text-rose-700 inline-flex items-center gap-1 transition-colors"
                 >
-                  {currentUser ? 'Account & Switcher' : 'Sign in to PlayVibe'}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  {reason
-                    ? `Sign in with your Google Account to ${reason}.`
-                    : 'Your Google account stays private on this device. Public profiles only show Channel Name & @handle.'}
-                </p>
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Error & Confirmation banners */}
+          {error && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700 break-words leading-snug"
+            >
+              {error}
+            </div>
+          )}
+
+          {statusMessage && (
+            <div
+              role="status"
+              className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 break-words leading-snug"
+            >
+              {statusMessage}
+            </div>
+          )}
+
+          {view === 'login' && (
+            <>
+              <form onSubmit={handleLoginSubmit} noValidate className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="pv-login-email"
+                    className="block text-xs font-semibold text-slate-700 pl-1"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="pv-login-email"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (error) setError('');
+                    }}
+                    disabled={isBusy}
+                    className="w-full h-12 px-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="pv-login-password"
+                    className="block text-xs font-semibold text-slate-700 pl-1"
+                  >
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="pv-login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      placeholder="Enter your password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (error) setError('');
+                      }}
+                      disabled={isBusy}
+                      className="w-full h-12 pl-4 pr-12 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 transition-colors"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-[18px] h-[18px]" />
+                      ) : (
+                        <Eye className="w-[18px] h-[18px]" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end -mt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleForgotPassword()}
+                    disabled={isBusy}
+                    className="text-[13px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline py-1 transition-colors disabled:opacity-60"
+                  >
+                    {resetLoading ? 'Sending link...' : 'Forgot password?'}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="w-full h-12 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold text-[15px] shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-65"
+                >
+                  {emailLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{emailLoading ? 'Logging in...' : 'Log in'}</span>
+                </button>
+              </form>
+
+              {/* Divider with "or" */}
+              <div className="flex items-center gap-3 py-0.5" aria-hidden="true">
+                <div className="flex-1 h-px bg-slate-200" />
+                <span className="text-xs font-medium text-slate-400">or</span>
+                <div className="flex-1 h-px bg-slate-200" />
               </div>
 
-              {currentUser && (
-                <div className="rounded-2xl bg-[#F8FAFC] dark:bg-[#0D1021] border border-[#E5E7EB] dark:border-cyan-500/30 p-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <SmartImage
-                      src={currentUser.avatar}
-                      alt={currentUser.name}
-                      className="w-10 h-10 rounded-full object-cover shrink-0 border border-[#E5E7EB] dark:border-white/15"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#0F0F0F] dark:text-white truncate flex items-center gap-1">
-                        <span className="truncate">{currentUser.name}</span>
-                        {currentUser.verified && <BadgeCheck className="w-3.5 h-3.5 text-[#00D2FF] shrink-0" />}
-                      </p>
-                      <p className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
-                        @{currentUser.handle}
-                      </p>
-                      {currentUser.email && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          <span className="truncate">{maskEmail(currentUser.email)}</span>
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <span className="px-2.5 py-1 rounded-full bg-cyan-50 dark:bg-[#00D2FF]/15 border border-cyan-300 dark:border-[#00D2FF]/50 text-[10px] font-extrabold text-[#0284C7] dark:text-[#00D2FF] flex items-center gap-1 shrink-0">
-                    <Check className="w-3 h-3" /> Active
-                  </span>
-                </div>
-              )}
-
-              {error && (
-                <div className="rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/40 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-200">
-                  {error}
-                </div>
-              )}
-
+              {/* White bordered Continue with Google button */}
               <button
                 type="button"
-                onClick={handleContinueWithGoogle}
-                disabled={googleLoading}
-                className="w-full h-12 px-4 rounded-full bg-[#FFFFFF] hover:bg-[#F8FAFC] border border-[#DADCE0] text-[#1F1F1F] font-semibold text-sm shadow-sm hover:shadow transition-all flex items-center justify-center gap-3 disabled:opacity-65"
+                onClick={() => void handleContinueWithGoogle()}
+                disabled={isBusy}
+                className="w-full h-12 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-[14.5px] shadow-xs transition-colors flex items-center justify-center gap-3 disabled:opacity-65"
               >
                 {googleLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
                 ) : (
                   <GoogleMark className="w-5 h-5 shrink-0" />
                 )}
-                <span>
-                  {googleLoading ? 'Opening Google Account Picker...' : 'Continue with Google'}
-                </span>
+                <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
               </button>
 
               {safeSavedAccounts.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setStep('accounts')}
-                  className="w-full h-11 rounded-xl bg-[#F8FAFC] dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 border border-[#E5E7EB] dark:border-white/15 text-xs font-bold text-[#0F0F0F] dark:text-white flex items-center justify-between px-4"
+                  onClick={() => switchView('accounts')}
+                  className="w-full h-11 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 flex items-center justify-between px-4 transition-colors"
                 >
-                  <span>Your signed-in accounts on this device ({safeSavedAccounts.length})</span>
-                  <span className="text-[#1A73E8] dark:text-[#00D2FF] font-extrabold">Choose</span>
+                  <span>Saved accounts on this device ({safeSavedAccounts.length})</span>
+                  <span className="text-[#2563EB] font-bold">Switch</span>
                 </button>
               )}
+
+              {/* Footer Create one link */}
+              <p className="text-center text-[13.5px] text-slate-600 pt-1">
+                Don&apos;t have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchView('signup')}
+                  className="font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline transition-colors"
+                >
+                  Create one
+                </button>
+              </p>
             </>
           )}
 
-          {step === 'accounts' && (
-            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#0D1021] border border-[#DADCE0] dark:border-white/15 overflow-hidden shadow-sm">
-              <div className="px-4 py-3 border-b border-[#E5E7EB] dark:border-white/10 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <GoogleMark className="w-4 h-4 shrink-0" />
-                  <span className="text-xs font-medium text-[#5F6368] dark:text-slate-300">
-                    Your Accounts on This Device
-                  </span>
+          {view === 'signup' && (
+            <>
+              <form onSubmit={handleSignUpSubmit} noValidate className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="pv-signup-name"
+                    className="block text-xs font-semibold text-slate-700 pl-1"
+                  >
+                    Full Name <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="pv-signup-name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="Enter your full name"
+                    value={fullName}
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      setSignUpFieldErrors((prev) => ({ ...prev, fullName: undefined }));
+                    }}
+                    disabled={isBusy}
+                    className={`w-full h-12 px-4 rounded-2xl bg-white border outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60 ${
+                      signUpFieldErrors.fullName
+                        ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/20'
+                        : 'border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20'
+                    }`}
+                  />
+                  {signUpFieldErrors.fullName && (
+                    <p className="text-[11.5px] font-medium text-red-600 pl-1">
+                      {signUpFieldErrors.fullName}
+                    </p>
+                  )}
                 </div>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="pv-signup-email"
+                    className="block text-xs font-semibold text-slate-700 pl-1"
+                  >
+                    Email <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="pv-signup-email"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    placeholder="you@example.com"
+                    value={signUpEmail}
+                    onChange={(e) => {
+                      setSignUpEmail(e.target.value);
+                      setSignUpFieldErrors((prev) => ({ ...prev, email: undefined }));
+                    }}
+                    disabled={isBusy}
+                    className={`w-full h-12 px-4 rounded-2xl bg-white border outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60 ${
+                      signUpFieldErrors.email
+                        ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/20'
+                        : 'border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20'
+                    }`}
+                  />
+                  {signUpFieldErrors.email && (
+                    <p className="text-[11.5px] font-medium text-red-600 pl-1">
+                      {signUpFieldErrors.email}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="pv-signup-password"
+                    className="block text-xs font-semibold text-slate-700 pl-1"
+                  >
+                    Password <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="pv-signup-password"
+                      type={showSignUpPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="At least 6 characters"
+                      value={signUpPassword}
+                      onChange={(e) => {
+                        setSignUpPassword(e.target.value);
+                        setSignUpFieldErrors((prev) => ({ ...prev, password: undefined }));
+                      }}
+                      disabled={isBusy}
+                      className={`w-full h-12 pl-4 pr-12 rounded-2xl bg-white border outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60 ${
+                        signUpFieldErrors.password
+                          ? 'border-red-400 focus:border-red-500 focus:ring-2 focus:ring-red-500/20'
+                          : 'border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSignUpPassword((prev) => !prev)}
+                      aria-label={showSignUpPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 transition-colors"
+                    >
+                      {showSignUpPassword ? (
+                        <EyeOff className="w-[18px] h-[18px]" />
+                      ) : (
+                        <Eye className="w-[18px] h-[18px]" />
+                      )}
+                    </button>
+                  </div>
+                  {signUpFieldErrors.password && (
+                    <p className="text-[11.5px] font-medium text-red-600 pl-1">
+                      {signUpFieldErrors.password}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="w-full h-12 mt-1 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold text-[15px] shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-65"
+                >
+                  {emailLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{emailLoading ? 'Creating account...' : 'Create account'}</span>
+                </button>
+              </form>
+
+              <div className="flex items-center gap-3 py-0.5" aria-hidden="true">
+                <div className="flex-1 h-px bg-slate-200" />
+                <span className="text-xs font-medium text-slate-400">or</span>
+                <div className="flex-1 h-px bg-slate-200" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleContinueWithGoogle()}
+                disabled={isBusy}
+                className="w-full h-12 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-[14.5px] shadow-xs transition-colors flex items-center justify-center gap-3 disabled:opacity-65"
+              >
+                {googleLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
+                ) : (
+                  <GoogleMark className="w-5 h-5 shrink-0" />
+                )}
+                <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+              </button>
+
+              <p className="text-center text-[13.5px] text-slate-600 pt-1">
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchView('login')}
+                  className="font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline transition-colors"
+                >
+                  Log in
+                </button>
+              </p>
+            </>
+          )}
+
+          {view === 'accounts' && (
+            <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <span className="text-xs font-semibold text-slate-600">Saved on this device</span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>Private</span>
                 </span>
               </div>
 
-              <div className="px-5 pt-4 pb-3 text-center">
-                <h2
-                  id="signin-modal-title"
-                  className="text-lg font-bold tracking-tight text-[#1F1F1F] dark:text-white"
-                >
-                  Choose an account
-                </h2>
-                <p className="text-xs text-[#5F6368] dark:text-slate-400 mt-0.5">
-                  to continue to{' '}
-                  <span className="font-semibold text-[#1A73E8] dark:text-[#00D2FF]">PlayVibe</span>
-                </p>
-              </div>
-
-              <div className="divide-y divide-[#E5E7EB] dark:divide-white/10 border-t border-[#E5E7EB] dark:border-white/10">
+              <div className="divide-y divide-slate-100">
                 {safeSavedAccounts.map((acc) => {
                   const isActive = currentUser?.id === acc.id;
                   return (
@@ -431,32 +794,29 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                         onSelectAccount(acc);
                         onClose();
                       }}
-                      className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left bg-[#FFFFFF] dark:bg-transparent hover:bg-[#F8FAFC] dark:hover:bg-white/5 transition-colors"
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
                     >
-                      <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
                         <SmartImage
                           src={acc.avatar}
                           alt={acc.name}
-                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#E5E7EB] dark:border-white/15 bg-white"
+                          className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200 bg-white"
                         />
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-[#1F1F1F] dark:text-white truncate flex items-center gap-1">
+                          <p className="text-sm font-semibold text-[#0F172A] truncate flex items-center gap-1">
                             <span className="truncate">{acc.name}</span>
-                            {acc.verified && <BadgeCheck className="w-3.5 h-3.5 text-[#1A73E8] dark:text-[#00D2FF] shrink-0" />}
-                          </p>
-                          <p className="text-xs text-[#5F6368] dark:text-slate-400 truncate flex items-center gap-1">
-                            <span>@{acc.handle}</span>
-                            {acc.email && (
-                              <>
-                                <span>·</span>
-                                <span className="truncate">{maskEmail(acc.email)}</span>
-                              </>
+                            {acc.verified && (
+                              <BadgeCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                             )}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate">
+                            @{acc.handle}
+                            {acc.email ? ` · ${maskEmail(acc.email)}` : ''}
                           </p>
                         </div>
                       </div>
                       {isActive && (
-                        <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-[#00D2FF]/15 border border-blue-200 dark:border-[#00D2FF]/40 text-[10px] font-bold text-[#1A73E8] dark:text-[#00D2FF] shrink-0">
+                        <span className="text-[11px] font-bold text-[#2563EB] shrink-0">
                           Active
                         </span>
                       )}
@@ -467,36 +827,20 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setError('');
-                    setStep('main');
+                    switchView('login');
                     void handleContinueWithGoogle();
                   }}
-                  className="w-full px-5 py-3.5 flex items-center gap-3.5 text-left bg-[#FFFFFF] dark:bg-transparent hover:bg-[#F8FAFC] dark:hover:bg-white/5 transition-colors"
+                  className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50 transition-colors"
                 >
-                  <span className="w-9 h-9 rounded-full bg-[#F1F3F4] dark:bg-white/10 flex items-center justify-center text-[#5F6368] dark:text-slate-300 shrink-0">
+                  <span className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 shrink-0">
                     <UserPlus className="w-4 h-4" />
                   </span>
-                  <span className="text-sm font-medium text-[#1F1F1F] dark:text-white">
-                    Sign in with another Google Account
+                  <span className="text-sm font-medium text-[#0F172A]">
+                    Sign in with another Google account
                   </span>
                 </button>
               </div>
             </div>
-          )}
-
-          {currentUser && (
-            <button
-              type="button"
-              onClick={() => {
-                disableGoogleAutoSelect();
-                onSignOut();
-                onClose();
-              }}
-              className="w-full h-11 rounded-xl bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100 dark:hover:bg-rose-500/25 border border-rose-200 dark:border-rose-500/30 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center justify-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out</span>
-            </button>
           )}
         </div>
       </div>

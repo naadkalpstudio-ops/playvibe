@@ -4095,6 +4095,7 @@ export default function App() {
           setUser(null);
           reloadScopedUserState(undefined);
         }}
+        onToast={showAppToast}
       />
 
       <UploadModal

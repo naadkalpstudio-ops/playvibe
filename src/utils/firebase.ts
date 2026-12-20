@@ -2,15 +2,19 @@ import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
   browserLocalPersistence,
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   setPersistence,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -775,6 +779,40 @@ export async function signInWithGoogleAccountPicker(options?: {
     }
     throw err;
   }
+}
+
+// ---- Email & Password Auth (browserLocalPersistence) ----
+export async function signInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<FirebaseUser> {
+  clearExplicitSignOutFlag();
+  await ensureBrowserLocalPersistence();
+  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return credential.user;
+}
+
+export async function signUpWithEmailPassword(
+  fullName: string,
+  email: string,
+  password: string
+): Promise<FirebaseUser> {
+  clearExplicitSignOutFlag();
+  await ensureBrowserLocalPersistence();
+  const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const cleanName = fullName.trim();
+  if (cleanName) {
+    try {
+      await updateProfile(credential.user, { displayName: cleanName });
+    } catch {
+      // non-fatal; Firestore profile still saves fullName
+    }
+  }
+  return credential.user;
+}
+
+export async function sendAccountPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
