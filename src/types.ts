@@ -228,6 +228,7 @@ export interface UserSession {
   name: string;
   handle: string;
   email?: string;
+  mobile?: string;
   businessEmail?: string;
   avatar: string;
   bannerUrl?: string;

@@ -767,7 +767,10 @@ export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
   return auth.currentUser?.uid || null;
 }
 
-export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
+export async function consumeGoogleRedirectResultDetailed(): Promise<{
+  user: FirebaseUser | null;
+  errorMessage: string | null;
+}> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const res = await Promise.race([
@@ -783,17 +786,28 @@ export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null
     }
     const user = res && typeof res === 'object' && 'user' in res ? res.user || null : null;
     if (user) clearExplicitSignOutFlag();
-    return user;
-  } catch {
+    return { user, errorMessage: null };
+  } catch (err: unknown) {
     try {
       sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
     } catch {
       // ignore
     }
-    return null;
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code)
+        : 'auth/redirect-error';
+    const message =
+      err instanceof Error ? err.message : String(err || 'Google redirect sign-in failed.');
+    return { user: null, errorMessage: `${code}: ${message}` };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null> {
+  const { user } = await consumeGoogleRedirectResultDetailed();
+  return user;
 }
 
 export async function signOutFirebase(): Promise<void> {
@@ -2232,6 +2246,7 @@ export async function saveMonetizationInterestSDK(
 }
 
 export interface RegisteredUserPayload {
+  id?: string;
   name: string;
   mobile: string;
   email: string;
@@ -2241,10 +2256,8 @@ export interface RegisteredUserPayload {
 export async function saveRegisteredUserProfileSDK(
   payload: RegisteredUserPayload
 ): Promise<'firestore' | 'local'> {
-  const current = auth.currentUser;
-  if (!current?.uid) return 'local';
-
-  const safeId = toValidFirestoreId(current.uid, 'user');
+  const currentUid = auth.currentUser?.uid || payload.id || '';
+  const safeId = toValidFirestoreId(currentUid, 'user');
   const safeName = clampString(payload.name, 120, 'PlayVibe User');
   const safeMobile = clampString(payload.mobile.replace(/\D/g, ''), 20, '');
   const safeEmail = clampString(payload.email.toLowerCase(), 254, '');
@@ -2253,37 +2266,26 @@ export async function saveRegisteredUserProfileSDK(
 
   try {
     const userDocRef = doc(db, 'users', safeId);
-    const snap = await withTimeout(getDoc(userDocRef), 4000, null);
-    if (snap && snap.exists()) {
-      await updateDoc(userDocRef, {
+    await setDoc(
+      userDocRef,
+      {
+        id: safeId,
+        uid: safeId,
         name: safeName,
+        handle: safeHandle,
         mobile: safeMobile,
         email: safeEmail,
+        avatar: clampString(auth.currentUser?.photoURL, 2048, ''),
+        verified: false,
+        vibeCount: 0,
         createdAt: payload.createdAt,
         updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(
-        userDocRef,
-        {
-          id: safeId,
-          uid: safeId,
-          name: safeName,
-          handle: safeHandle,
-          mobile: safeMobile,
-          email: safeEmail,
-          avatar: clampString(current.photoURL, 2048, ''),
-          verified: false,
-          vibeCount: 0,
-          createdAt: payload.createdAt,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
+      },
+      { merge: true }
+    );
     return 'firestore';
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${safeId}`, true);
+  } catch {
+    // If Firestore denies unauthenticated write, keep the user logged in locally via localStorage.
     return 'local';
   }
 }

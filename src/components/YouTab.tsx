@@ -445,6 +445,11 @@ export const YouTab: React.FC<YouTabProps> = ({
                     <span className="truncate">{maskEmail(user.email)}</span>
                   </p>
                 )}
+                {user.mobile && (
+                  <p className="text-[11px] font-mono-tabular text-[#64748B] dark:text-slate-400 truncate">
+                    {user.mobile}
+                  </p>
+                )}
               </div>
             </button>
 

@@ -70,13 +70,16 @@ import {
   SleepTimerSelection,
   UserSession,
 } from '../types';
+import { GoogleAuthProvider, signInWithPopup, signInWithRedirect } from 'firebase/auth';
 import {
+  auth,
   CreatorMonetizationStats,
   fetchCreatorMonetizationStatsSDK,
   saveMonetizationInterestSDK,
   saveRegisteredUserProfileSDK,
+  syncUserProfileToCloud,
 } from '../utils/firebase';
-import { BrandLogo } from './BrandLogo';
+import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
 import { SmartImage } from './SmartImage';
 import { YouSection } from './YouTab';
@@ -112,6 +115,9 @@ interface MenuDrawerProps {
   onClose: () => void;
   onSignIn: () => void;
   onGoogleSignIn?: () => Promise<void> | void;
+  externalAuthError?: string | null;
+  onClearExternalAuthError?: () => void;
+  onAuthSuccess?: (session: UserSession) => void;
   onOpenAccountSwitcher: () => void;
   onSignOut: () => void;
   onOpenChannelEdit: () => void;
@@ -382,7 +388,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   onOpenMyChannel,
   onClose,
   onSignIn,
-  onGoogleSignIn,
+  onGoogleSignIn: _onGoogleSignIn,
+  externalAuthError = null,
+  onClearExternalAuthError,
+  onAuthSuccess,
   onOpenAccountSwitcher,
   onSignOut,
   onOpenChannelEdit: _onOpenChannelEdit,
@@ -442,6 +451,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     email?: string;
   }>({});
   const [regSubmitting, setRegSubmitting] = useState(false);
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [googleAuthErrMsg, setGoogleAuthErrMsg] = useState('');
+
+  const displayedAuthError = googleAuthErrMsg || externalAuthError || '';
 
   const [monetizationStats, setMonetizationStats] = useState<CreatorMonetizationStats>({
     subscribers: 0,
@@ -630,6 +643,112 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     onToast?.('PlayVibe Studio reset to Upcoming');
   };
 
+  const handleDirectGoogleSignIn = async () => {
+    setGoogleAuthErrMsg('');
+    onClearExternalAuthError?.();
+    setGoogleSigningIn(true);
+
+    const googleProvider = new GoogleAuthProvider();
+    googleProvider.addScope('email');
+    googleProvider.addScope('profile');
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+    const redirectGuardKey = 'playvibe_google_redirect_attempted';
+
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      try {
+        sessionStorage.removeItem(redirectGuardKey);
+      } catch {
+        // ignore
+      }
+      const fbUser = result.user;
+      const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
+      const cleanName =
+        fbUser.displayName?.trim() ||
+        (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+      const rawHandle =
+        cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const session: UserSession = {
+        id: fbUser.uid,
+        name: cleanName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: cleanEmail,
+        avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+        channelBio: `Official PlayVibe channel for ${cleanName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(session));
+      } catch {
+        // ignore
+      }
+      void syncUserProfileToCloud(session).catch(() => {});
+      onAuthSuccess?.(session);
+      setGoogleSigningIn(false);
+      onClose();
+      onToast?.(`Signed in as ${cleanName} ✓`);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : 'auth/unknown';
+      const message =
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: string }).message)
+          : String(err || 'Google Sign-In failed.');
+
+      const shouldRedirect =
+        code === 'auth/popup-blocked' ||
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request';
+
+      let isTopWindow = false;
+      try {
+        isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+      } catch {
+        isTopWindow = false;
+      }
+
+      let alreadyTriedRedirect = false;
+      try {
+        alreadyTriedRedirect = sessionStorage.getItem(redirectGuardKey) === '1';
+      } catch {
+        alreadyTriedRedirect = false;
+      }
+
+      if (shouldRedirect && isTopWindow && !alreadyTriedRedirect) {
+        try {
+          sessionStorage.setItem(redirectGuardKey, '1');
+        } catch {
+          // ignore
+        }
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: unknown) {
+          const rCode =
+            typeof redirectErr === 'object' && redirectErr !== null && 'code' in redirectErr
+              ? String((redirectErr as { code?: string }).code)
+              : 'auth/redirect-failed';
+          const rMsg =
+            typeof redirectErr === 'object' && redirectErr !== null && 'message' in redirectErr
+              ? String((redirectErr as { message?: string }).message)
+              : String(redirectErr);
+          setGoogleAuthErrMsg(`${rCode}: ${rMsg}`);
+          setGoogleSigningIn(false);
+          return;
+        }
+      }
+
+      setGoogleAuthErrMsg(`${code}: ${message}`);
+      setGoogleSigningIn(false);
+    }
+  };
+
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = regName.trim();
@@ -659,25 +778,53 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setRegErrors({});
     setRegSubmitting(true);
 
-    const payload = {
+    const createdAt = new Date().toISOString();
+    const cleanEmailLower = cleanEmail.toLowerCase();
+    const stableId = auth.currentUser?.uid || `local-${Date.now()}`;
+    const rawHandle =
+      cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+      `creator${Math.floor(100 + Math.random() * 899)}`;
+    const newSession: UserSession = {
+      id: stableId,
       name: cleanName,
+      handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
       mobile: cleanMobile,
-      email: cleanEmail.toLowerCase(),
-      createdAt: new Date().toISOString(),
+      email: cleanEmailLower,
+      avatar: auth.currentUser?.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
+      channelBio: `Official PlayVibe channel for ${cleanName}.`,
+      verified: false,
+      vibeCount: 0,
+      signedInAt: createdAt,
     };
 
     try {
-      const existingRaw = localStorage.getItem('playvibe_registered_profile');
-      const prev = existingRaw ? JSON.parse(existingRaw) : null;
+      localStorage.setItem('playvibe_user', JSON.stringify(newSession));
       localStorage.setItem(
         'playvibe_registered_profile',
-        JSON.stringify({ ...(prev && typeof prev === 'object' ? prev : {}), ...payload })
+        JSON.stringify({
+          name: cleanName,
+          mobile: cleanMobile,
+          email: cleanEmailLower,
+          createdAt,
+        })
       );
     } catch {
       // ignore storage quota errors
     }
 
-    await saveRegisteredUserProfileSDK(payload);
+    onAuthSuccess?.(newSession);
+
+    try {
+      await saveRegisteredUserProfileSDK({
+        id: stableId,
+        name: cleanName,
+        mobile: cleanMobile,
+        email: cleanEmailLower,
+        createdAt,
+      });
+    } catch {
+      // keep user logged in locally via localStorage — never block
+    }
 
     setRegSubmitting(false);
     setRegisterModalOpen(false);
@@ -685,7 +832,9 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setRegMobile('');
     setRegEmail('');
     setRegErrors({});
-    onToast?.(`Registration complete! Welcome, ${cleanName}.`);
+    setGoogleAuthErrMsg('');
+    onClearExternalAuthError?.();
+    onToast?.('Registration Successful!');
   };
 
   const handleToggleMonetizationInterest = async () => {
@@ -1054,14 +1203,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     {!user && (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (onGoogleSignIn) {
-                            void onGoogleSignIn();
-                          } else {
-                            onClose();
-                            onSignIn();
-                          }
-                        }}
+                        onClick={() => void handleDirectGoogleSignIn()}
                         className="w-full h-10 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                       >
                         <span>Sign in with Google to sync channel stats</span>
@@ -2425,6 +2567,11 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                       {user.email}
                     </p>
                   ) : null}
+                  {user.mobile ? (
+                    <p className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400 truncate">
+                      {user.mobile}
+                    </p>
+                  ) : null}
                   <p className="text-[11px] font-semibold text-[#0284C7] dark:text-[#00D2FF] truncate">
                     @{user.handle}
                   </p>
@@ -2452,17 +2599,19 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                 </p>
               </div>
               <div className="flex flex-col gap-1.5">
+                {displayedAuthError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-red-500/15 border border-red-500/50 px-3 py-2 text-[11px] font-semibold text-red-600 dark:text-red-300 break-words leading-snug"
+                  >
+                    {displayedAuthError}
+                  </div>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (onGoogleSignIn) {
-                      void onGoogleSignIn();
-                    } else {
-                      onClose();
-                      onSignIn();
-                    }
-                  }}
-                  className="w-full h-10 px-3 rounded-xl bg-[#0F0F0F] dark:bg-white text-white dark:text-[#0B0C10] text-xs font-extrabold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm"
+                  disabled={googleSigningIn}
+                  onClick={() => void handleDirectGoogleSignIn()}
+                  className="w-full h-10 px-3 rounded-xl bg-[#0F0F0F] dark:bg-white text-white dark:text-[#0B0C10] text-xs font-extrabold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm disabled:opacity-60"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -2482,7 +2631,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                       d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                     />
                   </svg>
-                  <span>Continue with Google</span>
+                  <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
                 </button>
                 <button
                   type="button"

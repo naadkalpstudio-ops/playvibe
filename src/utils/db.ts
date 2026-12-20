@@ -771,6 +771,8 @@ function normalizeUserRecord(parsed: unknown): UserSession | null {
   const raw = parsed as Record<string, unknown>;
   const cleanEmail =
     typeof raw.email === 'string' && raw.email.trim() ? raw.email.trim().toLowerCase() : undefined;
+  const cleanMobile =
+    typeof raw.mobile === 'string' && raw.mobile.trim() ? raw.mobile.trim() : undefined;
   const cleanBizEmail =
     typeof raw.businessEmail === 'string' && raw.businessEmail.trim()
       ? raw.businessEmail.trim()
@@ -779,6 +781,7 @@ function normalizeUserRecord(parsed: unknown): UserSession | null {
     id: String(raw.id),
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : String(raw.handle),
     handle: String(raw.handle),
+    mobile: cleanMobile,
     email: cleanEmail,
     businessEmail: cleanBizEmail,
     avatar: typeof raw.avatar === 'string' ? raw.avatar : '',

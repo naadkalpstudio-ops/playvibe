@@ -108,7 +108,7 @@ import {
   auth,
   CharacterItem,
   CloudPublicUser,
-  consumeGoogleRedirectResult,
+  consumeGoogleRedirectResultDetailed,
   deleteCloudPostSDK,
   deleteCloudVideoSDK,
   ensureFirebaseAuthForPublish,
@@ -715,6 +715,7 @@ export default function App() {
   const [liveStudioUrl, setLiveStudioUrl] = useState<string>(() => loadVibeTubeStudioUrl());
   const [editingVideoTarget, setEditingVideoTarget] = useState<VideoItem | null>(null);
   const [appToast, setAppToast] = useState('');
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
   const [appToastUndo, setAppToastUndo] = useState<{ label?: string; onUndo: () => void } | null>(
     null
   );
@@ -2851,8 +2852,14 @@ export default function App() {
       if (fbUser && !fbUser.isAnonymous) syncFbUser(fbUser, false, false);
     });
 
-    void consumeGoogleRedirectResult().then((fbUser) => {
-      if (!active || !fbUser) return;
+    void consumeGoogleRedirectResultDetailed().then(({ user: fbUser, errorMessage }) => {
+      if (!active) return;
+      if (errorMessage) {
+        setGoogleAuthError(errorMessage);
+        return;
+      }
+      if (!fbUser) return;
+      setGoogleAuthError(null);
       syncFbUser(fbUser, true, true);
     });
 
@@ -3291,7 +3298,13 @@ export default function App() {
 
       <LaunchSplash visible={showSplash} exiting={splashExiting} />
       {appToast && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[10000] px-4 py-2 rounded-full bg-[#0F0F0F] dark:bg-[#12131A] border border-white/15 dark:border-[#00D2FF]/50 text-xs font-bold text-white shadow-xl flex items-center gap-2.5 max-w-[92vw]">
+        <div
+          className={`fixed top-14 left-1/2 -translate-x-1/2 z-[10000] px-4 py-2 rounded-full border text-xs font-bold text-white shadow-xl flex items-center gap-2.5 max-w-[92vw] ${
+            /registration successful/i.test(appToast)
+              ? 'bg-emerald-600 border-emerald-300/70'
+              : 'bg-[#0F0F0F] dark:bg-[#12131A] border-white/15 dark:border-[#00D2FF]/50'
+          }`}
+        >
           <span className="truncate">{appToast}</span>
           {appToastUndo && (
             <button
@@ -4240,6 +4253,24 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         onSignIn={() => setSignInModal({ open: true })}
         onGoogleSignIn={handleGoogleSignIn}
+        externalAuthError={googleAuthError}
+        onClearExternalAuthError={() => setGoogleAuthError(null)}
+        onAuthSuccess={(session) => {
+          setGoogleAuthError(null);
+          saveUser(session);
+          setUser(session);
+          setSavedAccounts((prev) => {
+            const list = safeArray(prev).filter(
+              (a) =>
+                a.id !== session.id &&
+                !(session.email && a.email && a.email.toLowerCase() === session.email.toLowerCase())
+            );
+            const next = [session, ...list].slice(0, 8);
+            saveSavedAccounts(next);
+            return next;
+          });
+          reloadScopedUserState(session.id);
+        }}
         onOpenAccountSwitcher={() => setSignInModal({ open: true })}
         onSignOut={() => {
           void signOutFirebase();
