@@ -530,9 +530,9 @@ export const YouTab: React.FC<YouTabProps> = ({
               <button
                 type="button"
                 onClick={() => (onSignIn ? onSignIn() : onOpenMenu())}
-                className="h-10 px-3.5 rounded-xl bg-slate-100 dark:bg-white/10 border border-[#E2E8F0] dark:border-white/15 text-xs font-bold text-[#0F172A] dark:text-slate-200 hover:border-[#00D2FF]"
+                className="h-10 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-extrabold text-white transition-colors shadow-sm"
               >
-                Other Sign-In Options
+                Sign In
               </button>
             </div>
           </div>

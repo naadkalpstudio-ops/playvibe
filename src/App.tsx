@@ -3458,6 +3458,7 @@ export default function App() {
             onUpdateThumbnail={handleUpdateThumbnail}
             onEditVideo={(vid) => setEditingVideoTarget(vid)}
             onRemixVideo={(prefillAudio, duetWith, duetVideoUrl) => {
+              if (!requireSignIn('upload a video')) return;
               setIsMiniPlayer(true);
               setUploadState({ open: true, mode: 'short', prefillAudio, duetWith, duetVideoUrl });
             }}
@@ -3750,9 +3751,10 @@ export default function App() {
                 };
               });
             }}
-            onCreateShort={(prefillAudio, duetWith, duetVideoUrl) =>
-              setUploadState({ open: true, mode: 'short', prefillAudio, duetWith, duetVideoUrl })
-            }
+            onCreateShort={(prefillAudio, duetWith, duetVideoUrl) => {
+              if (!requireSignIn('upload a video')) return;
+              setUploadState({ open: true, mode: 'short', prefillAudio, duetWith, duetVideoUrl });
+            }}
             onOpenChannel={openCreatorChannel}
             onOpenChannelQR={(ch) => openChannelPass(ch)}
             onEditVibe={(vid) => setEditingVideoTarget(vid)}

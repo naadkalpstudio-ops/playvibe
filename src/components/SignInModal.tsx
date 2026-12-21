@@ -369,77 +369,75 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[96] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[96] w-full h-full min-h-[100dvh] overflow-y-auto overscroll-contain bg-gradient-to-b from-[#DBEAFE] via-[#EFF6FF] via-[34%] to-[#FFFFFF] text-[#0F172A] flex flex-col"
       role="dialog"
       aria-modal="true"
       aria-labelledby="signin-modal-title"
-      onClick={onClose}
     >
-      <div
-        className="w-full sm:max-w-[420px] max-h-[94vh] rounded-t-[28px] sm:rounded-[28px] bg-[#FFFFFF] text-[#0F172A] border border-slate-200/80 shadow-2xl flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top soft light-blue gradient header fading to white */}
-        <div className="relative bg-gradient-to-b from-[#DBEAFE] via-[#EFF6FF] to-[#FFFFFF] px-6 pt-3 pb-4 shrink-0">
-          <div className="flex items-center justify-between min-h-[44px]">
-            <div className="w-11 flex items-center justify-start">
-              {view !== 'login' && (
-                <button
-                  type="button"
-                  onClick={() => switchView('login')}
-                  className="min-h-[44px] min-w-[44px] -ml-2 rounded-full flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-blue-950/5 transition-colors"
-                  aria-label="Back to login"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-              )}
-            </div>
+      {/* Top minimal navigation bar inside the light-blue gradient */}
+      <div className="w-full max-w-[460px] mx-auto px-4 pt-3 pb-1 flex items-center justify-between shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (view !== 'login') {
+              switchView('login');
+            } else {
+              onClose();
+            }
+          }}
+          className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-slate-600 hover:text-[#0F172A] hover:bg-blue-950/5 transition-colors"
+          aria-label={view !== 'login' ? 'Back to login' : 'Back to PlayVibe'}
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
 
-            <div className="flex items-center justify-center gap-2 select-none">
-              <BrandLogoSVG className="w-9 h-9" />
-              <span className="font-display font-extrabold tracking-tight leading-none text-[21px] text-[#0F172A] whitespace-nowrap">
-                Play<span className="pv-gradient-text">Vibe</span>
-              </span>
-            </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-blue-950/5 transition-colors"
+          aria-label="Close sign in page"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[44px] min-w-[44px] -mr-2 rounded-full flex items-center justify-center text-slate-500 hover:text-[#0F172A] hover:bg-blue-950/5 transition-colors"
-              aria-label="Close sign in dialog"
-            >
-              <X className="w-5 h-5" />
-            </button>
+      {/* Full-screen centered login content */}
+      <main className="w-full max-w-[420px] mx-auto px-6 pb-10 pt-2 flex-1 flex flex-col justify-center">
+        {/* Top Section: Centered PlayVibe logo, Heading & Subtitle */}
+        <div className="text-center mb-7">
+          <div className="inline-flex items-center justify-center gap-2.5 select-none mb-5">
+            <BrandLogoSVG className="w-11 h-11" />
+            <span className="font-display font-extrabold tracking-tight leading-none text-[26px] text-[#0F172A] whitespace-nowrap">
+              Play<span className="pv-gradient-text">Vibe</span>
+            </span>
           </div>
 
-          <div className="text-center mt-3">
-            <h2
-              id="signin-modal-title"
-              className="font-display text-[26px] font-extrabold tracking-tight leading-tight text-[#0F172A]"
-            >
-              {view === 'login'
-                ? 'Welcome back'
-                : view === 'signup'
-                ? 'Create your account'
-                : 'Choose an account'}
-            </h2>
-            <p className="text-[13.5px] text-slate-600 mt-1.5 leading-snug">
-              {view === 'login'
-                ? reason
-                  ? `Sign in to continue to ${reason}.`
-                  : 'Sign in to continue watching and uploading.'
-                : view === 'signup'
-                ? 'Join PlayVibe to start watching and uploading.'
-                : 'Switch between your saved PlayVibe accounts.'}
-            </p>
-          </div>
+          <h1
+            id="signin-modal-title"
+            className="font-display text-[30px] sm:text-[32px] font-extrabold tracking-tight leading-tight text-[#0F172A]"
+          >
+            {view === 'login'
+              ? 'Welcome back'
+              : view === 'signup'
+              ? 'Create your account'
+              : 'Choose an account'}
+          </h1>
+          <p className="text-[14.5px] text-slate-600 mt-2 leading-snug">
+            {view === 'login'
+              ? reason
+                ? `Sign in to continue to ${reason}.`
+                : 'Sign in to continue watching and uploading.'
+              : view === 'signup'
+              ? 'Join PlayVibe to start watching and uploading.'
+              : 'Switch between your saved PlayVibe accounts.'}
+          </p>
         </div>
 
-        {/* Scrollable white body */}
-        <div className="overflow-y-auto px-6 pb-6 pt-1 space-y-4 bg-[#FFFFFF]">
+        {/* Form & Actions */}
+        <div className="space-y-4">
           {/* Active account banner if already logged in */}
           {currentUser && view === 'login' && (
-            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 flex items-center justify-between gap-2.5">
+            <div className="rounded-2xl bg-white/90 border border-slate-200 p-3 flex items-center justify-between gap-2.5 shadow-xs">
               <div className="flex items-center gap-2.5 min-w-0">
                 <SmartImage
                   src={currentUser.avatar}
@@ -853,7 +851,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 };
