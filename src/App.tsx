@@ -112,19 +112,16 @@ import {
   deleteCloudPostSDK,
   deleteCloudVideoSDK,
   ensureFirebaseAuthForPublish,
-  ensureGoogleIdentityScript,
   fetchCloudCharactersOnceSDK,
   fetchCloudCommentsOnceSDK,
   fetchCloudPublicPostsOnceSDK,
   fetchCloudUsersOnceSDK,
   fetchPublicVideosOnceSDK,
   getVideoSortTimestamp,
-  GOOGLE_WEB_CLIENT_ID,
   isRemoteHostedMediaUrl,
   pushCloudCommentSDK,
   pushCloudPostSDK,
   pushCloudVideoSDK,
-  signInWithGoogleAccessToken,
   signInWithGoogleAccountPicker,
   signOutFirebase,
   subscribeCloudPublicVideos,
@@ -2688,6 +2685,7 @@ export default function App() {
     });
     saveUser(newAcc);
     setUser(newAcc);
+    setGoogleAuthError(null);
     reloadScopedUserState(newAcc.id);
     showAppToast(`Signed in as ${newAcc.name} ✓`);
   };
@@ -3114,15 +3112,10 @@ export default function App() {
   const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const handleGoogleSignIn = async () => {
-    const clientId = (
-      ownerAds.googleOAuthClientId ||
-      GOOGLE_WEB_CLIENT_ID ||
-      DEFAULT_GOOGLE_OAUTH_CLIENT_ID
-    ).trim();
+    setGoogleAuthError(null);
 
     const completeProfile = (profile: {
       uid?: string;
-      sub?: string;
       email?: string;
       name?: string;
       picture?: string;
@@ -3131,7 +3124,7 @@ export default function App() {
       const cleanName =
         profile.name?.trim() ||
         (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-      const stableId = profile.uid || (profile.sub ? `google-${profile.sub}` : `google-${Date.now()}`);
+      const stableId = profile.uid || `google-${Date.now()}`;
       const existing = safeArray(savedAccounts).find(
         (a) =>
           a.id === stableId ||
@@ -3160,123 +3153,48 @@ export default function App() {
             vibeCount: 0,
             signedInAt: new Date().toISOString(),
           };
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(session));
+      } catch {
+        // ignore storage quota errors
+      }
       void syncUserProfileToCloud(session).catch(() => {});
       handleAddAccount(session);
       setMenuOpen(false);
       return session;
     };
 
-    const runPopupSignIn = async () => {
-      try {
-        const fbUser = await signInWithGoogleAccountPicker();
-        if (fbUser) {
-          completeProfile({
-            uid: fbUser.uid,
-            email: fbUser.email || undefined,
-            name: fbUser.displayName || undefined,
-            picture: fbUser.photoURL || undefined,
-          });
-        }
-      } catch (err: unknown) {
-        const code =
-          typeof err === 'object' && err !== null && 'code' in err
-            ? String((err as { code?: string }).code)
-            : '';
-        const isPopupMobileErr =
-          code === 'auth/popup-closed-by-user' ||
-          code === 'auth/cancelled-popup-request' ||
-          code === 'auth/popup-blocked' ||
-          code === 'auth/operation-not-supported-in-this-environment';
-
-        if (code === 'auth/network-request-failed') {
-          showAppToast('Google Sign-In error (auth/network-request-failed). Check connection.');
-          return;
-        }
-        if (isPopupMobileErr) {
-          showAppToast(
-            code === 'auth/popup-blocked'
-              ? 'Popup blocked (auth/popup-blocked) — trying redirect sign-in.'
-              : `Google Sign-In interrupted (${code || 'auth/popup-error'}). Tap Continue with Google again.`
-          );
-        } else {
-          showAppToast(`Google Sign-In failed (${code || 'auth/unknown'}).`);
-        }
-        const oauthWin = window as unknown as {
-          google?: {
-            accounts?: {
-              oauth2?: {
-                initTokenClient: (cfg: {
-                  client_id: string;
-                  scope: string;
-                  callback: (res: { access_token?: string; error?: string }) => void;
-                  error_callback?: () => void;
-                }) => { requestAccessToken: (override?: { prompt?: string }) => void };
-              };
-            };
-          };
-        };
-        if (clientId && !oauthWin.google?.accounts?.oauth2) {
-          await ensureGoogleIdentityScript(2500);
-        }
-        if (clientId && oauthWin.google?.accounts?.oauth2) {
-          try {
-            const tokenClient = oauthWin.google.accounts.oauth2.initTokenClient({
-              client_id: clientId,
-              scope: 'openid email profile',
-              callback: (tokenResp) => {
-                if (!tokenResp.access_token || tokenResp.error) {
-                  setMenuOpen(false);
-                  setSignInModal({ open: true });
-                  return;
-                }
-                const accessToken = tokenResp.access_token;
-                void Promise.all([
-                  signInWithGoogleAccessToken(accessToken),
-                  fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                    headers: { Authorization: `Bearer ${accessToken}` },
-                  }).then((res) => (res.ok ? res.json() : {})),
-                ])
-                  .then(
-                    ([fbUser, info]: [
-                      Awaited<ReturnType<typeof signInWithGoogleAccessToken>>,
-                      { sub?: string; email?: string; name?: string; picture?: string }
-                    ]) => {
-                      const cleanEmail = (fbUser?.email || info.email || '').toLowerCase() || undefined;
-                      const cleanName =
-                        fbUser?.displayName ||
-                        info.name ||
-                        (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-                      completeProfile({
-                        uid: fbUser?.uid,
-                        sub: info.sub,
-                        email: cleanEmail,
-                        name: cleanName,
-                        picture: fbUser?.photoURL || info.picture,
-                      });
-                    }
-                  )
-                  .catch(() => {
-                    setMenuOpen(false);
-                    setSignInModal({ open: true });
-                  });
-              },
-              error_callback: () => {
-                setMenuOpen(false);
-                setSignInModal({ open: true });
-              },
-            });
-            tokenClient.requestAccessToken({ prompt: 'select_account' });
-            return;
-          } catch {
-            // fall through to sign-in modal
-          }
-        }
-        setMenuOpen(false);
-        setSignInModal({ open: true });
+    try {
+      const fbUser = await signInWithGoogleAccountPicker();
+      if (fbUser) {
+        completeProfile({
+          uid: fbUser.uid,
+          email: fbUser.email || undefined,
+          name: fbUser.displayName || undefined,
+          picture: fbUser.photoURL || undefined,
+        });
       }
-    };
-
-    await runPopupSignIn();
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : 'auth/unknown';
+      const rawMsg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+      const fullErr =
+        code === 'auth/unauthorized-domain'
+          ? `${code}: This domain is not authorized in Firebase Authentication settings.`
+          : code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
+          ? `${code}: Google sign-in was cancelled. Tap "Continue with Google" to try again.`
+          : code === 'auth/popup-blocked'
+          ? `${code}: Popup blocked by browser. Please allow popups and try again.`
+          : code === 'auth/network-request-failed'
+          ? `${code}: Network unavailable. Check your internet connection.`
+          : `${code}: ${rawMsg}`;
+      setGoogleAuthError(fullErr);
+      showAppToast(`Google Sign-In failed (${code})`);
+      setMenuOpen(false);
+      setSignInModal({ open: true });
+    }
   };
 
   return (
@@ -4086,7 +4004,12 @@ export default function App() {
         savedAccounts={savedAccounts}
         existingHandles={existingHandles}
         googleOAuthClientId={ownerAds.googleOAuthClientId || DEFAULT_GOOGLE_OAUTH_CLIENT_ID}
-        onClose={() => setSignInModal({ open: false })}
+        externalError={googleAuthError}
+        onClearExternalError={() => setGoogleAuthError(null)}
+        onClose={() => {
+          setSignInModal({ open: false });
+          setGoogleAuthError(null);
+        }}
         onSelectAccount={handleSelectAccount}
         onAddAccount={handleAddAccount}
         onSignOut={() => {

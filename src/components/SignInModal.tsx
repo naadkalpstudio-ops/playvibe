@@ -32,6 +32,8 @@ interface SignInModalProps {
   existingHandles: string[];
   googleOAuthClientId?: string;
   authLoading?: boolean;
+  externalError?: string | null;
+  onClearExternalError?: () => void;
   onClose: () => void;
   onSelectAccount: (user: UserSession) => void;
   onAddAccount: (user: UserSession) => void;
@@ -101,7 +103,7 @@ function formatFirebaseAuthError(err: unknown, fallback: string): string {
     case 'auth/network-request-failed':
       return `${code}: Network unavailable. Check your internet connection and try again.`;
     case 'auth/operation-not-allowed':
-      return `${code}: Email/Password sign-in is not enabled in Firebase Console yet.`;
+      return `${code}: Email/Password sign-in is disabled in Firebase Console (Authentication → Sign-in method → Email/Password). Use "Continue with Google" below for instant login.`;
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
       return `${code}: Google sign-in was cancelled. Tap "Continue with Google" to try again.`;
@@ -122,6 +124,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   currentUser,
   savedAccounts,
   existingHandles,
+  externalError,
+  onClearExternalError,
   onClose,
   onSelectAccount,
   onAddAccount,
@@ -220,11 +224,17 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 
   if (!open) return null;
 
+  const displayedError = error || externalError || '';
+  const clearAllErrors = () => {
+    if (error) setError('');
+    if (externalError) onClearExternalError?.();
+  };
+
   const isBusy = emailLoading || resetLoading || googleLoading;
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    clearAllErrors();
     setStatusMessage('');
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !EMAIL_RE.test(trimmedEmail)) {
@@ -256,7 +266,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   };
 
   const handleForgotPassword = async () => {
-    setError('');
+    clearAllErrors();
     setStatusMessage('');
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !EMAIL_RE.test(trimmedEmail)) {
@@ -282,7 +292,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 
   const handleSignUpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    clearAllErrors();
     setStatusMessage('');
     const cleanName = fullName.trim();
     const cleanEmail = signUpEmail.trim();
@@ -321,7 +331,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   };
 
   const handleContinueWithGoogle = async () => {
-    setError('');
+    clearAllErrors();
     setStatusMessage('');
     setGoogleLoading(true);
     try {
@@ -348,7 +358,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   };
 
   const switchView = (next: 'login' | 'signup' | 'accounts') => {
-    setError('');
+    clearAllErrors();
     setStatusMessage('');
     setSignUpFieldErrors({});
     if (next === 'signup' && email.trim() && !signUpEmail.trim()) {
@@ -471,12 +481,12 @@ export const SignInModal: React.FC<SignInModalProps> = ({
           )}
 
           {/* Error & Confirmation banners */}
-          {error && (
+          {displayedError && (
             <div
               role="alert"
               className="rounded-2xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-700 break-words leading-snug"
             >
-              {error}
+              {displayedError}
             </div>
           )}
 
@@ -508,7 +518,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
-                      if (error) setError('');
+                      clearAllErrors();
                     }}
                     disabled={isBusy}
                     className="w-full h-12 px-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60"
@@ -531,7 +541,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                       value={password}
                       onChange={(e) => {
                         setPassword(e.target.value);
-                        if (error) setError('');
+                        clearAllErrors();
                       }}
                       disabled={isBusy}
                       className="w-full h-12 pl-4 pr-12 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 outline-none text-[14.5px] text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60"
