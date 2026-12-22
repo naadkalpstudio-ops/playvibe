@@ -73,10 +73,9 @@ import {
   UserSession,
 } from '../types';
 import {
-  browserLocalPersistence,
+  ConfirmationResult,
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
-  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -84,11 +83,16 @@ import {
 } from 'firebase/auth';
 import {
   auth,
+  clearPhoneRecaptcha,
   CreatorMonetizationStats,
+  ensureBrowserLocalPersistence,
   fetchCreatorMonetizationStatsSDK,
   saveMonetizationInterestSDK,
   saveRegisteredUserProfileSDK,
+  sendPhoneOtp,
   syncUserProfileToCloud,
+  verifyPhoneOtp,
+  withRejectTimeout,
 } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
@@ -453,6 +457,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const [studioUrlError, setStudioUrlError] = useState('');
 
   const [authViewMode, setAuthViewMode] = useState<'login' | 'register'>('login');
+  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -467,6 +472,14 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     password?: string;
   }>({});
   const [regSubmitting, setRegSubmitting] = useState(false);
+  const [drawerPhone, setDrawerPhone] = useState('+91');
+  const [drawerOtp, setDrawerOtp] = useState('');
+  const [drawerOtpConfirmation, setDrawerOtpConfirmation] = useState<ConfirmationResult | null>(
+    null
+  );
+  const [drawerOtpSentTo, setDrawerOtpSentTo] = useState('');
+  const [drawerPhoneSubmitting, setDrawerPhoneSubmitting] = useState(false);
+  const [drawerPhoneStatus, setDrawerPhoneStatus] = useState('');
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [googleAuthErrMsg, setGoogleAuthErrMsg] = useState('');
 
@@ -478,6 +491,22 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       onClearExternalAuthError?.();
     }
   }, [user, googleAuthErrMsg, externalAuthError, onClearExternalAuthError]);
+
+  useEffect(() => {
+    if (!open || user) {
+      clearPhoneRecaptcha();
+      setDrawerOtpConfirmation(null);
+      setDrawerOtp('');
+      setDrawerPhoneStatus('');
+      setDrawerPhoneSubmitting(false);
+    }
+  }, [open, user]);
+
+  useEffect(() => {
+    return () => {
+      clearPhoneRecaptcha();
+    };
+  }, []);
 
   const [monetizationStats, setMonetizationStats] = useState<CreatorMonetizationStats>({
     subscribers: 0,
@@ -687,7 +716,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         // ignore
       }
       try {
-        await setPersistence(auth, browserLocalPersistence);
+        await ensureBrowserLocalPersistence();
         await signInWithRedirect(auth, googleProvider);
         return;
       } catch (redirectErr: unknown) {
@@ -707,7 +736,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     }
 
     try {
-      await setPersistence(auth, browserLocalPersistence);
+      await ensureBrowserLocalPersistence();
       const result = await signInWithPopup(auth, googleProvider);
       try {
         sessionStorage.removeItem(redirectGuardKey);
@@ -776,7 +805,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           // ignore
         }
         try {
-          await setPersistence(auth, browserLocalPersistence);
+          await ensureBrowserLocalPersistence();
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr: unknown) {
@@ -820,8 +849,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setLoginSubmitting(true);
 
     try {
-      await setPersistence(auth, browserLocalPersistence);
-      const cred = await signInWithEmailAndPassword(auth, cleanEmail, loginPassword);
+      await ensureBrowserLocalPersistence();
+      const cred = await withRejectTimeout(
+        signInWithEmailAndPassword(auth, cleanEmail, loginPassword),
+        15000,
+        'Login timed out after 15 seconds. Please check your connection and try again.'
+      );
       const fbUser = cred.user;
       const emailLower = (fbUser.email || cleanEmail).trim().toLowerCase();
       const displayName =
@@ -845,7 +878,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       } catch {
         // ignore storage quota errors
       }
-      void syncUserProfileToCloud(session).catch(() => {});
       onAuthSuccess?.(session);
       setLoginEmail('');
       setLoginPassword('');
@@ -854,6 +886,14 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       onClearExternalAuthError?.();
       onClose();
       onToast?.(`Signed in as ${displayName} ✓`);
+
+      void (async () => {
+        try {
+          await syncUserProfileToCloud(session);
+        } catch {
+          // non-fatal background sync
+        }
+      })();
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -899,10 +939,13 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setRegSubmitting(true);
 
     try {
-      await setPersistence(auth, browserLocalPersistence);
+      await ensureBrowserLocalPersistence();
       const cleanEmailLower = cleanEmail.toLowerCase();
-      const cred = await createUserWithEmailAndPassword(auth, cleanEmailLower, regPassword);
-      await updateProfile(cred.user, { displayName: cleanName });
+      const cred = await withRejectTimeout(
+        createUserWithEmailAndPassword(auth, cleanEmailLower, regPassword),
+        15000,
+        'Sign-up timed out after 15 seconds. Please check your connection and try again.'
+      );
 
       const createdAt = new Date().toISOString();
       const rawHandle =
@@ -920,20 +963,12 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         signedInAt: createdAt,
       };
 
+      // Update localStorage, React state, and close drawer immediately.
       try {
         localStorage.setItem('playvibe_user', JSON.stringify(newSession));
       } catch {
         // ignore storage quota errors
       }
-
-      void syncUserProfileToCloud(newSession).catch(() => {});
-      void saveRegisteredUserProfileSDK({
-        id: cred.user.uid,
-        name: cleanName,
-        mobile: '',
-        email: cleanEmailLower,
-        createdAt,
-      }).catch(() => {});
 
       onAuthSuccess?.(newSession);
       setRegName('');
@@ -946,6 +981,31 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       onClearExternalAuthError?.();
       onClose();
       onToast?.(`Account created! Welcome, ${cleanName} ✓`);
+
+      // Run updateProfile and Firestore profile sync strictly in the background.
+      void (async () => {
+        try {
+          await updateProfile(cred.user, { displayName: cleanName });
+        } catch {
+          // non-fatal background profile update
+        }
+        try {
+          await syncUserProfileToCloud(newSession);
+        } catch {
+          // non-fatal background sync
+        }
+        try {
+          await saveRegisteredUserProfileSDK({
+            id: cred.user.uid,
+            name: cleanName,
+            mobile: '',
+            email: cleanEmailLower,
+            createdAt,
+          });
+        } catch {
+          // non-fatal background sync
+        }
+      })();
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -957,6 +1017,109 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       onToast?.(msg);
     } finally {
       setRegSubmitting(false);
+    }
+  };
+
+  const handleDrawerSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGoogleAuthErrMsg('');
+    setDrawerPhoneStatus('');
+    onClearExternalAuthError?.();
+    setDrawerPhoneSubmitting(true);
+    try {
+      const { confirmation, phoneNumber } = await sendPhoneOtp(
+        drawerPhone,
+        'recaptcha-container'
+      );
+      setDrawerOtpConfirmation(confirmation);
+      setDrawerOtpSentTo(phoneNumber);
+      setDrawerOtp('');
+      setDrawerPhoneStatus(`OTP sent to ${phoneNumber}`);
+      onToast?.(`OTP sent to ${phoneNumber}`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: string }).message)
+          : String(err || 'Failed to send OTP.');
+      setGoogleAuthErrMsg(msg);
+      onToast?.(msg);
+    } finally {
+      setDrawerPhoneSubmitting(false);
+    }
+  };
+
+  const handleDrawerVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!drawerOtpConfirmation) return;
+    setGoogleAuthErrMsg('');
+    setDrawerPhoneStatus('');
+    onClearExternalAuthError?.();
+    setDrawerPhoneSubmitting(true);
+    try {
+      const fbUser = await verifyPhoneOtp(drawerOtpConfirmation, drawerOtp);
+      const resolvedPhone = fbUser.phoneNumber || drawerOtpSentTo || drawerPhone.trim();
+      const displayName = fbUser.displayName?.trim() || `Creator ${resolvedPhone.slice(-4)}`;
+      const rawHandle =
+        displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const createdAt = new Date().toISOString();
+      const session: UserSession = {
+        id: fbUser.uid,
+        name: displayName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: fbUser.email || undefined,
+        mobile: resolvedPhone,
+        avatar: fbUser.photoURL || makeChannelAvatar(displayName, '#2563EB', '#06B6D4'),
+        channelBio: `Official PlayVibe channel for ${displayName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: createdAt,
+      };
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(session));
+      } catch {
+        // ignore storage quota errors
+      }
+      onAuthSuccess?.(session);
+      setDrawerOtpConfirmation(null);
+      setDrawerOtp('');
+      setDrawerPhoneStatus('');
+      setGoogleAuthErrMsg('');
+      onClearExternalAuthError?.();
+      onClose();
+      onToast?.(`Signed in with Phone OTP ✓`);
+
+      void (async () => {
+        try {
+          await syncUserProfileToCloud(session);
+        } catch {
+          // non-fatal background sync
+        }
+        try {
+          await saveRegisteredUserProfileSDK({
+            id: fbUser.uid,
+            name: displayName,
+            mobile: resolvedPhone,
+            email: fbUser.email || '',
+            createdAt,
+          });
+        } catch {
+          // non-fatal background sync
+        }
+      })();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: string }).message)
+          : String(err || 'Failed to verify OTP.');
+      setGoogleAuthErrMsg(msg);
+      onToast?.(msg);
+    } finally {
+      setDrawerPhoneSubmitting(false);
     }
   };
 
@@ -2712,8 +2875,201 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               </button>
             </div>
           ) : (
-            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 text-left space-y-2.5 max-h-[62vh] overflow-y-auto overscroll-contain">
-              {authViewMode === 'login' ? (
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 text-left space-y-2.5 max-h-[64vh] overflow-y-auto overscroll-contain">
+              <div
+                role="tablist"
+                aria-label="Sign-in method"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/5 border border-[#E5E7EB] dark:border-white/10"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMethod === 'email'}
+                  disabled={loginSubmitting || regSubmitting || drawerPhoneSubmitting || googleSigningIn}
+                  onClick={() => {
+                    if (authMethod !== 'email') {
+                      clearPhoneRecaptcha();
+                      setDrawerOtpConfirmation(null);
+                      setDrawerOtp('');
+                      setDrawerPhoneStatus('');
+                      setGoogleAuthErrMsg('');
+                      onClearExternalAuthError?.();
+                      setAuthMethod('email');
+                    }
+                  }}
+                  className={`h-8 rounded-lg text-[11.5px] font-extrabold transition-all disabled:opacity-60 ${
+                    authMethod === 'email'
+                      ? 'bg-white dark:bg-[#1D2030] text-[#2563EB] dark:text-[#60A5FA] shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-[#0F0F0F] dark:hover:text-white'
+                  }`}
+                >
+                  Email
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMethod === 'phone'}
+                  disabled={loginSubmitting || regSubmitting || drawerPhoneSubmitting || googleSigningIn}
+                  onClick={() => {
+                    if (authMethod !== 'phone') {
+                      setGoogleAuthErrMsg('');
+                      setDrawerPhoneStatus('');
+                      onClearExternalAuthError?.();
+                      setAuthMethod('phone');
+                    }
+                  }}
+                  className={`h-8 rounded-lg text-[11.5px] font-extrabold transition-all disabled:opacity-60 ${
+                    authMethod === 'phone'
+                      ? 'bg-white dark:bg-[#1D2030] text-[#2563EB] dark:text-[#60A5FA] shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-[#0F0F0F] dark:hover:text-white'
+                  }`}
+                >
+                  Phone
+                </button>
+              </div>
+
+              {authMethod === 'phone' ? (
+                <div className="space-y-2.5">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">
+                      Phone OTP Login
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      Sign in with your mobile number (+91 India).
+                    </p>
+                  </div>
+
+                  {displayedAuthError && (
+                    <p
+                      role="alert"
+                      className="text-[11px] font-semibold text-red-600 dark:text-red-400 break-words leading-snug"
+                    >
+                      {displayedAuthError}
+                    </p>
+                  )}
+
+                  {drawerPhoneStatus && !displayedAuthError && (
+                    <p
+                      role="status"
+                      className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 break-words leading-snug"
+                    >
+                      {drawerPhoneStatus}
+                    </p>
+                  )}
+
+                  {!drawerOtpConfirmation ? (
+                    <form
+                      noValidate
+                      onSubmit={(e) => void handleDrawerSendOtp(e)}
+                      className="space-y-2.5"
+                    >
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        placeholder="+91 98765 43210"
+                        value={drawerPhone}
+                        onChange={(e) => {
+                          setDrawerPhone(e.target.value);
+                          if (googleAuthErrMsg) setGoogleAuthErrMsg('');
+                          if (externalAuthError) onClearExternalAuthError?.();
+                        }}
+                        disabled={drawerPhoneSubmitting || googleSigningIn}
+                        className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border border-[#D1D5DB] dark:border-white/15 text-xs font-semibold text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] disabled:opacity-60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={drawerPhoneSubmitting || googleSigningIn}
+                        className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
+                      >
+                        {drawerPhoneSubmitting ? 'Sending OTP...' : 'Send OTP'}
+                      </button>
+                    </form>
+                  ) : (
+                    <form
+                      noValidate
+                      onSubmit={(e) => void handleDrawerVerifyOtp(e)}
+                      className="space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500 dark:text-slate-400 truncate">
+                          Sent to {drawerOtpSentTo}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={drawerPhoneSubmitting}
+                          onClick={() => {
+                            clearPhoneRecaptcha();
+                            setDrawerOtpConfirmation(null);
+                            setDrawerOtp('');
+                            setDrawerPhoneStatus('');
+                            setGoogleAuthErrMsg('');
+                          }}
+                          className="font-bold text-[#2563EB] dark:text-[#60A5FA] hover:underline shrink-0 ml-2"
+                        >
+                          Change
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        placeholder="6-digit OTP"
+                        value={drawerOtp}
+                        onChange={(e) => {
+                          setDrawerOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                          if (googleAuthErrMsg) setGoogleAuthErrMsg('');
+                        }}
+                        disabled={drawerPhoneSubmitting || googleSigningIn}
+                        className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border border-[#D1D5DB] dark:border-white/15 text-sm font-bold tracking-[0.3em] text-center text-[#0F0F0F] dark:text-white placeholder:text-slate-400 placeholder:tracking-normal focus:outline-none focus:border-[#2563EB] disabled:opacity-60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={drawerPhoneSubmitting || googleSigningIn || drawerOtp.length !== 6}
+                        className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
+                      >
+                        {drawerPhoneSubmitting ? 'Verifying...' : 'Verify & Log in'}
+                      </button>
+                    </form>
+                  )}
+
+                  <div id="recaptcha-container" />
+
+                  <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
+                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
+                    <span className="text-[11px] font-medium text-slate-400">or</span>
+                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={googleSigningIn || drawerPhoneSubmitting}
+                    onClick={() => void handleDirectGoogleSignIn()}
+                    className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-white text-[#1F2937] border border-[#D1D5DB] dark:border-white/20 text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-slate-50 transition-colors shadow-xs disabled:opacity-60"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                    <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
+                  </button>
+                </div>
+              ) : authViewMode === 'login' ? (
                 <form noValidate onSubmit={(e) => void handleEmailLoginSubmit(e)} className="space-y-2.5">
                   <div>
                     <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">

@@ -2,15 +2,18 @@ import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
   browserLocalPersistence,
+  ConfirmationResult,
   createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  RecaptchaVerifier,
   sendPasswordResetEmail,
   setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
+  signInWithPhoneNumber,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -155,11 +158,31 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export function withRejectTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage = 'Request timed out. Please try again.'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 export async function ensureBrowserLocalPersistence(): Promise<void> {
   try {
-    await setPersistence(auth, browserLocalPersistence);
+    await withRejectTimeout(
+      setPersistence(auth, browserLocalPersistence),
+      5000,
+      'Persistence setup timed out.'
+    );
   } catch {
-    // proceed cleanly if storage restricts persistence
+    // proceed cleanly if storage restricts or stalls persistence
   }
 }
 
@@ -781,14 +804,18 @@ export async function signInWithGoogleAccountPicker(options?: {
   }
 }
 
-// ---- Email & Password Auth (browserLocalPersistence) ----
+// ---- Email & Password Auth (browserLocalPersistence, 15s timeout, non-blocking profile) ----
 export async function signInWithEmailPassword(
   email: string,
   password: string
 ): Promise<FirebaseUser> {
   clearExplicitSignOutFlag();
   await ensureBrowserLocalPersistence();
-  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+  const credential = await withRejectTimeout(
+    signInWithEmailAndPassword(auth, email.trim(), password),
+    15000,
+    'Login timed out after 15 seconds. Please check your connection and try again.'
+  );
   return credential.user;
 }
 
@@ -799,20 +826,130 @@ export async function signUpWithEmailPassword(
 ): Promise<FirebaseUser> {
   clearExplicitSignOutFlag();
   await ensureBrowserLocalPersistence();
-  const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const credential = await withRejectTimeout(
+    createUserWithEmailAndPassword(auth, email.trim(), password),
+    15000,
+    'Sign-up timed out after 15 seconds. Please check your connection and try again.'
+  );
   const cleanName = fullName.trim();
   if (cleanName) {
-    try {
-      await updateProfile(credential.user, { displayName: cleanName });
-    } catch {
-      // non-fatal; Firestore profile still saves fullName
-    }
+    // Never block signup completion on updateProfile.
+    void updateProfile(credential.user, { displayName: cleanName }).catch(() => {});
   }
   return credential.user;
 }
 
 export async function sendAccountPasswordReset(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email.trim());
+  await withRejectTimeout(
+    sendPasswordResetEmail(auth, email.trim()),
+    15000,
+    'Password reset request timed out. Please try again.'
+  );
+}
+
+// ---- Phone Number OTP Auth (RecaptchaVerifier + signInWithPhoneNumber) ----
+let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
+let activeRecaptchaContainerId: string | null = null;
+
+export function normalizePhoneNumberForOtp(
+  rawInput: string,
+  defaultCountryCode = '+91'
+): string {
+  const trimmed = rawInput.trim().replace(/[\s\-()]+/g, '');
+  if (!trimmed) {
+    throw new Error('Please enter your phone number.');
+  }
+  let normalized = trimmed;
+  if (normalized.startsWith('+')) {
+    normalized = `+${normalized.slice(1).replace(/\D/g, '')}`;
+  } else {
+    const digitsOnly = normalized.replace(/\D/g, '');
+    if (!digitsOnly) {
+      throw new Error('Please enter a valid phone number.');
+    }
+    if (defaultCountryCode === '+91' && digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
+      normalized = `+91${digitsOnly.slice(1)}`;
+    } else if (defaultCountryCode === '+91' && digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
+      normalized = `+${digitsOnly}`;
+    } else {
+      normalized = `${defaultCountryCode}${digitsOnly}`;
+    }
+  }
+  if (!/^\+\d{10,15}$/.test(normalized)) {
+    throw new Error('Enter a valid phone number including country code (e.g. +919876543210).');
+  }
+  return normalized;
+}
+
+export function clearPhoneRecaptcha(): void {
+  if (activeRecaptchaVerifier) {
+    try {
+      activeRecaptchaVerifier.clear();
+    } catch {
+      // ignore verifier teardown errors
+    }
+    activeRecaptchaVerifier = null;
+  }
+  if (activeRecaptchaContainerId && typeof document !== 'undefined') {
+    const el = document.getElementById(activeRecaptchaContainerId);
+    if (el) el.innerHTML = '';
+  }
+  activeRecaptchaContainerId = null;
+}
+
+export async function sendPhoneOtp(
+  rawPhone: string,
+  containerId = 'recaptcha-container'
+): Promise<{ confirmation: ConfirmationResult; phoneNumber: string }> {
+  clearExplicitSignOutFlag();
+  const phoneNumber = normalizePhoneNumberForOtp(rawPhone, '+91');
+  await ensureBrowserLocalPersistence();
+
+  clearPhoneRecaptcha();
+  if (typeof document === 'undefined' || !document.getElementById(containerId)) {
+    throw new Error('Verification container is not ready. Please try again.');
+  }
+
+  try {
+    const verifier = new RecaptchaVerifier(auth, containerId, {
+      size: 'invisible',
+      callback: () => {},
+      'expired-callback': () => {
+        clearPhoneRecaptcha();
+      },
+    });
+    activeRecaptchaVerifier = verifier;
+    activeRecaptchaContainerId = containerId;
+
+    const confirmation = await withRejectTimeout(
+      signInWithPhoneNumber(auth, phoneNumber, verifier),
+      15000,
+      'OTP request timed out after 15 seconds. Please check your connection and try again.'
+    );
+    return { confirmation, phoneNumber };
+  } catch (err) {
+    clearPhoneRecaptcha();
+    throw err;
+  }
+}
+
+export async function verifyPhoneOtp(
+  confirmation: ConfirmationResult,
+  rawCode: string
+): Promise<FirebaseUser> {
+  const code = rawCode.replace(/\D/g, '').trim();
+  if (code.length !== 6) {
+    throw new Error('Please enter the 6-digit OTP code.');
+  }
+  clearExplicitSignOutFlag();
+  await ensureBrowserLocalPersistence();
+  const credential = await withRejectTimeout(
+    confirmation.confirm(code),
+    15000,
+    'OTP verification timed out after 15 seconds. Please try again.'
+  );
+  clearPhoneRecaptcha();
+  return credential.user;
 }
 
 export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
