@@ -17,6 +17,8 @@ import {
   Download,
   Eraser,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Globe,
   Headphones,
@@ -72,10 +74,13 @@ import {
 } from '../types';
 import {
   browserLocalPersistence,
+  createUserWithEmailAndPassword,
   GoogleAuthProvider,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
+  updateProfile,
 } from 'firebase/auth';
 import {
   auth,
@@ -447,14 +452,19 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const [studioUrlDraft, setStudioUrlDraft] = useState('');
   const [studioUrlError, setStudioUrlError] = useState('');
 
-  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [authViewMode, setAuthViewMode] = useState<'login' | 'register'>('login');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [regName, setRegName] = useState('');
-  const [regMobile, setRegMobile] = useState('');
   const [regEmail, setRegEmail] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
   const [regErrors, setRegErrors] = useState<{
     name?: string;
-    mobile?: string;
     email?: string;
+    password?: string;
   }>({});
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [googleSigningIn, setGoogleSigningIn] = useState(false);
@@ -541,7 +551,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       setFeedbackSent(false);
       setSecretStudioModalOpen(false);
       setStudioUrlError('');
-      setRegisterModalOpen(false);
+      setAuthViewMode('login');
       setRegErrors({});
       return;
     }
@@ -793,25 +803,89 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     }
   };
 
+  const handleEmailLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = loginEmail.trim();
+    if (!cleanEmail) {
+      setGoogleAuthErrMsg('Please enter your email address.');
+      return;
+    }
+    if (!loginPassword) {
+      setGoogleAuthErrMsg('Please enter your password.');
+      return;
+    }
+
+    setGoogleAuthErrMsg('');
+    onClearExternalAuthError?.();
+    setLoginSubmitting(true);
+
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, loginPassword);
+      const fbUser = cred.user;
+      const emailLower = (fbUser.email || cleanEmail).trim().toLowerCase();
+      const displayName =
+        fbUser.displayName?.trim() || emailLower.split('@')[0] || 'PlayVibe Creator';
+      const rawHandle =
+        displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const session: UserSession = {
+        id: fbUser.uid,
+        name: displayName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: emailLower,
+        avatar: fbUser.photoURL || makeChannelAvatar(displayName, '#2563EB', '#06B6D4'),
+        channelBio: `Official PlayVibe channel for ${displayName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(session));
+      } catch {
+        // ignore storage quota errors
+      }
+      void syncUserProfileToCloud(session).catch(() => {});
+      onAuthSuccess?.(session);
+      setLoginEmail('');
+      setLoginPassword('');
+      setShowLoginPassword(false);
+      setGoogleAuthErrMsg('');
+      onClearExternalAuthError?.();
+      onClose();
+      onToast?.(`Signed in as ${displayName} ✓`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: string }).message)
+          : String(err || 'Failed to log in.');
+      setGoogleAuthErrMsg(msg);
+      onToast?.(msg);
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = regName.trim();
-    const cleanMobile = regMobile.replace(/\D/g, '');
     const cleanEmail = regEmail.trim();
 
-    const nextErrors: { name?: string; mobile?: string; email?: string } = {};
+    const nextErrors: { name?: string; email?: string; password?: string } = {};
     if (!cleanName) {
-      nextErrors.name = 'Full Name is required.';
-    }
-    if (!cleanMobile) {
-      nextErrors.mobile = 'Mobile Number is required.';
-    } else if (!/^\d{10}$/.test(cleanMobile)) {
-      nextErrors.mobile = 'Enter a valid 10-digit mobile number.';
+      nextErrors.name = 'Name is required.';
     }
     if (!cleanEmail) {
-      nextErrors.email = 'Gmail / Email is required.';
+      nextErrors.email = 'Email is required.';
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       nextErrors.email = 'Enter a valid email address.';
+    }
+    if (!regPassword) {
+      nextErrors.password = 'Password is required.';
+    } else if (regPassword.length < 6) {
+      nextErrors.password = 'Password must be at least 6 characters.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -820,65 +894,70 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     }
 
     setRegErrors({});
-    setRegSubmitting(true);
-
-    const createdAt = new Date().toISOString();
-    const cleanEmailLower = cleanEmail.toLowerCase();
-    const stableId = auth.currentUser?.uid || `local-${Date.now()}`;
-    const rawHandle =
-      cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
-      `creator${Math.floor(100 + Math.random() * 899)}`;
-    const newSession: UserSession = {
-      id: stableId,
-      name: cleanName,
-      handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
-      mobile: cleanMobile,
-      email: cleanEmailLower,
-      avatar: auth.currentUser?.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
-      channelBio: `Official PlayVibe channel for ${cleanName}.`,
-      verified: false,
-      vibeCount: 0,
-      signedInAt: createdAt,
-    };
-
-    try {
-      localStorage.setItem('playvibe_user', JSON.stringify(newSession));
-      localStorage.setItem(
-        'playvibe_registered_profile',
-        JSON.stringify({
-          name: cleanName,
-          mobile: cleanMobile,
-          email: cleanEmailLower,
-          createdAt,
-        })
-      );
-    } catch {
-      // ignore storage quota errors
-    }
-
-    onAuthSuccess?.(newSession);
-
-    try {
-      await saveRegisteredUserProfileSDK({
-        id: stableId,
-        name: cleanName,
-        mobile: cleanMobile,
-        email: cleanEmailLower,
-        createdAt,
-      });
-    } catch {
-      // keep user logged in locally via localStorage — never block
-    }
-
-    setRegSubmitting(false);
-    setRegisterModalOpen(false);
-    setRegName('');
-    setRegMobile('');
-    setRegEmail('');
-    setRegErrors({});
     setGoogleAuthErrMsg('');
     onClearExternalAuthError?.();
-    onToast?.('Registration Successful!');
+    setRegSubmitting(true);
+
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      const cleanEmailLower = cleanEmail.toLowerCase();
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmailLower, regPassword);
+      await updateProfile(cred.user, { displayName: cleanName });
+
+      const createdAt = new Date().toISOString();
+      const rawHandle =
+        cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const newSession: UserSession = {
+        id: cred.user.uid,
+        name: cleanName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: cleanEmailLower,
+        avatar: cred.user.photoURL || makeChannelAvatar(cleanName, '#2563EB', '#06B6D4'),
+        channelBio: `Official PlayVibe channel for ${cleanName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: createdAt,
+      };
+
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(newSession));
+      } catch {
+        // ignore storage quota errors
+      }
+
+      void syncUserProfileToCloud(newSession).catch(() => {});
+      void saveRegisteredUserProfileSDK({
+        id: cred.user.uid,
+        name: cleanName,
+        mobile: '',
+        email: cleanEmailLower,
+        createdAt,
+      }).catch(() => {});
+
+      onAuthSuccess?.(newSession);
+      setRegName('');
+      setRegEmail('');
+      setRegPassword('');
+      setShowRegPassword(false);
+      setAuthViewMode('login');
+      setRegErrors({});
+      setGoogleAuthErrMsg('');
+      onClearExternalAuthError?.();
+      onClose();
+      onToast?.(`Account created! Welcome, ${cleanName} ✓`);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: string }).message)
+          : String(err || 'Failed to create account.');
+      setGoogleAuthErrMsg(msg);
+      onToast?.(msg);
+    } finally {
+      setRegSubmitting(false);
+    }
   };
 
   const handleToggleMonetizationInterest = async () => {
@@ -2633,62 +2712,311 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
               </button>
             </div>
           ) : (
-            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 text-left space-y-2.5">
-              <div>
-                <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">
-                  Sign in to PlayVibe
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  Use your Google / Gmail account to upload videos, subscribe, and sync playlists.
-                </p>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                {displayedAuthError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl bg-red-500/15 border border-red-500/50 px-3 py-2 text-[11px] font-semibold text-red-600 dark:text-red-300 break-words leading-snug"
-                  >
-                    {displayedAuthError}
+            <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 text-left space-y-2.5 max-h-[62vh] overflow-y-auto overscroll-contain">
+              {authViewMode === 'login' ? (
+                <form noValidate onSubmit={(e) => void handleEmailLoginSubmit(e)} className="space-y-2.5">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">
+                      Welcome back
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      Sign in to continue watching and uploading.
+                    </p>
                   </div>
-                )}
-                <button
-                  type="button"
-                  disabled={googleSigningIn}
-                  onClick={() => void handleDirectGoogleSignIn()}
-                  className="w-full h-10 px-3 rounded-xl bg-[#0F0F0F] dark:bg-white text-white dark:text-[#0B0C10] text-xs font-extrabold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity shadow-sm disabled:opacity-60"
-                >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+
+                  {displayedAuthError && (
+                    <p
+                      role="alert"
+                      className="text-[11px] font-semibold text-red-600 dark:text-red-400 break-words leading-snug"
+                    >
+                      {displayedAuthError}
+                    </p>
+                  )}
+
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    placeholder="Email"
+                    value={loginEmail}
+                    onChange={(e) => {
+                      setLoginEmail(e.target.value);
+                      if (googleAuthErrMsg) setGoogleAuthErrMsg('');
+                      if (externalAuthError) onClearExternalAuthError?.();
+                    }}
+                    disabled={loginSubmitting || googleSigningIn}
+                    className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border border-[#D1D5DB] dark:border-white/15 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] disabled:opacity-60"
+                  />
+
+                  <div className="relative">
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      placeholder="Password"
+                      value={loginPassword}
+                      onChange={(e) => {
+                        setLoginPassword(e.target.value);
+                        if (googleAuthErrMsg) setGoogleAuthErrMsg('');
+                        if (externalAuthError) onClearExternalAuthError?.();
+                      }}
+                      disabled={loginSubmitting || googleSigningIn}
+                      className="w-full h-10 pl-3 pr-10 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border border-[#D1D5DB] dark:border-white/15 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] disabled:opacity-60"
                     />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((prev) => !prev)}
+                      aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                    >
+                      {showLoginPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loginSubmitting || googleSigningIn}
+                    className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
+                  >
+                    {loginSubmitting ? 'Logging in...' : 'Log in'}
+                  </button>
+
+                  <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
+                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
+                    <span className="text-[11px] font-medium text-slate-400">or</span>
+                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={googleSigningIn || loginSubmitting}
+                    onClick={() => void handleDirectGoogleSignIn()}
+                    className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-white text-[#1F2937] border border-[#D1D5DB] dark:border-white/20 text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-slate-50 transition-colors shadow-xs disabled:opacity-60"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                    <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
+                  </button>
+
+                  <p className="text-center text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                    Don&apos;t have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegErrors({});
+                        setGoogleAuthErrMsg('');
+                        onClearExternalAuthError?.();
+                        if (loginEmail.trim() && !regEmail.trim()) {
+                          setRegEmail(loginEmail.trim());
+                        }
+                        setAuthViewMode('register');
+                      }}
+                      className="font-extrabold text-[#2563EB] dark:text-[#60A5FA] hover:underline"
+                    >
+                      Create one
+                    </button>
+                  </p>
+                </form>
+              ) : (
+                <form noValidate onSubmit={(e) => void handleRegisterSubmit(e)} className="space-y-2.5">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#0F0F0F] dark:text-white">
+                      Create account
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      Join PlayVibe to upload and sync your videos.
+                    </p>
+                  </div>
+
+                  {displayedAuthError && (
+                    <p
+                      role="alert"
+                      className="text-[11px] font-semibold text-red-600 dark:text-red-400 break-words leading-snug"
+                    >
+                      {displayedAuthError}
+                    </p>
+                  )}
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pv-drawer-reg-name"
+                      className="block text-[11px] font-bold text-[#0F0F0F] dark:text-slate-200"
+                    >
+                      Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      id="pv-drawer-reg-name"
+                      type="text"
+                      autoComplete="name"
+                      placeholder="Full name"
+                      value={regName}
+                      onChange={(e) => {
+                        setRegName(e.target.value);
+                        if (regErrors.name) setRegErrors((prev) => ({ ...prev, name: undefined }));
+                      }}
+                      disabled={regSubmitting || googleSigningIn}
+                      className={`w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
+                        regErrors.name
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-[#D1D5DB] dark:border-white/15 focus:border-[#2563EB]'
+                      }`}
                     />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    {regErrors.name && (
+                      <p className="text-[10.5px] font-semibold text-red-500">{regErrors.name}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pv-drawer-reg-email"
+                      className="block text-[11px] font-bold text-[#0F0F0F] dark:text-slate-200"
+                    >
+                      Email <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      id="pv-drawer-reg-email"
+                      type="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      placeholder="you@example.com"
+                      value={regEmail}
+                      onChange={(e) => {
+                        setRegEmail(e.target.value);
+                        if (regErrors.email) setRegErrors((prev) => ({ ...prev, email: undefined }));
+                      }}
+                      disabled={regSubmitting || googleSigningIn}
+                      className={`w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
+                        regErrors.email
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-[#D1D5DB] dark:border-white/15 focus:border-[#2563EB]'
+                      }`}
                     />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                    />
-                  </svg>
-                  <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRegErrors({});
-                    setRegisterModalOpen(true);
-                  }}
-                  className="w-full h-9 rounded-xl bg-slate-100 dark:bg-white/10 border border-[#E5E7EB] dark:border-white/15 text-xs font-extrabold text-[#0F0F0F] dark:text-white hover:bg-slate-200 dark:hover:bg-white/15 transition-colors flex items-center justify-center gap-1.5"
-                >
-                  <UserPlus className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#00D2FF]" />
-                  <span>Register</span>
-                </button>
-              </div>
+                    {regErrors.email && (
+                      <p className="text-[10.5px] font-semibold text-red-500">{regErrors.email}</p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pv-drawer-reg-password"
+                      className="block text-[11px] font-bold text-[#0F0F0F] dark:text-slate-200"
+                    >
+                      Password <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="pv-drawer-reg-password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        placeholder="At least 6 characters"
+                        value={regPassword}
+                        onChange={(e) => {
+                          setRegPassword(e.target.value);
+                          if (regErrors.password)
+                            setRegErrors((prev) => ({ ...prev, password: undefined }));
+                        }}
+                        disabled={regSubmitting || googleSigningIn}
+                        className={`w-full h-10 pl-3 pr-10 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
+                          regErrors.password
+                            ? 'border-red-500 focus:border-red-500'
+                            : 'border-[#D1D5DB] dark:border-white/15 focus:border-[#2563EB]'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword((prev) => !prev)}
+                        aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                      >
+                        {showRegPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                    {regErrors.password && (
+                      <p className="text-[10.5px] font-semibold text-red-500">{regErrors.password}</p>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={regSubmitting || googleSigningIn}
+                    className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
+                  >
+                    {regSubmitting ? 'Creating account...' : 'Create account'}
+                  </button>
+
+                  <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
+                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
+                    <span className="text-[11px] font-medium text-slate-400">or</span>
+                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={googleSigningIn || regSubmitting}
+                    onClick={() => void handleDirectGoogleSignIn()}
+                    className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-white text-[#1F2937] border border-[#D1D5DB] dark:border-white/20 text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-slate-50 transition-colors shadow-xs disabled:opacity-60"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                    <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
+                  </button>
+
+                  <p className="text-center text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegErrors({});
+                        setGoogleAuthErrMsg('');
+                        onClearExternalAuthError?.();
+                        setAuthViewMode('login');
+                      }}
+                      className="font-extrabold text-[#2563EB] dark:text-[#60A5FA] hover:underline"
+                    >
+                      Log in
+                    </button>
+                  </p>
+                </form>
+              )}
             </div>
           )}
         </div>
@@ -2966,144 +3294,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </div>
       )}
 
-      {/* Clean Mobile-Friendly Register Modal */}
-      {registerModalOpen && (
-        <div
-          className="fixed inset-0 z-[9996] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setRegisterModalOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Register for PlayVibe"
-        >
-          <form
-            noValidate
-            onSubmit={(e) => void handleRegisterSubmit(e)}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#E5E7EB] dark:border-white/15 text-[#0F0F0F] dark:text-white p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <UserPlus className="w-5 h-5 text-[#0284C7] dark:text-[#00D2FF] shrink-0" />
-                <h2 className="text-[16px] font-extrabold truncate">Register</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRegisterModalOpen(false)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0"
-                aria-label="Close Register form"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {/* Full Name */}
-              <div className="space-y-1">
-                <label
-                  htmlFor="pv-reg-name"
-                  className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200"
-                >
-                  Full Name <span className="text-red-500 font-extrabold" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="pv-reg-name"
-                  type="text"
-                  value={regName}
-                  onChange={(e) => {
-                    setRegName(e.target.value);
-                    if (regErrors.name) setRegErrors((prev) => ({ ...prev, name: undefined }));
-                  }}
-                  placeholder="Enter your full name"
-                  className={`w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#161923] border text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
-                    regErrors.name
-                      ? 'border-red-500 focus:border-red-500'
-                      : 'border-[#E5E7EB] dark:border-white/15 focus:border-[#06B6D4]'
-                  }`}
-                />
-                {regErrors.name && (
-                  <p className="text-[11px] font-semibold text-red-500">{regErrors.name}</p>
-                )}
-              </div>
-
-              {/* Mobile Number */}
-              <div className="space-y-1">
-                <label
-                  htmlFor="pv-reg-mobile"
-                  className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200"
-                >
-                  Mobile Number <span className="text-red-500 font-extrabold" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="pv-reg-mobile"
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={regMobile}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
-                    setRegMobile(digits);
-                    if (regErrors.mobile) setRegErrors((prev) => ({ ...prev, mobile: undefined }));
-                  }}
-                  placeholder="10-digit mobile number"
-                  className={`w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#161923] border text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
-                    regErrors.mobile
-                      ? 'border-red-500 focus:border-red-500'
-                      : 'border-[#E5E7EB] dark:border-white/15 focus:border-[#06B6D4]'
-                  }`}
-                />
-                {regErrors.mobile && (
-                  <p className="text-[11px] font-semibold text-red-500">{regErrors.mobile}</p>
-                )}
-              </div>
-
-              {/* Gmail / Email */}
-              <div className="space-y-1">
-                <label
-                  htmlFor="pv-reg-email"
-                  className="block text-xs font-extrabold text-[#0F0F0F] dark:text-slate-200"
-                >
-                  Gmail / Email <span className="text-red-500 font-extrabold" aria-hidden="true">*</span>
-                </label>
-                <input
-                  id="pv-reg-email"
-                  type="email"
-                  value={regEmail}
-                  onChange={(e) => {
-                    setRegEmail(e.target.value);
-                    if (regErrors.email) setRegErrors((prev) => ({ ...prev, email: undefined }));
-                  }}
-                  placeholder="you@gmail.com"
-                  className={`w-full h-11 px-3 rounded-xl bg-[#F8FAFC] dark:bg-[#161923] border text-sm text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none ${
-                    regErrors.email
-                      ? 'border-red-500 focus:border-red-500'
-                      : 'border-[#E5E7EB] dark:border-white/15 focus:border-[#06B6D4]'
-                  }`}
-                />
-                {regErrors.email && (
-                  <p className="text-[11px] font-semibold text-red-500">{regErrors.email}</p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="submit"
-                disabled={regSubmitting}
-                className="flex-1 h-11 px-4 rounded-xl bg-gradient-to-r from-[#06B6D4] via-[#3B82F6] to-[#7C3AED] text-white text-xs font-extrabold hover:opacity-95 transition-opacity disabled:opacity-60"
-              >
-                {regSubmitting ? 'Saving...' : 'Submit'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegisterModalOpen(false)}
-                className="h-11 px-4 rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 text-[#0F0F0F] dark:text-slate-200 text-xs font-bold"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };
