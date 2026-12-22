@@ -98,9 +98,11 @@ function formatFirebaseAuthError(err: unknown, fallback: string): string {
       : '';
 
   if (code === 'auth/operation-not-allowed') {
-    return rawMsg
-      ? `${rawMsg} (Enable this sign-in method in Firebase Console → Authentication → Sign-in method.)`
-      : `${code}: This sign-in method is disabled in Firebase Console.`;
+    const base = rawMsg ? (rawMsg.includes(code) ? rawMsg : `${code}: ${rawMsg}`) : `${code}: This sign-in method is disabled.`;
+    return `${base} (Enable this sign-in method in Firebase Console → Authentication → Sign-in method.)`;
+  }
+  if (code && rawMsg) {
+    return rawMsg.includes(code) ? rawMsg : `${code}: ${rawMsg}`;
   }
   if (rawMsg) return rawMsg;
   if (code) return `${code}: ${fallback}`;

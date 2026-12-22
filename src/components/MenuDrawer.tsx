@@ -1037,12 +1037,17 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       setDrawerPhoneStatus(`OTP sent to ${phoneNumber}`);
       onToast?.(`OTP sent to ${phoneNumber}`);
     } catch (err: unknown) {
-      const msg =
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      const rawMsg =
         err instanceof Error
           ? err.message
           : typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message?: string }).message)
           : String(err || 'Failed to send OTP.');
+      const msg = code && rawMsg ? (rawMsg.includes(code) ? rawMsg : `${code}: ${rawMsg}`) : rawMsg || code;
       setGoogleAuthErrMsg(msg);
       onToast?.(msg);
     } finally {
@@ -1110,12 +1115,17 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         }
       })();
     } catch (err: unknown) {
-      const msg =
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      const rawMsg =
         err instanceof Error
           ? err.message
           : typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message?: string }).message)
           : String(err || 'Failed to verify OTP.');
+      const msg = code && rawMsg ? (rawMsg.includes(code) ? rawMsg : `${code}: ${rawMsg}`) : rawMsg || code;
       setGoogleAuthErrMsg(msg);
       onToast?.(msg);
     } finally {

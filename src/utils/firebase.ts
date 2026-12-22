@@ -870,7 +870,9 @@ export function normalizePhoneNumberForOtp(
     if (!digitsOnly) {
       throw new Error('Please enter a valid phone number.');
     }
-    if (defaultCountryCode === '+91' && digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
+    if (defaultCountryCode === '+91' && digitsOnly.length === 10) {
+      normalized = `+91${digitsOnly}`;
+    } else if (defaultCountryCode === '+91' && digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
       normalized = `+91${digitsOnly.slice(1)}`;
     } else if (defaultCountryCode === '+91' && digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
       normalized = `+${digitsOnly}`;
@@ -879,7 +881,7 @@ export function normalizePhoneNumberForOtp(
     }
   }
   if (!/^\+\d{10,15}$/.test(normalized)) {
-    throw new Error('Enter a valid phone number including country code (e.g. +919876543210).');
+    throw new Error('Enter a valid phone number including country code (e.g. +916303517769).');
   }
   return normalized;
 }
@@ -954,8 +956,8 @@ export async function sendPhoneOtp(
 
     const confirmation = await withRejectTimeout(
       signInWithPhoneNumber(auth, phoneNumber, activeVerifier),
-      15000,
-      'OTP request timed out after 15 seconds. Please check your connection and try again.'
+      45000,
+      'auth/timeout: Phone OTP request timed out after 45 seconds. Please check your connection and try again.'
     );
     return { confirmation, phoneNumber };
   } catch (err) {
@@ -976,8 +978,8 @@ export async function verifyPhoneOtp(
   await ensureBrowserLocalPersistence();
   const credential = await withRejectTimeout(
     confirmation.confirm(code),
-    15000,
-    'OTP verification timed out after 15 seconds. Please try again.'
+    45000,
+    'auth/timeout: OTP verification timed out after 45 seconds. Please try again.'
   );
   clearPhoneRecaptcha();
   return credential.user;
