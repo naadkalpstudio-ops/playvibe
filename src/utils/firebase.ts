@@ -848,8 +848,11 @@ export async function sendAccountPasswordReset(email: string): Promise<void> {
 }
 
 // ---- Phone Number OTP Auth (RecaptchaVerifier + signInWithPhoneNumber) ----
-let activeRecaptchaVerifier: RecaptchaVerifier | null = null;
-let activeRecaptchaContainerId: string | null = null;
+declare global {
+  interface Window {
+    recaptchaVerifier?: RecaptchaVerifier | null;
+  }
+}
 
 export function normalizePhoneNumberForOtp(
   rawInput: string,
@@ -881,20 +884,33 @@ export function normalizePhoneNumberForOtp(
   return normalized;
 }
 
-export function clearPhoneRecaptcha(): void {
-  if (activeRecaptchaVerifier) {
+export function clearPhoneRecaptcha(containerId = 'recaptcha-container'): void {
+  if (typeof window !== 'undefined' && window.recaptchaVerifier) {
     try {
-      activeRecaptchaVerifier.clear();
+      window.recaptchaVerifier.clear();
     } catch {
       // ignore verifier teardown errors
     }
-    activeRecaptchaVerifier = null;
+    window.recaptchaVerifier = null;
   }
-  if (activeRecaptchaContainerId && typeof document !== 'undefined') {
-    const el = document.getElementById(activeRecaptchaContainerId);
+  if (typeof document !== 'undefined') {
+    const el = document.getElementById(containerId);
     if (el) el.innerHTML = '';
+    if (containerId !== 'recaptcha-container') {
+      const defaultEl = document.getElementById('recaptcha-container');
+      if (defaultEl) defaultEl.innerHTML = '';
+    }
+    // Remove any orphaned full-screen reCAPTCHA challenge overlay left behind on error/timeout.
+    for (const child of Array.from(document.body.children)) {
+      if (
+        child.tagName === 'DIV' &&
+        child.id !== 'root' &&
+        child.querySelector('iframe[src*="recaptcha/api2/bframe"], iframe[src*="recaptcha/enterprise/bframe"]')
+      ) {
+        child.remove();
+      }
+    }
   }
-  activeRecaptchaContainerId = null;
 }
 
 export async function sendPhoneOtp(
@@ -905,30 +921,45 @@ export async function sendPhoneOtp(
   const phoneNumber = normalizePhoneNumberForOtp(rawPhone, '+91');
   await ensureBrowserLocalPersistence();
 
-  clearPhoneRecaptcha();
+  // Always clear any existing window.recaptchaVerifier and wipe the container DOM first.
+  clearPhoneRecaptcha(containerId);
+
   if (typeof document === 'undefined' || !document.getElementById(containerId)) {
     throw new Error('Verification container is not ready. Please try again.');
   }
 
   try {
-    const verifier = new RecaptchaVerifier(auth, containerId, {
+    const containerEl = document.getElementById(containerId);
+    if (!containerEl) {
+      throw new Error('Verification container is not ready. Please try again.');
+    }
+    containerEl.innerHTML = '';
+    const freshMount = document.createElement('div');
+    freshMount.setAttribute('data-recaptcha-mount', String(Date.now()));
+    containerEl.appendChild(freshMount);
+
+    const verifier = new RecaptchaVerifier(auth, freshMount, {
       size: 'invisible',
       callback: () => {},
       'expired-callback': () => {
-        clearPhoneRecaptcha();
+        clearPhoneRecaptcha(containerId);
       },
     });
-    activeRecaptchaVerifier = verifier;
-    activeRecaptchaContainerId = containerId;
+    if (typeof window !== 'undefined') {
+      window.recaptchaVerifier = verifier;
+    }
+
+    const activeVerifier =
+      (typeof window !== 'undefined' && window.recaptchaVerifier) || verifier;
 
     const confirmation = await withRejectTimeout(
-      signInWithPhoneNumber(auth, phoneNumber, verifier),
+      signInWithPhoneNumber(auth, phoneNumber, activeVerifier),
       15000,
       'OTP request timed out after 15 seconds. Please check your connection and try again.'
     );
     return { confirmation, phoneNumber };
   } catch (err) {
-    clearPhoneRecaptcha();
+    clearPhoneRecaptcha(containerId);
     throw err;
   }
 }
