@@ -14,7 +14,6 @@ import {
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
-  signInWithPopup,
   signInWithRedirect,
   signOut,
   updateProfile,
@@ -732,76 +731,19 @@ export function disableGoogleAutoSelect(): void {
   }
 }
 
-const GOOGLE_REDIRECT_GUARD_KEY = 'playvibe_google_redirect_attempted';
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// ---- Google Auth (Direct Popup Account Picker with Mobile Redirect Fallback) ----
-export async function signInWithGoogleAccountPicker(options?: {
+// ---- Google Auth (Single Redirect Flow with browserLocalPersistence) ----
+export async function signInWithGoogleAccountPicker(_options?: {
   allowRedirectFallback?: boolean;
 }): Promise<FirebaseUser | null> {
   clearExplicitSignOutFlag();
-  const provider = new GoogleAuthProvider();
-  provider.addScope('email');
-  provider.addScope('profile');
-  provider.setCustomParameters({ prompt: 'select_account' });
-
-  const allowRedirectFallback = options?.allowRedirectFallback ?? true;
-  const isMobile =
-    typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-
-  await ensureBrowserLocalPersistence();
-
-  if (isMobile) {
-    try {
-      sessionStorage.setItem(GOOGLE_REDIRECT_GUARD_KEY, '1');
-    } catch {
-      // ignore
-    }
-    await signInWithRedirect(auth, provider);
-    return null;
-  }
-
-  try {
-    const result = await signInWithPopup(auth, provider);
-    try {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
-    } catch {
-      // ignore
-    }
-    return result.user;
-  } catch (err: unknown) {
-    const code =
-      typeof err === 'object' && err !== null && 'code' in err
-        ? String((err as { code?: string }).code)
-        : '';
-
-    const shouldFallbackToRedirect = allowRedirectFallback && code === 'auth/popup-blocked';
-
-    let isTopWindow = false;
-    try {
-      isTopWindow = typeof window !== 'undefined' && window.self === window.top;
-    } catch {
-      isTopWindow = false;
-    }
-
-    let alreadyAttempted = false;
-    try {
-      alreadyAttempted = sessionStorage.getItem(GOOGLE_REDIRECT_GUARD_KEY) === '1';
-    } catch {
-      alreadyAttempted = false;
-    }
-
-    if (shouldFallbackToRedirect && isTopWindow && !alreadyAttempted) {
-      try {
-        sessionStorage.setItem(GOOGLE_REDIRECT_GUARD_KEY, '1');
-      } catch {
-        // ignore
-      }
-      await ensureBrowserLocalPersistence();
-      await signInWithRedirect(auth, provider);
-      return null;
-    }
-    throw err;
-  }
+  await setPersistence(auth, browserLocalPersistence);
+  await signInWithRedirect(auth, googleProvider);
+  return null;
 }
 
 // ---- Email & Password Auth (browserLocalPersistence, 15s timeout, non-blocking profile) ----
@@ -1002,26 +944,17 @@ export async function consumeGoogleRedirectResultDetailed(): Promise<{
 }> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
+    await ensureBrowserLocalPersistence();
     const res = await Promise.race([
       getRedirectResult(auth),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), 8000);
+        timer = setTimeout(() => resolve(null), 15000);
       }),
     ]);
-    try {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
-    } catch {
-      // ignore
-    }
     const user = res && typeof res === 'object' && 'user' in res ? res.user || null : null;
     if (user) clearExplicitSignOutFlag();
     return { user, errorMessage: null };
   } catch (err: unknown) {
-    try {
-      sessionStorage.removeItem(GOOGLE_REDIRECT_GUARD_KEY);
-    } catch {
-      // ignore
-    }
     const code =
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: string }).code)

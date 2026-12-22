@@ -68,17 +68,15 @@ import {
 } from '../utils/cloudinary';
 import {
   browserLocalPersistence,
-  GoogleAuthProvider,
   setPersistence,
-  signInWithPopup,
   signInWithRedirect,
 } from 'firebase/auth';
 import {
   auth,
   ensureFirebaseAuthForPublish,
+  googleProvider,
   isRemoteHostedMediaUrl,
   pushCloudVideoSDK,
-  syncUserProfileToCloud,
   uploadMediaBlobToCloudStorage,
 } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
@@ -868,131 +866,18 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     setGoogleAuthError('');
     setGoogleSigningIn(true);
 
-    const googleProvider = new GoogleAuthProvider();
-    googleProvider.addScope('email');
-    googleProvider.addScope('profile');
-    googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-    const redirectGuardKey = 'playvibe_google_redirect_attempted';
-    const isMobile =
-      typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-
-    if (isMobile) {
-      try {
-        sessionStorage.setItem(redirectGuardKey, '1');
-      } catch {
-        // ignore
-      }
-      try {
-        await setPersistence(auth, browserLocalPersistence);
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      } catch (redirectErr: unknown) {
-        const rCode =
-          typeof redirectErr === 'object' && redirectErr !== null && 'code' in redirectErr
-            ? String((redirectErr as { code?: string }).code)
-            : 'auth/redirect-failed';
-        const rMsg =
-          typeof redirectErr === 'object' && redirectErr !== null && 'message' in redirectErr
-            ? String((redirectErr as { message?: string }).message)
-            : String(redirectErr);
-        setGoogleAuthError(`${rCode}: ${rMsg}`);
-        onToast?.(`Google Sign-In error: ${rCode}`);
-        setGoogleSigningIn(false);
-        return;
-      }
-    }
-
     try {
       await setPersistence(auth, browserLocalPersistence);
-      const result = await signInWithPopup(auth, googleProvider);
-      try {
-        sessionStorage.removeItem(redirectGuardKey);
-      } catch {
-        // ignore
-      }
-      const fbUser = result.user;
-      const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
-      const cleanName =
-        fbUser.displayName?.trim() ||
-        (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
-      const rawHandle =
-        cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
-        `creator${Math.floor(100 + Math.random() * 899)}`;
-      const session: UserSession = {
-        id: fbUser.uid,
-        name: cleanName,
-        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
-        email: cleanEmail,
-        avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
-        channelBio: `Official PlayVibe channel for ${cleanName}.`,
-        verified: false,
-        vibeCount: 0,
-        signedInAt: new Date().toISOString(),
-      };
-      try {
-        localStorage.setItem('playvibe_user', JSON.stringify(session));
-      } catch {
-        // ignore
-      }
-      void syncUserProfileToCloud(session).catch(() => {});
-      onAuthSuccess?.(session);
-      setError('');
-      setGoogleAuthError('');
-      setGoogleSigningIn(false);
-      onToast?.(`Signed in as ${cleanName} ✓`);
+      await signInWithRedirect(auth, googleProvider);
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: string }).code)
-          : 'auth/unknown';
+          : 'auth/redirect-failed';
       const message =
         typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message?: string }).message)
           : String(err || 'Google Sign-In failed.');
-
-      const shouldRedirect = code === 'auth/popup-blocked';
-
-      let isTopWindow = false;
-      try {
-        isTopWindow = typeof window !== 'undefined' && window.self === window.top;
-      } catch {
-        isTopWindow = false;
-      }
-
-      let alreadyTriedRedirect = false;
-      try {
-        alreadyTriedRedirect = sessionStorage.getItem(redirectGuardKey) === '1';
-      } catch {
-        alreadyTriedRedirect = false;
-      }
-
-      if (shouldRedirect && isTopWindow && !alreadyTriedRedirect) {
-        try {
-          sessionStorage.setItem(redirectGuardKey, '1');
-        } catch {
-          // ignore
-        }
-        try {
-          await setPersistence(auth, browserLocalPersistence);
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectErr: unknown) {
-          const rCode =
-            typeof redirectErr === 'object' && redirectErr !== null && 'code' in redirectErr
-              ? String((redirectErr as { code?: string }).code)
-              : 'auth/redirect-failed';
-          const rMsg =
-            typeof redirectErr === 'object' && redirectErr !== null && 'message' in redirectErr
-              ? String((redirectErr as { message?: string }).message)
-              : String(redirectErr);
-          setGoogleAuthError(`${rCode}: ${rMsg}`);
-          onToast?.(`Google Sign-In error: ${rCode}`);
-          setGoogleSigningIn(false);
-          return;
-        }
-      }
-
       setGoogleAuthError(`${code}: ${message}`);
       onToast?.(`Google Sign-In error: ${code}`);
       setGoogleSigningIn(false);
