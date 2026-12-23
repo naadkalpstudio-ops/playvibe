@@ -2771,23 +2771,33 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const syncFbUser = (
-      fbUser: { uid: string; email: string | null; displayName: string | null; photoURL: string | null } | null,
+      fbUser: {
+        uid: string;
+        email: string | null;
+        phoneNumber?: string | null;
+        displayName: string | null;
+        photoURL: string | null;
+      } | null,
       showWelcomeToast: boolean,
       forceRedirectLogin = false
     ) => {
       if (!fbUser) return;
       if (!forceRedirectLogin && wasExplicitlySignedOut()) return;
       const cleanEmail = fbUser.email ? fbUser.email.trim().toLowerCase() : undefined;
+      const cleanPhone = fbUser.phoneNumber ? fbUser.phoneNumber.trim() : undefined;
       const cur = userRef.current;
       if (
         !forceRedirectLogin &&
         cur &&
-        (cur.id === fbUser.uid || (cleanEmail && cur.email?.toLowerCase() === cleanEmail))
+        (cur.id === fbUser.uid ||
+          (cleanEmail && cur.email?.toLowerCase() === cleanEmail) ||
+          (cleanPhone && cur.mobile === cleanPhone))
       ) {
         const nextSession: UserSession = {
           ...cur,
           id: fbUser.uid,
           email: cleanEmail || cur.email,
+          mobile: cleanPhone || cur.mobile,
           name: fbUser.displayName || cur.name,
           avatar: fbUser.photoURL || cur.avatar,
         };
@@ -2796,7 +2806,12 @@ export default function App() {
           saveUser(nextSession);
           setUser(nextSession);
           reloadScopedUserState(fbUser.uid);
-        } else if (nextSession.avatar !== cur.avatar || nextSession.name !== cur.name) {
+        } else if (
+          nextSession.avatar !== cur.avatar ||
+          nextSession.name !== cur.name ||
+          nextSession.mobile !== cur.mobile ||
+          nextSession.email !== cur.email
+        ) {
           saveUser(nextSession);
           setUser(nextSession);
         }
@@ -2804,13 +2819,21 @@ export default function App() {
         return;
       }
       const existing = safeArray(savedAccountsRef.current).find(
-        (a) => a.id === fbUser.uid || (cleanEmail && a.email?.toLowerCase() === cleanEmail)
+        (a) =>
+          a.id === fbUser.uid ||
+          (cleanEmail && a.email?.toLowerCase() === cleanEmail) ||
+          (cleanPhone && a.mobile === cleanPhone)
       );
       if (existing && existing.id !== fbUser.uid) {
         migrateScopedUserData(existing.id, fbUser.uid);
       }
       const cleanName =
-        fbUser.displayName?.trim() || (cleanEmail ? cleanEmail.split('@')[0] : 'PlayVibe Creator');
+        fbUser.displayName?.trim() ||
+        (cleanEmail
+          ? cleanEmail.split('@')[0]
+          : cleanPhone
+          ? `Creator ${cleanPhone.slice(-4)}`
+          : 'PlayVibe Creator');
       const fallbackHandle =
         cleanName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
         `creator${Math.floor(100 + Math.random() * 899)}`;
@@ -2819,6 +2842,7 @@ export default function App() {
             ...existing,
             id: fbUser.uid,
             email: cleanEmail || existing.email,
+            mobile: cleanPhone || existing.mobile,
             name: cleanName || existing.name,
             avatar: fbUser.photoURL || existing.avatar,
             signedInAt: new Date().toISOString(),
@@ -2828,30 +2852,33 @@ export default function App() {
             name: cleanName,
             handle: fallbackHandle.length >= 3 ? fallbackHandle : `${fallbackHandle}pv`,
             email: cleanEmail,
+            mobile: cleanPhone,
             avatar: fbUser.photoURL || makeChannelAvatar(cleanName, '#00D2FF', '#8B5CF6'),
             channelBio: `Official PlayVibe channel for ${cleanName}.`,
             verified: false,
             vibeCount: 0,
             signedInAt: new Date().toISOString(),
           };
+      const persistedPayload = {
+        ...session,
+        uid: fbUser.uid,
+        displayName: session.name,
+        phoneNumber: cleanPhone || null,
+        photoURL: session.avatar || null,
+      };
+      saveUser(session);
+      try {
+        localStorage.setItem('playvibe_user', JSON.stringify(persistedPayload));
+      } catch {
+        // ignore
+      }
+      setUser(session);
       void syncUserProfileToCloud(session).catch(() => {});
       if (showWelcomeToast || forceRedirectLogin) {
-        try {
-          localStorage.setItem('playvibe_user', JSON.stringify(session));
-        } catch {
-          // ignore
-        }
-        saveUser(session);
-        setUser(session);
         handleAddAccountRef.current(session);
+        setSignInModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+        setMenuOpen(false);
       } else {
-        try {
-          localStorage.setItem('playvibe_user', JSON.stringify(session));
-        } catch {
-          // ignore
-        }
-        saveUser(session);
-        setUser(session);
         reloadScopedUserState(session.id);
       }
     };

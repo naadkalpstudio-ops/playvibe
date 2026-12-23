@@ -974,6 +974,15 @@ export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null
 
 export async function signOutFirebase(): Promise<void> {
   disableGoogleAutoSelect();
+  clearPhoneRecaptcha();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('playvibe_user');
+      localStorage.removeItem('playvibe_user_backup');
+    }
+  } catch {
+    // ignore storage errors
+  }
   try {
     await signOut(auth);
   } catch {

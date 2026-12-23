@@ -765,24 +765,59 @@ export function maskEmail(email?: string): string {
 
 function normalizeUserRecord(parsed: unknown): UserSession | null {
   if (!isPlainObject(parsed)) return null;
-  if (typeof parsed.id !== 'string' || typeof parsed.handle !== 'string') return null;
   const raw = parsed as Record<string, unknown>;
+  const resolvedId =
+    typeof raw.id === 'string' && raw.id.trim()
+      ? raw.id.trim()
+      : typeof raw.uid === 'string' && raw.uid.trim()
+      ? raw.uid.trim()
+      : '';
+  if (!resolvedId) return null;
   const cleanEmail =
     typeof raw.email === 'string' && raw.email.trim() ? raw.email.trim().toLowerCase() : undefined;
   const cleanMobile =
-    typeof raw.mobile === 'string' && raw.mobile.trim() ? raw.mobile.trim() : undefined;
+    typeof raw.mobile === 'string' && raw.mobile.trim()
+      ? raw.mobile.trim()
+      : typeof raw.phoneNumber === 'string' && raw.phoneNumber.trim()
+      ? raw.phoneNumber.trim()
+      : undefined;
+  const resolvedName =
+    typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim()
+      : typeof raw.displayName === 'string' && raw.displayName.trim()
+      ? raw.displayName.trim()
+      : cleanEmail
+      ? cleanEmail.split('@')[0]
+      : cleanMobile
+      ? `Creator ${cleanMobile.slice(-4)}`
+      : '';
+  const resolvedHandleRaw =
+    typeof raw.handle === 'string' && raw.handle.trim()
+      ? raw.handle.trim()
+      : (resolvedName || `creator${resolvedId.slice(0, 6)}`)
+          .toLowerCase()
+          .replace(/[^a-z0-9_.]/g, '')
+          .slice(0, 22);
+  const resolvedHandle =
+    resolvedHandleRaw.length >= 3 ? resolvedHandleRaw : `${resolvedHandleRaw || 'user'}pv`;
+  const resolvedAvatar =
+    typeof raw.avatar === 'string' && raw.avatar.trim()
+      ? raw.avatar
+      : typeof raw.photoURL === 'string'
+      ? raw.photoURL
+      : '';
   const cleanBizEmail =
     typeof raw.businessEmail === 'string' && raw.businessEmail.trim()
       ? raw.businessEmail.trim()
       : undefined;
   return {
-    id: String(raw.id),
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : String(raw.handle),
-    handle: String(raw.handle),
+    id: resolvedId,
+    name: resolvedName || resolvedHandle,
+    handle: resolvedHandle,
     mobile: cleanMobile,
     email: cleanEmail,
     businessEmail: cleanBizEmail,
-    avatar: typeof raw.avatar === 'string' ? raw.avatar : '',
+    avatar: resolvedAvatar,
     bannerUrl: typeof raw.bannerUrl === 'string' ? raw.bannerUrl : undefined,
     channelBio: typeof raw.channelBio === 'string' ? raw.channelBio : '',
     channelLinks: safeArray<{ label: string; url: string }>(raw.channelLinks),
