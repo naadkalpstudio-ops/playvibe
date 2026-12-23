@@ -2,18 +2,15 @@ import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   Auth,
   browserLocalPersistence,
-  ConfirmationResult,
   createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
-  RecaptchaVerifier,
   sendPasswordResetEmail,
   setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
-  signInWithPhoneNumber,
   signInWithRedirect,
   signOut,
   updateProfile,
@@ -789,144 +786,6 @@ export async function sendAccountPasswordReset(email: string): Promise<void> {
   );
 }
 
-// ---- Phone Number OTP Auth (RecaptchaVerifier + signInWithPhoneNumber) ----
-declare global {
-  interface Window {
-    recaptchaVerifier?: RecaptchaVerifier | null;
-  }
-}
-
-export function normalizePhoneNumberForOtp(
-  rawInput: string,
-  defaultCountryCode = '+91'
-): string {
-  const trimmed = rawInput.trim().replace(/[\s\-()]+/g, '');
-  if (!trimmed) {
-    throw new Error('Please enter your phone number.');
-  }
-  let normalized = trimmed;
-  if (normalized.startsWith('+')) {
-    normalized = `+${normalized.slice(1).replace(/\D/g, '')}`;
-  } else {
-    const digitsOnly = normalized.replace(/\D/g, '');
-    if (!digitsOnly) {
-      throw new Error('Please enter a valid phone number.');
-    }
-    if (defaultCountryCode === '+91' && digitsOnly.length === 10) {
-      normalized = `+91${digitsOnly}`;
-    } else if (defaultCountryCode === '+91' && digitsOnly.length === 11 && digitsOnly.startsWith('0')) {
-      normalized = `+91${digitsOnly.slice(1)}`;
-    } else if (defaultCountryCode === '+91' && digitsOnly.length === 12 && digitsOnly.startsWith('91')) {
-      normalized = `+${digitsOnly}`;
-    } else {
-      normalized = `${defaultCountryCode}${digitsOnly}`;
-    }
-  }
-  if (!/^\+\d{10,15}$/.test(normalized)) {
-    throw new Error('Enter a valid phone number including country code (e.g. +916303517769).');
-  }
-  return normalized;
-}
-
-export function clearPhoneRecaptcha(containerId = 'recaptcha-container'): void {
-  if (typeof window !== 'undefined' && window.recaptchaVerifier) {
-    try {
-      window.recaptchaVerifier.clear();
-    } catch {
-      // ignore verifier teardown errors
-    }
-    window.recaptchaVerifier = null;
-  }
-  if (typeof document !== 'undefined') {
-    const el = document.getElementById(containerId);
-    if (el) el.innerHTML = '';
-    if (containerId !== 'recaptcha-container') {
-      const defaultEl = document.getElementById('recaptcha-container');
-      if (defaultEl) defaultEl.innerHTML = '';
-    }
-    // Remove any orphaned full-screen reCAPTCHA challenge overlay left behind on error/timeout.
-    for (const child of Array.from(document.body.children)) {
-      if (
-        child.tagName === 'DIV' &&
-        child.id !== 'root' &&
-        child.querySelector('iframe[src*="recaptcha/api2/bframe"], iframe[src*="recaptcha/enterprise/bframe"]')
-      ) {
-        child.remove();
-      }
-    }
-  }
-}
-
-export async function sendPhoneOtp(
-  rawPhone: string,
-  containerId = 'recaptcha-container'
-): Promise<{ confirmation: ConfirmationResult; phoneNumber: string }> {
-  clearExplicitSignOutFlag();
-  const phoneNumber = normalizePhoneNumberForOtp(rawPhone, '+91');
-  await ensureBrowserLocalPersistence();
-
-  // Always clear any existing window.recaptchaVerifier and wipe the container DOM first.
-  clearPhoneRecaptcha(containerId);
-
-  if (typeof document === 'undefined' || !document.getElementById(containerId)) {
-    throw new Error('Verification container is not ready. Please try again.');
-  }
-
-  try {
-    const containerEl = document.getElementById(containerId);
-    if (!containerEl) {
-      throw new Error('Verification container is not ready. Please try again.');
-    }
-    containerEl.innerHTML = '';
-    const freshMount = document.createElement('div');
-    freshMount.setAttribute('data-recaptcha-mount', String(Date.now()));
-    containerEl.appendChild(freshMount);
-
-    const verifier = new RecaptchaVerifier(auth, freshMount, {
-      size: 'invisible',
-      callback: () => {},
-      'expired-callback': () => {
-        clearPhoneRecaptcha(containerId);
-      },
-    });
-    if (typeof window !== 'undefined') {
-      window.recaptchaVerifier = verifier;
-    }
-
-    const activeVerifier =
-      (typeof window !== 'undefined' && window.recaptchaVerifier) || verifier;
-
-    const confirmation = await withRejectTimeout(
-      signInWithPhoneNumber(auth, phoneNumber, activeVerifier),
-      45000,
-      'auth/timeout: Phone OTP request timed out after 45 seconds. Please check your connection and try again.'
-    );
-    return { confirmation, phoneNumber };
-  } catch (err) {
-    clearPhoneRecaptcha(containerId);
-    throw err;
-  }
-}
-
-export async function verifyPhoneOtp(
-  confirmation: ConfirmationResult,
-  rawCode: string
-): Promise<FirebaseUser> {
-  const code = rawCode.replace(/\D/g, '').trim();
-  if (code.length !== 6) {
-    throw new Error('Please enter the 6-digit OTP code.');
-  }
-  clearExplicitSignOutFlag();
-  await ensureBrowserLocalPersistence();
-  const credential = await withRejectTimeout(
-    confirmation.confirm(code),
-    45000,
-    'auth/timeout: OTP verification timed out after 45 seconds. Please try again.'
-  );
-  clearPhoneRecaptcha();
-  return credential.user;
-}
-
 export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
   try {
     if (typeof auth.authStateReady === 'function') {
@@ -974,7 +833,6 @@ export async function consumeGoogleRedirectResult(): Promise<FirebaseUser | null
 
 export async function signOutFirebase(): Promise<void> {
   disableGoogleAutoSelect();
-  clearPhoneRecaptcha();
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('playvibe_user');

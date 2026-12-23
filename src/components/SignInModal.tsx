@@ -11,20 +11,16 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { ConfirmationResult } from 'firebase/auth';
 import { UserSession } from '../types';
 import { maskEmail, safeArray, validateChannelHandle } from '../utils/db';
 import {
-  clearPhoneRecaptcha,
   disableGoogleAutoSelect,
   saveRegisteredUserProfileSDK,
   sendAccountPasswordReset,
-  sendPhoneOtp,
   signInWithEmailPassword,
   signInWithGoogleAccountPicker,
   signUpWithEmailPassword,
   syncUserProfileToCloud,
-  verifyPhoneOtp,
 } from '../utils/firebase';
 import { BrandLogoSVG, makeChannelAvatar } from './BrandLogo';
 import { SmartImage } from './SmartImage';
@@ -124,7 +120,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   onToast,
 }) => {
   const [view, setView] = useState<'login' | 'signup' | 'accounts'>('login');
-  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -138,12 +133,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     email?: string;
     password?: string;
   }>({});
-
-  const [phoneInput, setPhoneInput] = useState('+91');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpConfirmation, setOtpConfirmation] = useState<ConfirmationResult | null>(null);
-  const [otpSentTo, setOtpSentTo] = useState('');
-  const [phoneLoading, setPhoneLoading] = useState(false);
 
   const [error, setError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -239,29 +228,16 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   useEffect(() => {
     if (open) {
       setView('login');
-      setAuthMethod('email');
       setError('');
       setStatusMessage('');
       setSignUpFieldErrors({});
       setEmailLoading(false);
       setResetLoading(false);
       setGoogleLoading(false);
-      setPhoneLoading(false);
-      setOtpCode('');
-      setOtpConfirmation(null);
-      setOtpSentTo('');
       setShowPassword(false);
       setShowSignUpPassword(false);
-    } else {
-      clearPhoneRecaptcha();
     }
   }, [open]);
-
-  useEffect(() => {
-    return () => {
-      clearPhoneRecaptcha();
-    };
-  }, []);
 
   if (!open) return null;
 
@@ -271,7 +247,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     if (externalError) onClearExternalError?.();
   };
 
-  const isBusy = emailLoading || resetLoading || googleLoading || phoneLoading;
+  const isBusy = emailLoading || resetLoading || googleLoading;
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -372,57 +348,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     }
   };
 
-  const handleSendOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearAllErrors();
-    setStatusMessage('');
-    setPhoneLoading(true);
-    try {
-      const { confirmation, phoneNumber } = await sendPhoneOtp(
-        phoneInput,
-        'recaptcha-container'
-      );
-      setOtpConfirmation(confirmation);
-      setOtpSentTo(phoneNumber);
-      setOtpCode('');
-      setStatusMessage(`6-digit OTP sent to ${phoneNumber}.`);
-      notify(`OTP sent to ${phoneNumber}`);
-    } catch (err: unknown) {
-      const msg = formatFirebaseAuthError(err, 'Failed to send OTP. Please try again.');
-      setError(msg);
-      notify(msg);
-    } finally {
-      setPhoneLoading(false);
-    }
-  };
-
-  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otpConfirmation) return;
-    clearAllErrors();
-    setStatusMessage('');
-    setPhoneLoading(true);
-    try {
-      const fbUser = await verifyPhoneOtp(otpConfirmation, otpCode);
-      const resolvedPhone = fbUser.phoneNumber || otpSentTo || phoneInput.trim();
-      finalizeSession({
-        uid: fbUser.uid,
-        mobile: resolvedPhone,
-        email: fbUser.email || undefined,
-        name: fbUser.displayName || `Creator ${resolvedPhone.slice(-4)}`,
-        picture: fbUser.photoURL || undefined,
-      });
-      notify('Logged in with Phone OTP!');
-      onClose();
-    } catch (err: unknown) {
-      const msg = formatFirebaseAuthError(err, 'Invalid OTP code. Please try again.');
-      setError(msg);
-      notify(msg);
-    } finally {
-      setPhoneLoading(false);
-    }
-  };
-
   const handleContinueWithGoogle = async () => {
     clearAllErrors();
     setStatusMessage('');
@@ -454,25 +379,10 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     clearAllErrors();
     setStatusMessage('');
     setSignUpFieldErrors({});
-    if (next === 'accounts') {
-      clearPhoneRecaptcha();
-    }
     if (next === 'signup' && email.trim() && !signUpEmail.trim()) {
       setSignUpEmail(email.trim());
     }
     setView(next);
-  };
-
-  const switchAuthMethod = (next: 'email' | 'phone') => {
-    if (next === authMethod) return;
-    clearAllErrors();
-    setStatusMessage('');
-    if (next !== 'phone') {
-      clearPhoneRecaptcha();
-      setOtpConfirmation(null);
-      setOtpCode('');
-    }
-    setAuthMethod(next);
   };
 
   return (
@@ -605,165 +515,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             </div>
           )}
 
-          {(view === 'login' || view === 'signup') && (
-            <div
-              role="tablist"
-              aria-label="Sign-in method"
-              className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/70 border border-slate-200"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authMethod === 'email'}
-                disabled={isBusy}
-                onClick={() => switchAuthMethod('email')}
-                className={`h-10 rounded-xl text-[13.5px] font-bold transition-all disabled:opacity-60 ${
-                  authMethod === 'email'
-                    ? 'bg-white text-[#2563EB] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0F172A]'
-                }`}
-              >
-                Email
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authMethod === 'phone'}
-                disabled={isBusy}
-                onClick={() => switchAuthMethod('phone')}
-                className={`h-10 rounded-xl text-[13.5px] font-bold transition-all disabled:opacity-60 ${
-                  authMethod === 'phone'
-                    ? 'bg-white text-[#2563EB] shadow-sm'
-                    : 'text-slate-600 hover:text-[#0F172A]'
-                }`}
-              >
-                Phone
-              </button>
-            </div>
-          )}
-
-          {(view === 'login' || view === 'signup') && authMethod === 'phone' && (
-            <>
-              {!otpConfirmation ? (
-                <form onSubmit={handleSendOtpSubmit} noValidate className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="pv-login-phone"
-                      className="block text-xs font-semibold text-slate-700 pl-1"
-                    >
-                      Phone Number
-                    </label>
-                    <input
-                      id="pv-login-phone"
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      placeholder="+91 98765 43210"
-                      value={phoneInput}
-                      onChange={(e) => {
-                        setPhoneInput(e.target.value);
-                        clearAllErrors();
-                      }}
-                      disabled={isBusy}
-                      className="w-full h-12 px-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 outline-none text-[15px] font-medium tracking-wide text-[#0F172A] placeholder:text-slate-400 transition-colors disabled:opacity-60"
-                    />
-                    <p className="text-[11.5px] text-slate-500 pl-1">
-                      Default country code <span className="font-semibold text-slate-700">+91</span>{' '}
-                      (India). We&apos;ll send a 6-digit SMS OTP.
-                    </p>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isBusy}
-                    className="w-full h-12 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold text-[15px] shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-65"
-                  >
-                    {phoneLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>{phoneLoading ? 'Sending OTP...' : 'Send OTP'}</span>
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyOtpSubmit} noValidate className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between pl-1">
-                      <label
-                        htmlFor="pv-login-otp"
-                        className="block text-xs font-semibold text-slate-700"
-                      >
-                        Enter 6-digit OTP
-                      </label>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => {
-                          clearPhoneRecaptcha();
-                          setOtpConfirmation(null);
-                          setOtpCode('');
-                          clearAllErrors();
-                          setStatusMessage('');
-                        }}
-                        className="text-xs font-semibold text-[#2563EB] hover:underline"
-                      >
-                        Change number
-                      </button>
-                    </div>
-                    <input
-                      id="pv-login-otp"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="123456"
-                      value={otpCode}
-                      onChange={(e) => {
-                        setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                        clearAllErrors();
-                      }}
-                      disabled={isBusy}
-                      className="w-full h-12 px-4 rounded-2xl bg-white border border-slate-200 hover:border-slate-300 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 outline-none text-[18px] font-bold tracking-[0.35em] text-center text-[#0F172A] placeholder:text-slate-300 transition-colors disabled:opacity-60"
-                    />
-                    <p className="text-[11.5px] text-slate-500 pl-1">
-                      Sent to <span className="font-semibold text-slate-700">{otpSentTo}</span>
-                    </p>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isBusy || otpCode.length !== 6}
-                    className="w-full h-12 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold text-[15px] shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-65"
-                  >
-                    {phoneLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>{phoneLoading ? 'Verifying OTP...' : 'Verify & Log in'}</span>
-                  </button>
-                </form>
-              )}
-
-              <div id="recaptcha-container" />
-
-              {/* Divider with "or" */}
-              <div className="flex items-center gap-3 py-0.5" aria-hidden="true">
-                <div className="flex-1 h-px bg-slate-200" />
-                <span className="text-xs font-medium text-slate-400">or</span>
-                <div className="flex-1 h-px bg-slate-200" />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleContinueWithGoogle()}
-                disabled={isBusy}
-                className="w-full h-12 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-[14.5px] shadow-xs transition-colors flex items-center justify-center gap-3 disabled:opacity-65"
-              >
-                {googleLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
-                ) : (
-                  <GoogleMark className="w-5 h-5 shrink-0" />
-                )}
-                <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-              </button>
-            </>
-          )}
-
-          {view === 'login' && authMethod === 'email' && (
+          {view === 'login' && (
             <>
               <form onSubmit={handleLoginSubmit} noValidate className="space-y-3.5">
                 <div className="space-y-1.5">
@@ -893,7 +645,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             </>
           )}
 
-          {view === 'signup' && authMethod === 'email' && (
+          {view === 'signup' && (
             <>
               <form onSubmit={handleSignUpSubmit} noValidate className="space-y-3.5">
                 <div className="space-y-1.5">
