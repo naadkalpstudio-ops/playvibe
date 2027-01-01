@@ -2745,6 +2745,53 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             </div>
           ) : (
             <div className="rounded-2xl bg-[#FFFFFF] dark:bg-[#12131A] border border-[#E5E7EB] dark:border-white/10 p-3.5 text-left space-y-2.5 max-h-[64vh] overflow-y-auto overscroll-contain">
+              <div
+                role="tablist"
+                aria-label="Authentication mode"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-white/5 border border-[#E5E7EB] dark:border-white/10"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authViewMode === 'login'}
+                  onClick={() => {
+                    setRegErrors({});
+                    setGoogleAuthErrMsg('');
+                    setLoginStatusMsg('');
+                    onClearExternalAuthError?.();
+                    setAuthViewMode('login');
+                  }}
+                  className={`h-8 rounded-lg text-xs font-extrabold transition-colors ${
+                    authViewMode === 'login'
+                      ? 'bg-[#2563EB] text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-[#0F0F0F] dark:hover:text-white'
+                  }`}
+                >
+                  Log In
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authViewMode === 'register'}
+                  onClick={() => {
+                    setRegErrors({});
+                    setGoogleAuthErrMsg('');
+                    setLoginStatusMsg('');
+                    onClearExternalAuthError?.();
+                    if (loginEmail.trim() && !regEmail.trim()) {
+                      setRegEmail(loginEmail.trim());
+                    }
+                    setAuthViewMode('register');
+                  }}
+                  className={`h-8 rounded-lg text-xs font-extrabold transition-colors ${
+                    authViewMode === 'register'
+                      ? 'bg-[#2563EB] text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-[#0F0F0F] dark:hover:text-white'
+                  }`}
+                >
+                  Sign Up
+                </button>
+              </div>
               {authViewMode === 'login' ? (
                 <form noValidate onSubmit={(e) => void handleEmailLoginSubmit(e)} className="space-y-2.5">
                   <div>
@@ -2833,7 +2880,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     disabled={loginSubmitting || resetSending || googleSigningIn}
                     className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
                   >
-                    {loginSubmitting ? 'Logging in...' : 'Log in'}
+                    {loginSubmitting ? 'Logging in...' : 'Log In'}
                   </button>
 
                   <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
@@ -3016,7 +3063,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     disabled={regSubmitting || googleSigningIn}
                     className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
                   >
-                    {regSubmitting ? 'Creating account...' : 'Create account'}
+                    {regSubmitting ? 'Creating account...' : 'Create Account'}
                   </button>
 
                   <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">

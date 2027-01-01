@@ -532,6 +532,41 @@ export const SignInModal: React.FC<SignInModalProps> = ({
             </div>
           )}
 
+          {view !== 'accounts' && (
+            <div
+              role="tablist"
+              aria-label="Authentication mode"
+              className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-white/90 border border-slate-200 shadow-xs"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'login'}
+                onClick={() => switchView('login')}
+                className={`h-11 rounded-xl text-sm font-bold transition-all ${
+                  view === 'login'
+                    ? 'bg-[#2563EB] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-[#0F172A]'
+                }`}
+              >
+                Log In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'signup'}
+                onClick={() => switchView('signup')}
+                className={`h-11 rounded-xl text-sm font-bold transition-all ${
+                  view === 'signup'
+                    ? 'bg-[#2563EB] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-[#0F172A]'
+                }`}
+              >
+                Sign Up
+              </button>
+            </div>
+          )}
+
           {view === 'login' && (
             <>
               <form onSubmit={handleLoginSubmit} noValidate className="space-y-3.5">
@@ -611,7 +646,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   className="w-full h-12 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold text-[15px] shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-65"
                 >
                   {emailLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{emailLoading ? 'Logging in...' : 'Log in'}</span>
+                  <span>{emailLoading ? 'Logging in...' : 'Log In'}</span>
                 </button>
               </form>
 
@@ -779,7 +814,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                   className="w-full h-12 mt-1 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] text-white font-bold text-[15px] shadow-sm shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-65"
                 >
                   {emailLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{emailLoading ? 'Creating account...' : 'Create account'}</span>
+                  <span>{emailLoading ? 'Creating account...' : 'Create Account'}</span>
                 </button>
               </form>
 
