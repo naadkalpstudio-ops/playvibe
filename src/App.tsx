@@ -3209,14 +3209,14 @@ export default function App() {
       const rawMsg = err instanceof Error ? err.message : 'Google Sign-In failed.';
       const fullErr =
         code === 'auth/unauthorized-domain'
-          ? `${code}: This domain is not authorized in Firebase Authentication settings.`
+          ? 'Google Sign-In is not authorized for this domain yet. Please use Email + Password above.'
           : code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
-          ? `${code}: Google sign-in was cancelled. Tap "Continue with Google" to try again.`
+          ? 'Google sign-in was cancelled. Tap "Continue with Google" to try again.'
           : code === 'auth/popup-blocked'
-          ? `${code}: Popup blocked by browser. Please allow popups and try again.`
+          ? 'Popup blocked by browser. Please use Email + Password above.'
           : code === 'auth/network-request-failed'
-          ? `${code}: Network unavailable. Check your internet connection.`
-          : `${code}: ${rawMsg}`;
+          ? 'Network unavailable. Check your internet connection and try again.'
+          : rawMsg;
       setGoogleAuthError(fullErr);
       showAppToast(`Google Sign-In failed (${code})`);
       setMenuOpen(false);

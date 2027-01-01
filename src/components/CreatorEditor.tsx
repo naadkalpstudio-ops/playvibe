@@ -67,16 +67,12 @@ import {
   uploadFileToCloudinary,
 } from '../utils/cloudinary';
 import {
-  browserLocalPersistence,
-  setPersistence,
-  signInWithRedirect,
-} from 'firebase/auth';
-import {
   auth,
   ensureFirebaseAuthForPublish,
-  googleProvider,
   isRemoteHostedMediaUrl,
   pushCloudVideoSDK,
+  signInWithGoogleSmart,
+  syncUserProfileToCloud,
   uploadMediaBlobToCloudStorage,
 } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar, PLAYVIBE_COMPANY_LOGO_SVG } from './BrandLogo';
@@ -867,19 +863,59 @@ export const CreatorEditor: React.FC<CreatorEditorProps> = ({
     setGoogleSigningIn(true);
 
     try {
-      await setPersistence(auth, browserLocalPersistence);
-      await signInWithRedirect(auth, googleProvider);
+      const { user: fbUser, status } = await signInWithGoogleSmart();
+      if (status === 'redirecting') {
+        return;
+      }
+      if (status === 'cancelled' || !fbUser) {
+        setGoogleSigningIn(false);
+        return;
+      }
+      const emailLower = (fbUser.email || '').trim().toLowerCase() || undefined;
+      const displayName =
+        fbUser.displayName?.trim() ||
+        (emailLower ? emailLower.split('@')[0] : 'PlayVibe Creator');
+      const rawHandle =
+        displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const session: UserSession = {
+        id: fbUser.uid,
+        name: displayName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: emailLower,
+        avatar: fbUser.photoURL || makeChannelAvatar(displayName, '#2563EB', '#06B6D4'),
+        channelBio: `Official PlayVibe channel for ${displayName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem(
+          'playvibe_user',
+          JSON.stringify({
+            ...session,
+            uid: fbUser.uid,
+            displayName,
+            email: emailLower || null,
+            photoURL: fbUser.photoURL || null,
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      onAuthSuccess?.(session);
+      setGoogleSigningIn(false);
+      onToast?.(`Signed in as ${displayName} ✓`);
+      void syncUserProfileToCloud(session).catch(() => {});
     } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : 'auth/redirect-failed';
       const message =
-        typeof err === 'object' && err !== null && 'message' in err
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message?: string }).message)
-          : String(err || 'Google Sign-In failed.');
-      setGoogleAuthError(`${code}: ${message}`);
-      onToast?.(`Google Sign-In error: ${code}`);
+          : 'Google Sign-In failed. Please use Email + Password above.';
+      setGoogleAuthError(message);
+      onToast?.(message);
       setGoogleSigningIn(false);
     }
   };

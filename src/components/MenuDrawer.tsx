@@ -73,11 +73,8 @@ import {
   UserSession,
 } from '../types';
 import {
-  browserLocalPersistence,
   createUserWithEmailAndPassword,
-  setPersistence,
   signInWithEmailAndPassword,
-  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -85,10 +82,10 @@ import {
   CreatorMonetizationStats,
   ensureBrowserLocalPersistence,
   fetchCreatorMonetizationStatsSDK,
-  googleProvider,
   saveMonetizationInterestSDK,
   saveRegisteredUserProfileSDK,
   sendAccountPasswordReset,
+  signInWithGoogleSmart,
   syncUserProfileToCloud,
   withRejectTimeout,
 } from '../utils/firebase';
@@ -672,23 +669,76 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
   const handleDirectGoogleSignIn = async () => {
     setGoogleAuthErrMsg('');
+    setLoginStatusMsg('');
     onClearExternalAuthError?.();
     setGoogleSigningIn(true);
 
     try {
-      await setPersistence(auth, browserLocalPersistence);
-      await signInWithRedirect(auth, googleProvider);
+      const { user: fbUser, status } = await signInWithGoogleSmart();
+      if (status === 'redirecting') {
+        return;
+      }
+      if (status === 'cancelled' || !fbUser) {
+        setGoogleSigningIn(false);
+        return;
+      }
+      const emailLower = (fbUser.email || '').trim().toLowerCase() || undefined;
+      const displayName =
+        fbUser.displayName?.trim() ||
+        (emailLower ? emailLower.split('@')[0] : 'PlayVibe Creator');
+      const rawHandle =
+        displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
+        `creator${Math.floor(100 + Math.random() * 899)}`;
+      const session: UserSession = {
+        id: fbUser.uid,
+        name: displayName,
+        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
+        email: emailLower,
+        avatar: fbUser.photoURL || makeChannelAvatar(displayName, '#2563EB', '#06B6D4'),
+        channelBio: `Official PlayVibe channel for ${displayName}.`,
+        verified: false,
+        vibeCount: 0,
+        signedInAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem(
+          'playvibe_user',
+          JSON.stringify({
+            ...session,
+            uid: fbUser.uid,
+            displayName,
+            email: emailLower || null,
+            photoURL: fbUser.photoURL || null,
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      onAuthSuccess?.(session);
+      setGoogleSigningIn(false);
+      onClose();
+      onToast?.(`Signed in as ${displayName} ✓`);
+      void (async () => {
+        try {
+          await syncUserProfileToCloud(session);
+        } catch {
+          // non-fatal background sync
+        }
+      })();
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: string }).code)
-          : 'auth/redirect-failed';
+          : '';
       const message =
-        typeof err === 'object' && err !== null && 'message' in err
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message?: string }).message)
-          : String(err || 'Google Sign-In failed.');
-      setGoogleAuthErrMsg(`${code}: ${message}`);
-      onToast?.(`Google Sign-In error: ${code}`);
+          : 'Google Sign-In failed. Please use Email + Password above.';
+      const displayMsg = code && !message.includes(code) ? `${message}` : message;
+      setGoogleAuthErrMsg(displayMsg);
+      onToast?.(displayMsg);
       setGoogleSigningIn(false);
     }
   };
@@ -696,16 +746,17 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   const handleEmailLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = loginEmail.trim();
-    if (!cleanEmail) {
-      setGoogleAuthErrMsg('Please enter your email address.');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setGoogleAuthErrMsg('Please enter a valid email address.');
       return;
     }
-    if (!loginPassword) {
-      setGoogleAuthErrMsg('Please enter your password.');
+    if (!loginPassword || loginPassword.length < 6) {
+      setGoogleAuthErrMsg('Password must be at least 6 characters.');
       return;
     }
 
     setGoogleAuthErrMsg('');
+    setLoginStatusMsg('');
     onClearExternalAuthError?.();
     setLoginSubmitting(true);
 
@@ -713,8 +764,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       await ensureBrowserLocalPersistence();
       const cred = await withRejectTimeout(
         signInWithEmailAndPassword(auth, cleanEmail, loginPassword),
-        15000,
-        'Login timed out after 15 seconds. Please check your connection and try again.'
+        12000,
+        'Login timed out after 12 seconds. Please check your connection and try again.'
       );
       const fbUser = cred.user;
       const emailLower = (fbUser.email || cleanEmail).trim().toLowerCase();
@@ -735,7 +786,16 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         signedInAt: new Date().toISOString(),
       };
       try {
-        localStorage.setItem('playvibe_user', JSON.stringify(session));
+        localStorage.setItem(
+          'playvibe_user',
+          JSON.stringify({
+            ...session,
+            uid: fbUser.uid,
+            displayName,
+            email: emailLower,
+            photoURL: fbUser.photoURL || null,
+          })
+        );
       } catch {
         // ignore storage quota errors
       }

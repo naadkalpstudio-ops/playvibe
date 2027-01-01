@@ -18,7 +18,7 @@ import {
   saveRegisteredUserProfileSDK,
   sendAccountPasswordReset,
   signInWithEmailPassword,
-  signInWithGoogleAccountPicker,
+  signInWithGoogleSmart,
   signUpWithEmailPassword,
   syncUserProfileToCloud,
 } from '../utils/firebase';
@@ -194,7 +194,16 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         };
 
     try {
-      localStorage.setItem('playvibe_user', JSON.stringify(session));
+      localStorage.setItem(
+        'playvibe_user',
+        JSON.stringify({
+          ...session,
+          uid: session.id,
+          displayName: session.name,
+          email: session.email || null,
+          photoURL: session.avatar || null,
+        })
+      );
     } catch {
       // ignore storage quota errors
     }
@@ -258,8 +267,8 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setError('Please enter a valid email address.');
       return;
     }
-    if (!password) {
-      setError('Please enter your password.');
+    if (!password || password.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
     setEmailLoading(true);
@@ -353,22 +362,30 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     setStatusMessage('');
     setGoogleLoading(true);
     try {
-      const fbUser = await signInWithGoogleAccountPicker();
-      if (fbUser) {
-        finalizeSession({
-          uid: fbUser.uid,
-          email: fbUser.email || undefined,
-          name:
-            fbUser.displayName ||
-            (fbUser.email ? fbUser.email.split('@')[0] : 'PlayVibe Creator'),
-          picture: fbUser.photoURL || undefined,
-        });
-        notify('Signed in with Google!');
-        onClose();
+      const { user: fbUser, status } = await signInWithGoogleSmart();
+      if (status === 'redirecting') {
+        return;
       }
-      // On mobile redirect, browser navigates away while keeping loader visible.
+      if (status === 'cancelled' || !fbUser) {
+        setGoogleLoading(false);
+        return;
+      }
+      finalizeSession({
+        uid: fbUser.uid,
+        email: fbUser.email || undefined,
+        name:
+          fbUser.displayName ||
+          (fbUser.email ? fbUser.email.split('@')[0] : 'PlayVibe Creator'),
+        picture: fbUser.photoURL || undefined,
+      });
+      setGoogleLoading(false);
+      notify('Signed in with Google!');
+      onClose();
     } catch (err: unknown) {
-      const msg = formatFirebaseAuthError(err, 'Google sign-in failed.');
+      const msg = formatFirebaseAuthError(
+        err,
+        'Google sign-in failed. Please use Email + Password above.'
+      );
       setError(msg);
       notify(msg);
       setGoogleLoading(false);

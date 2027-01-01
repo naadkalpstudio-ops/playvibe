@@ -11,6 +11,7 @@ import {
   setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signInWithRedirect,
   signOut,
   updateProfile,
@@ -174,7 +175,7 @@ export async function ensureBrowserLocalPersistence(): Promise<void> {
   try {
     await withRejectTimeout(
       setPersistence(auth, browserLocalPersistence),
-      5000,
+      1500,
       'Persistence setup timed out.'
     );
   } catch {
@@ -733,17 +734,91 @@ googleProvider.addScope('email');
 googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// ---- Google Auth (Single Redirect Flow with browserLocalPersistence) ----
+export interface GoogleSignInResult {
+  user: FirebaseUser | null;
+  status: 'signed_in' | 'redirecting' | 'cancelled';
+}
+
+function makeGoogleAuthError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+// ---- Google Auth (Popup first, auto-fallback to Redirect when blocked on mobile) ----
+export async function signInWithGoogleSmart(): Promise<GoogleSignInResult> {
+  clearExplicitSignOutFlag();
+  await ensureBrowserLocalPersistence();
+
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return { user: result.user, status: 'signed_in' };
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code)
+        : '';
+
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { user: null, status: 'cancelled' };
+    }
+
+    if (
+      code === 'auth/unauthorized-domain' ||
+      code === 'auth/operation-not-allowed' ||
+      code === 'auth/configuration-not-found' ||
+      code === 'auth/invalid-api-key' ||
+      code === 'auth/app-not-authorized'
+    ) {
+      throw makeGoogleAuthError(
+        code,
+        'Google Sign-In is not authorized or enabled for this domain yet. Please use Email + Password above.'
+      );
+    }
+
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported'
+    ) {
+      try {
+        await signInWithRedirect(auth, googleProvider);
+        return { user: null, status: 'redirecting' };
+      } catch (redirectErr: unknown) {
+        const redirectCode =
+          typeof redirectErr === 'object' && redirectErr !== null && 'code' in redirectErr
+            ? String((redirectErr as { code?: string }).code)
+            : 'auth/redirect-failed';
+        throw makeGoogleAuthError(
+          redirectCode,
+          'Google Sign-In could not complete on this browser. Please use Email + Password above.'
+        );
+      }
+    }
+
+    const rawMsg =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message?: string }).message)
+        : '';
+    throw makeGoogleAuthError(
+      code || 'auth/google-signin-failed',
+      rawMsg
+        ? `${rawMsg} Please try again or use Email + Password above.`
+        : 'Google Sign-In failed. Please use Email + Password above.'
+    );
+  }
+}
+
 export async function signInWithGoogleAccountPicker(_options?: {
   allowRedirectFallback?: boolean;
 }): Promise<FirebaseUser | null> {
-  clearExplicitSignOutFlag();
-  await setPersistence(auth, browserLocalPersistence);
-  await signInWithRedirect(auth, googleProvider);
-  return null;
+  const res = await signInWithGoogleSmart();
+  return res.user;
 }
 
-// ---- Email & Password Auth (browserLocalPersistence, 15s timeout, non-blocking profile) ----
+// ---- Email & Password Auth (browserLocalPersistence, 12s timeout, non-blocking profile) ----
 export async function signInWithEmailPassword(
   email: string,
   password: string
@@ -752,8 +827,8 @@ export async function signInWithEmailPassword(
   await ensureBrowserLocalPersistence();
   const credential = await withRejectTimeout(
     signInWithEmailAndPassword(auth, email.trim(), password),
-    15000,
-    'Login timed out after 15 seconds. Please check your connection and try again.'
+    12000,
+    'Login timed out after 12 seconds. Please check your connection and try again.'
   );
   return credential.user;
 }
@@ -767,8 +842,8 @@ export async function signUpWithEmailPassword(
   await ensureBrowserLocalPersistence();
   const credential = await withRejectTimeout(
     createUserWithEmailAndPassword(auth, email.trim(), password),
-    15000,
-    'Sign-up timed out after 15 seconds. Please check your connection and try again.'
+    12000,
+    'Sign-up timed out after 12 seconds. Please check your connection and try again.'
   );
   const cleanName = fullName.trim();
   if (cleanName) {
