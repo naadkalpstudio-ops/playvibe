@@ -84,7 +84,6 @@ import {
   saveMonetizationInterestSDK,
   saveRegisteredUserProfileSDK,
   sendAccountPasswordReset,
-  signInWithGoogleSmart,
   syncUserProfileToCloud,
 } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
@@ -466,7 +465,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     password?: string;
   }>({});
   const [regSubmitting, setRegSubmitting] = useState(false);
-  const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [googleAuthErrMsg, setGoogleAuthErrMsg] = useState('');
 
   const displayedAuthError = googleAuthErrMsg || externalAuthError || '';
@@ -663,82 +661,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setStudioUrlError('');
     setSecretStudioModalOpen(false);
     onToast?.('PlayVibe Studio reset to Upcoming');
-  };
-
-  const handleDirectGoogleSignIn = async () => {
-    setGoogleAuthErrMsg('');
-    setLoginStatusMsg('');
-    onClearExternalAuthError?.();
-    setGoogleSigningIn(true);
-
-    try {
-      const { user: fbUser, status } = await signInWithGoogleSmart();
-      if (status === 'redirecting') {
-        return;
-      }
-      if (status === 'cancelled' || !fbUser) {
-        setGoogleSigningIn(false);
-        return;
-      }
-      const emailLower = (fbUser.email || '').trim().toLowerCase() || undefined;
-      const displayName =
-        fbUser.displayName?.trim() ||
-        (emailLower ? emailLower.split('@')[0] : 'PlayVibe Creator');
-      const rawHandle =
-        displayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 22) ||
-        `creator${Math.floor(100 + Math.random() * 899)}`;
-      const session: UserSession = {
-        id: fbUser.uid,
-        name: displayName,
-        handle: rawHandle.length >= 3 ? rawHandle : `${rawHandle}pv`,
-        email: emailLower,
-        avatar: fbUser.photoURL || makeChannelAvatar(displayName, '#2563EB', '#06B6D4'),
-        channelBio: `Official PlayVibe channel for ${displayName}.`,
-        verified: false,
-        vibeCount: 0,
-        signedInAt: new Date().toISOString(),
-      };
-      try {
-        localStorage.setItem(
-          'playvibe_user',
-          JSON.stringify({
-            ...session,
-            uid: fbUser.uid,
-            displayName,
-            email: emailLower || null,
-            photoURL: fbUser.photoURL || null,
-          })
-        );
-      } catch {
-        // ignore storage quota errors
-      }
-      onAuthSuccess?.(session);
-      setGoogleSigningIn(false);
-      onClose();
-      onToast?.(`Signed in as ${displayName} ✓`);
-      void (async () => {
-        try {
-          await syncUserProfileToCloud(session);
-        } catch {
-          // non-fatal background sync
-        }
-      })();
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      const message =
-        err instanceof Error
-          ? err.message
-          : typeof err === 'object' && err !== null && 'message' in err
-          ? String((err as { message?: string }).message)
-          : 'Google Sign-In failed. Please use Email + Password above.';
-      const displayMsg = code && !message.includes(code) ? `${message}` : message;
-      setGoogleAuthErrMsg(displayMsg);
-      onToast?.(displayMsg);
-      setGoogleSigningIn(false);
-    }
   };
 
   const handleEmailLoginSubmit = async (e: React.FormEvent) => {
@@ -1179,7 +1101,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                           <p className="text-[11.5px] text-slate-400 leading-snug">
                             {user
                               ? `Live channel stats for @${user.handle}`
-                              : 'Sign in with Google to track your live progress'}
+                              : 'Sign in with Email to track your live progress'}
                           </p>
                         </div>
                       </div>
@@ -1355,10 +1277,13 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                     {!user && (
                       <button
                         type="button"
-                        onClick={() => void handleDirectGoogleSignIn()}
+                        onClick={() => {
+                          onClose();
+                          onSignIn();
+                        }}
                         className="w-full h-10 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold flex items-center justify-center gap-2 transition-colors"
                       >
-                        <span>Sign in with Google to sync channel stats</span>
+                        <span>Sign in to sync channel stats</span>
                       </button>
                     )}
                   </div>
@@ -2688,7 +2613,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
           </button>
         </header>
 
-        {/* Top Account Section: Continue with Google (signed out) OR Google Profile Card (signed in) */}
+        {/* Top Account Section: Email & Password Auth Card (signed out) OR Profile Card (signed in) */}
         <div className="shrink-0 px-3.5 py-3 border-b border-[#E5E7EB] dark:border-white/10 bg-[#F8FAFC] dark:bg-[#12131A]/75">
           {user ? (
             <div className="flex items-center gap-3">
@@ -2829,7 +2754,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                       if (googleAuthErrMsg) setGoogleAuthErrMsg('');
                       if (externalAuthError) onClearExternalAuthError?.();
                     }}
-                    disabled={loginSubmitting || googleSigningIn}
+                    disabled={loginSubmitting}
                     className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border border-[#D1D5DB] dark:border-white/15 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] disabled:opacity-60"
                   />
 
@@ -2844,7 +2769,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         if (googleAuthErrMsg) setGoogleAuthErrMsg('');
                         if (externalAuthError) onClearExternalAuthError?.();
                       }}
-                      disabled={loginSubmitting || googleSigningIn}
+                      disabled={loginSubmitting}
                       className="w-full h-10 pl-3 pr-10 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border border-[#D1D5DB] dark:border-white/15 text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] disabled:opacity-60"
                     />
                     <button
@@ -2864,7 +2789,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                   <div className="flex justify-end -mt-1">
                     <button
                       type="button"
-                      disabled={loginSubmitting || resetSending || googleSigningIn}
+                      disabled={loginSubmitting || resetSending}
                       onClick={() => void handleDrawerForgotPassword()}
                       className="text-[11px] font-bold text-[#2563EB] dark:text-[#60A5FA] hover:underline disabled:opacity-60"
                     >
@@ -2874,43 +2799,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
                   <button
                     type="submit"
-                    disabled={loginSubmitting || resetSending || googleSigningIn}
+                    disabled={loginSubmitting || resetSending}
                     className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
                   >
                     {loginSubmitting ? 'Logging in...' : 'Log In'}
-                  </button>
-
-                  <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
-                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
-                    <span className="text-[11px] font-medium text-slate-400">or</span>
-                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={googleSigningIn || loginSubmitting}
-                    onClick={() => void handleDirectGoogleSignIn()}
-                    className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-white text-[#1F2937] border border-[#D1D5DB] dark:border-white/20 text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-slate-50 transition-colors shadow-xs disabled:opacity-60"
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                    <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
                   </button>
 
                   <p className="text-center text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
@@ -2969,7 +2861,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         setRegName(e.target.value);
                         if (regErrors.name) setRegErrors((prev) => ({ ...prev, name: undefined }));
                       }}
-                      disabled={regSubmitting || googleSigningIn}
+                      disabled={regSubmitting}
                       className={`w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
                         regErrors.name
                           ? 'border-red-500 focus:border-red-500'
@@ -2999,7 +2891,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                         setRegEmail(e.target.value);
                         if (regErrors.email) setRegErrors((prev) => ({ ...prev, email: undefined }));
                       }}
-                      disabled={regSubmitting || googleSigningIn}
+                      disabled={regSubmitting}
                       className={`w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
                         regErrors.email
                           ? 'border-red-500 focus:border-red-500'
@@ -3030,7 +2922,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
                           if (regErrors.password)
                             setRegErrors((prev) => ({ ...prev, password: undefined }));
                         }}
-                        disabled={regSubmitting || googleSigningIn}
+                        disabled={regSubmitting}
                         className={`w-full h-10 pl-3 pr-10 rounded-xl bg-[#FFFFFF] dark:bg-[#181B25] border text-xs text-[#0F0F0F] dark:text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
                           regErrors.password
                             ? 'border-red-500 focus:border-red-500'
@@ -3057,43 +2949,10 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
                   <button
                     type="submit"
-                    disabled={regSubmitting || googleSigningIn}
+                    disabled={regSubmitting}
                     className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold transition-colors shadow-sm disabled:opacity-60"
                   >
                     {regSubmitting ? 'Creating account...' : 'Create Account'}
-                  </button>
-
-                  <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
-                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
-                    <span className="text-[11px] font-medium text-slate-400">or</span>
-                    <div className="flex-1 h-px bg-[#E5E7EB] dark:bg-white/10" />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={googleSigningIn || regSubmitting}
-                    onClick={() => void handleDirectGoogleSignIn()}
-                    className="w-full h-10 px-3 rounded-xl bg-[#FFFFFF] dark:bg-white text-[#1F2937] border border-[#D1D5DB] dark:border-white/20 text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-slate-50 transition-colors shadow-xs disabled:opacity-60"
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                    <span>{googleSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
                   </button>
 
                   <p className="text-center text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">

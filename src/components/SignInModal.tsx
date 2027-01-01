@@ -18,7 +18,6 @@ import {
   saveRegisteredUserProfileSDK,
   sendAccountPasswordReset,
   signInWithEmailPassword,
-  signInWithGoogleSmart,
   signUpWithEmailPassword,
   syncUserProfileToCloud,
 } from '../utils/firebase';
@@ -41,27 +40,6 @@ interface SignInModalProps {
   onSignOut: () => void;
   onToast?: (message: string) => void;
 }
-
-const GoogleMark: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
-  <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-    <path
-      fill="#4285F4"
-      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-    />
-  </svg>
-);
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -138,7 +116,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
   const [statusMessage, setStatusMessage] = useState('');
   const [emailLoading, setEmailLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   const safeSavedAccounts = safeArray(savedAccounts);
   const safeHandles = safeArray(existingHandles);
@@ -242,7 +219,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       setSignUpFieldErrors({});
       setEmailLoading(false);
       setResetLoading(false);
-      setGoogleLoading(false);
       setShowPassword(false);
       setShowSignUpPassword(false);
     }
@@ -256,7 +232,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
     if (externalError) onClearExternalError?.();
   };
 
-  const isBusy = emailLoading || resetLoading || googleLoading;
+  const isBusy = emailLoading || resetLoading;
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,41 +330,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       notify(msg);
     } finally {
       setEmailLoading(false);
-    }
-  };
-
-  const handleContinueWithGoogle = async () => {
-    clearAllErrors();
-    setStatusMessage('');
-    setGoogleLoading(true);
-    try {
-      const { user: fbUser, status } = await signInWithGoogleSmart();
-      if (status === 'redirecting') {
-        return;
-      }
-      if (status === 'cancelled' || !fbUser) {
-        setGoogleLoading(false);
-        return;
-      }
-      finalizeSession({
-        uid: fbUser.uid,
-        email: fbUser.email || undefined,
-        name:
-          fbUser.displayName ||
-          (fbUser.email ? fbUser.email.split('@')[0] : 'PlayVibe Creator'),
-        picture: fbUser.photoURL || undefined,
-      });
-      setGoogleLoading(false);
-      notify('Signed in with Google!');
-      onClose();
-    } catch (err: unknown) {
-      const msg = formatFirebaseAuthError(
-        err,
-        'Google sign-in failed. Please use Email + Password above.'
-      );
-      setError(msg);
-      notify(msg);
-      setGoogleLoading(false);
     }
   };
 
@@ -650,28 +591,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                 </button>
               </form>
 
-              {/* Divider with "or" */}
-              <div className="flex items-center gap-3 py-0.5" aria-hidden="true">
-                <div className="flex-1 h-px bg-slate-200" />
-                <span className="text-xs font-medium text-slate-400">or</span>
-                <div className="flex-1 h-px bg-slate-200" />
-              </div>
-
-              {/* White bordered Continue with Google button */}
-              <button
-                type="button"
-                onClick={() => void handleContinueWithGoogle()}
-                disabled={isBusy}
-                className="w-full h-12 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-[14.5px] shadow-xs transition-colors flex items-center justify-center gap-3 disabled:opacity-65"
-              >
-                {googleLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
-                ) : (
-                  <GoogleMark className="w-5 h-5 shrink-0" />
-                )}
-                <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-              </button>
-
               {safeSavedAccounts.length > 0 && (
                 <button
                   type="button"
@@ -818,26 +737,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
                 </button>
               </form>
 
-              <div className="flex items-center gap-3 py-0.5" aria-hidden="true">
-                <div className="flex-1 h-px bg-slate-200" />
-                <span className="text-xs font-medium text-slate-400">or</span>
-                <div className="flex-1 h-px bg-slate-200" />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleContinueWithGoogle()}
-                disabled={isBusy}
-                className="w-full h-12 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-[14.5px] shadow-xs transition-colors flex items-center justify-center gap-3 disabled:opacity-65"
-              >
-                {googleLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
-                ) : (
-                  <GoogleMark className="w-5 h-5 shrink-0" />
-                )}
-                <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-              </button>
-
               <p className="text-center text-[13.5px] text-slate-600 pt-1">
                 Already have an account?{' '}
                 <button
@@ -904,17 +803,14 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    switchView('login');
-                    void handleContinueWithGoogle();
-                  }}
+                  onClick={() => switchView('login')}
                   className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-slate-50 transition-colors"
                 >
                   <span className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 shrink-0">
                     <UserPlus className="w-4 h-4" />
                   </span>
                   <span className="text-sm font-medium text-[#0F172A]">
-                    Sign in with another Google account
+                    Sign in with another account
                   </span>
                 </button>
               </div>
