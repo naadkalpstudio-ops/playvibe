@@ -80,14 +80,12 @@ import {
 import {
   auth,
   CreatorMonetizationStats,
-  ensureBrowserLocalPersistence,
   fetchCreatorMonetizationStatsSDK,
   saveMonetizationInterestSDK,
   saveRegisteredUserProfileSDK,
   sendAccountPasswordReset,
   signInWithGoogleSmart,
   syncUserProfileToCloud,
-  withRejectTimeout,
 } from '../utils/firebase';
 import { BrandLogo, makeChannelAvatar } from './BrandLogo';
 import { PolicyType } from './PolicyModal';
@@ -761,12 +759,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setLoginSubmitting(true);
 
     try {
-      await ensureBrowserLocalPersistence();
-      const cred = await withRejectTimeout(
-        signInWithEmailAndPassword(auth, cleanEmail, loginPassword),
-        12000,
-        'Login timed out after 12 seconds. Please check your connection and try again.'
-      );
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, loginPassword);
       const fbUser = cred.user;
       const emailLower = (fbUser.email || cleanEmail).trim().toLowerCase();
       const displayName =
@@ -865,13 +858,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     setRegSubmitting(true);
 
     try {
-      await ensureBrowserLocalPersistence();
       const cleanEmailLower = cleanEmail.toLowerCase();
-      const cred = await withRejectTimeout(
-        createUserWithEmailAndPassword(auth, cleanEmailLower, regPassword),
-        15000,
-        'Sign-up timed out after 15 seconds. Please check your connection and try again.'
-      );
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmailLower, regPassword);
 
       const createdAt = new Date().toISOString();
       const rawHandle =
@@ -891,7 +879,16 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
       // Update localStorage, React state, and close drawer immediately.
       try {
-        localStorage.setItem('playvibe_user', JSON.stringify(newSession));
+        localStorage.setItem(
+          'playvibe_user',
+          JSON.stringify({
+            ...newSession,
+            uid: cred.user.uid,
+            displayName: cleanName,
+            email: cleanEmailLower,
+            photoURL: cred.user.photoURL || '',
+          })
+        );
       } catch {
         // ignore storage quota errors
       }

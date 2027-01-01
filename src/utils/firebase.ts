@@ -818,18 +818,13 @@ export async function signInWithGoogleAccountPicker(_options?: {
   return res.user;
 }
 
-// ---- Email & Password Auth (browserLocalPersistence, 12s timeout, non-blocking profile) ----
+// ---- Email & Password Auth (persistence set on startup, natural promise resolution, non-blocking profile) ----
 export async function signInWithEmailPassword(
   email: string,
   password: string
 ): Promise<FirebaseUser> {
   clearExplicitSignOutFlag();
-  await ensureBrowserLocalPersistence();
-  const credential = await withRejectTimeout(
-    signInWithEmailAndPassword(auth, email.trim(), password),
-    12000,
-    'Login timed out after 12 seconds. Please check your connection and try again.'
-  );
+  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
   return credential.user;
 }
 
@@ -839,12 +834,7 @@ export async function signUpWithEmailPassword(
   password: string
 ): Promise<FirebaseUser> {
   clearExplicitSignOutFlag();
-  await ensureBrowserLocalPersistence();
-  const credential = await withRejectTimeout(
-    createUserWithEmailAndPassword(auth, email.trim(), password),
-    12000,
-    'Sign-up timed out after 12 seconds. Please check your connection and try again.'
-  );
+  const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const cleanName = fullName.trim();
   if (cleanName) {
     // Never block signup completion on updateProfile.
@@ -854,11 +844,7 @@ export async function signUpWithEmailPassword(
 }
 
 export async function sendAccountPasswordReset(email: string): Promise<void> {
-  await withRejectTimeout(
-    sendPasswordResetEmail(auth, email.trim()),
-    15000,
-    'Password reset request timed out. Please try again.'
-  );
+  await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function ensureFirebaseAuthForPublish(): Promise<string | null> {
