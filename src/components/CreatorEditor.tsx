@@ -23,7 +23,6 @@ import {
   CategoryType,
   CREATOR_CATEGORIES,
   UserSession,
-  VibeMood,
   VideoItem,
   VisibilityMode,
 } from '../types';
@@ -68,7 +67,6 @@ export interface CreatorEditorProps {
   soundTitle?: string;
   soundUrl?: string;
   localSoundFile?: File | null;
-  mood?: Exclude<VibeMood, 'All'>;
   allowMediaSelection?: boolean;
   backLabel?: string;
   tr?: TranslationMap;
