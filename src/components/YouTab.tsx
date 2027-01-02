@@ -1358,28 +1358,6 @@ export const YouTab: React.FC<YouTabProps> = ({
                       Track channel growth, top content, and manage your uploads
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {onUploadLongVideo && (
-                      <button
-                        type="button"
-                        onClick={onUploadLongVideo}
-                        className="h-8 px-3 rounded-xl bg-[#00D2FF] hover:bg-[#00BAE5] text-[#090D16] text-xs font-extrabold inline-flex items-center gap-1"
-                      >
-                        <Film className="w-3.5 h-3.5" />
-                        <span>Upload Video</span>
-                      </button>
-                    )}
-                    {onCreateShortVideo && (
-                      <button
-                        type="button"
-                        onClick={onCreateShortVideo}
-                        className="h-8 px-3 rounded-xl bg-[#0F172A] dark:bg-white/10 text-white text-xs font-extrabold inline-flex items-center gap-1"
-                      >
-                        <Flame className="w-3.5 h-3.5 text-pink-400" />
-                        <span>Create Vibe</span>
-                      </button>
-                    )}
-                  </div>
                 </div>
 
                 {/* Analytics Metrics Grid */}

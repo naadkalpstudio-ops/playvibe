@@ -418,7 +418,6 @@ export default function App() {
 
       const nowMs = item.timestamp || item.uploadedAtMs || Date.now();
       if (!isRemoteHostedMediaUrl(resolvedVideoUrl)) {
-        showAppToast('Cloud upload failed · Please retry publishing while online');
         return;
       }
       const safeThumbUrl = isRemoteHostedMediaUrl(resolvedThumbUrl) ? resolvedThumbUrl : '';
@@ -1951,18 +1950,20 @@ export default function App() {
       return next;
     });
 
-    if (newItem.thumbnailUrl) {
+    if (newItem.videoUrl || newItem.thumbnailUrl) {
       setHydratedUrls((prev) => ({
         ...prev,
         [newItem.id]: {
           ...(prev[newItem.id] || {}),
-          thumbUrl: newItem.thumbnailUrl,
+          ...(newItem.videoUrl ? { videoUrl: newItem.videoUrl } : {}),
+          ...(newItem.thumbnailUrl ? { thumbUrl: newItem.thumbnailUrl } : {}),
         },
       }));
     }
 
+    setUploadState({ open: false, mode: 'video' });
+
     if (newItem.isDraft) {
-      setUploadState({ open: false, mode: 'short' });
       setChannelViewTarget(null);
       if (watchTarget && !isMiniPlayer) setIsMiniPlayer(true);
       setYouSection(newItem.isShort ? 'your-shorts' : 'your-videos');
@@ -1971,16 +1972,12 @@ export default function App() {
       return;
     }
 
+    // Sync Public video metadata/URL to Firestore silently in the background
     if (isPubliclyVisible(newItem)) {
-      const alreadySyncedToCloud =
-        !newItem.hasLocalBlob &&
-        isRemoteHostedMediaUrl(newItem.videoUrl) &&
-        Boolean(newItem.ownerId || newItem.creatorUid) &&
-        Boolean(auth.currentUser?.uid);
-      if (alreadySyncedToCloud) {
-        void syncCloudVideos();
-      } else {
-        void publishVideoToCloudWithMedia(newItem);
+      try {
+        void publishVideoToCloudWithMedia(newItem).catch(() => {});
+      } catch {
+        // non-blocking background sync
       }
     }
 
@@ -2018,6 +2015,7 @@ export default function App() {
     }
 
     setChannelViewTarget(null);
+    showAppToast('Video uploaded successfully!');
     if (newItem.visibility === 'Private 🔒' || newItem.visibility === 'Schedule ⏰') {
       if (watchTarget && !isMiniPlayer) setIsMiniPlayer(true);
       setYouSection(newItem.isShort ? 'your-shorts' : 'your-videos');
@@ -2029,9 +2027,9 @@ export default function App() {
       setActiveTab('vibes');
       setInitialVibeId(newItem.id);
     } else {
-      setActiveTab('home');
-      setWatchTarget({ video: newItem });
+      setWatchTarget(null);
       setIsMiniPlayer(false);
+      setActiveTab('home');
     }
   };
 
@@ -3861,14 +3859,6 @@ export default function App() {
               setLiveStudioUrl(url);
             }}
             onOpenPlayVibeStudio={openPlayVibeStudioLauncher}
-            onUploadLongVideo={() => {
-              if (!requireSignIn('upload a video')) return;
-              setUploadState({ open: true, mode: 'video' });
-            }}
-            onCreateShortVideo={() => {
-              if (!requireSignIn('create a Vibe Short')) return;
-              setUploadState({ open: true, mode: 'short' });
-            }}
             activeSection={youSection}
             playlistFocus={playlistFocus}
             onSelectSection={setYouSection}
@@ -3976,21 +3966,9 @@ export default function App() {
             setChannelViewTarget(null);
             setActiveTab(tab);
           }}
-          onCreateShort={() => {
-            if (!requireSignIn('create a Vibe Short')) return;
-            setUploadState({ open: true, mode: 'short' });
-          }}
-          onCreateVideo={() => {
-            if (!requireSignIn('upload a Long Video')) return;
+          onOpenUpload={() => {
+            if (!requireSignIn('upload a video')) return;
             setUploadState({ open: true, mode: 'video' });
-          }}
-          onCreateLive={() => {
-            if (!requireSignIn('start a Live Stream')) return;
-            setLiveBroadcastOpen(true);
-          }}
-          onCreatePost={() => {
-            if (!requireSignIn('share a Community Post')) return;
-            setVibePostModalOpen(true);
           }}
           onOpenLive={() => {
             if (!requireSignIn('start a Live Stream')) return;
@@ -3999,7 +3977,7 @@ export default function App() {
           labels={{
             home: tr.home,
             shorts: 'Vibe Shorts',
-            upload: 'Create',
+            upload: 'Upload',
             live: 'Live',
             you: tr.you,
           }}
@@ -4054,16 +4032,11 @@ export default function App() {
         open={uploadState.open}
         mode={uploadState.mode}
         user={user}
-        allVibes={allVibesAllVis}
         prefillAudio={uploadState.prefillAudio}
-        duetWith={uploadState.duetWith}
-        duetVideoUrl={uploadState.duetVideoUrl}
         tr={tr}
         onSelectMode={(m) => setUploadState((prev) => ({ ...prev, mode: m }))}
-        onClose={() => setUploadState({ open: false, mode: 'short' })}
+        onClose={() => setUploadState({ open: false, mode: 'video' })}
         onPublish={handlePublishVideo}
-        onPublishLive={handlePublishLiveVideo}
-        onPublishPost={handlePublishVibePost}
         onAuthSuccess={(session) => {
           setGoogleAuthError(null);
           saveUser(session);
